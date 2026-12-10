@@ -1,0 +1,159 @@
+#include "game/ue.h"
+
+#include <windows.h>
+
+#include "core/hooks.h"
+#include "core/log.h"
+#include "core/pdb.h"
+#include "game/safe_read.h"
+
+namespace af::ue {
+namespace {
+
+struct {
+    void** gEngine = nullptr;        // UEngine* GEngine
+    uint8_t* gUObjectArray = nullptr;  // FUObjectArray GUObjectArray
+} g;
+
+struct {
+    int32_t objClass, objName, structSuper;
+    int32_t engineGameViewport, viewportWorld, worldGameInstance, gameInstanceLocalPlayers,
+        playerController, controllerPawn;
+    int32_t objectArrayNum;  // FUObjectArray::ObjObjects + FChunkedFixedUObjectArray::NumElements
+} off;
+
+using NameToStringFn = void(__fastcall*)(const FName* self, FString* out);
+using FreeFn = void(__fastcall*)(void* ptr);
+using EngineTickFn = void(__fastcall*)(void* self, float deltaSeconds, bool idleMode);
+
+NameToStringFn fnNameToString = nullptr;
+FreeFn fnFree = nullptr;
+EngineTickFn origEngineTick = nullptr;
+TickCallback tickCallback = nullptr;
+
+bool Need(bool ok, const char* what, bool& allOk) {
+    if (!ok) {
+        log::Error("unresolved: {}", what);
+        allOk = false;
+    }
+    return ok;
+}
+
+int32_t Field(const char* type, const char* field, bool& allOk) {
+    int32_t o = pdb::Offset(type, field);
+    if (o < 0) {
+        log::Error("unresolved field: {}::{}", type, field);
+        allOk = false;
+    }
+    return o;
+}
+
+std::string Narrow(const wchar_t* s, int len) {
+    if (!s || len <= 0) return {};
+    int n = WideCharToMultiByte(CP_UTF8, 0, s, len, nullptr, 0, nullptr, nullptr);
+    std::string out(n, '\0');
+    WideCharToMultiByte(CP_UTF8, 0, s, len, out.data(), n, nullptr, nullptr);
+    return out;
+}
+
+void __fastcall EngineTickDetour(void* self, float deltaSeconds, bool idleMode) {
+    origEngineTick(self, deltaSeconds, idleMode);
+    if (tickCallback) tickCallback(deltaSeconds);
+}
+
+}  // namespace
+
+bool Resolve() {
+    bool ok = true;
+    g.gEngine = reinterpret_cast<void**>(pdb::Address("GEngine"));
+    g.gUObjectArray = reinterpret_cast<uint8_t*>(pdb::Address("GUObjectArray"));
+    Need(g.gEngine, "GEngine", ok);
+    Need(g.gUObjectArray, "GUObjectArray", ok);
+
+    fnNameToString = reinterpret_cast<NameToStringFn>(pdb::Address("FName::ToString", 1));
+    fnFree = reinterpret_cast<FreeFn>(pdb::Address("FMemory::Free", 1));
+    Need(fnNameToString, "FName::ToString(FString&)", ok);
+    Need(fnFree, "FMemory::Free", ok);
+
+    off.objClass = Field("UObjectBase", "Class", ok);
+    off.objName = Field("UObjectBase", "Name", ok);
+    off.structSuper = Field("UStruct", "SuperStruct", ok);
+    off.engineGameViewport = Field("UEngine", "GameViewport", ok);
+    off.viewportWorld = Field("UGameViewportClient", "World", ok);
+    off.worldGameInstance = Field("UWorld", "OwningGameInstance", ok);
+    off.gameInstanceLocalPlayers = Field("UGameInstance", "LocalPlayers", ok);
+    off.playerController = Field("UPlayer", "PlayerController", ok);
+    off.controllerPawn = Field("AController", "Pawn", ok);
+    int32_t objObjects = Field("FUObjectArray", "ObjObjects", ok);
+    int32_t numElements = Field("FChunkedFixedUObjectArray", "NumElements", ok);
+    off.objectArrayNum = objObjects + numElements;
+    return ok;
+}
+
+bool InstallTickHook(TickCallback callback) {
+    tickCallback = callback;
+    uintptr_t target = pdb::Address("UGameEngine::Tick", 2);
+    return hooks::Install("UGameEngine::Tick", target, &EngineTickDetour, &origEngineTick);
+}
+
+std::string NameToString(const FName& name) {
+    FString s{};
+    fnNameToString(&name, &s);
+    std::string out = Narrow(s.chars.data, s.chars.num - 1);  // num includes the terminator
+    if (s.chars.data) fnFree(s.chars.data);
+    return out;
+}
+
+std::string ObjectName(const void* object) {
+    FName name;
+    if (!object || !SafeRead(object, off.objName, name)) return {};
+    return NameToString(name);
+}
+
+std::string ClassName(const void* object) {
+    void* cls = nullptr;
+    if (!object || !SafeRead(object, off.objClass, cls)) return {};
+    return ObjectName(cls);
+}
+
+bool IsA(const void* object, std::string_view className) {
+    void* cls = nullptr;
+    if (!SafeRead(object, off.objClass, cls)) return false;
+    for (int depth = 0; cls && depth < 64; ++depth) {
+        if (ObjectName(cls) == className) return true;
+        void* super = nullptr;
+        SafeRead(cls, off.structSuper, super);
+        cls = super;
+    }
+    return false;
+}
+
+int32_t ObjectCount() {
+    int32_t n = 0;
+    SafeRead(g.gUObjectArray, off.objectArrayNum, n);
+    return n;
+}
+
+void* Engine() { return g.gEngine ? *g.gEngine : nullptr; }
+
+void* LocalPlayerController() {
+    void* engine = Engine();
+    void *viewport = nullptr, *world = nullptr, *gameInstance = nullptr;
+    TArray<void*> players{};
+    void *player = nullptr, *controller = nullptr;
+    if (!SafeRead(engine, off.engineGameViewport, viewport)) return nullptr;
+    if (!SafeRead(viewport, off.viewportWorld, world)) return nullptr;
+    if (!SafeRead(world, off.worldGameInstance, gameInstance)) return nullptr;
+    if (!SafeRead(gameInstance, off.gameInstanceLocalPlayers, players) || players.num < 1) return nullptr;
+    if (!SafeRead(players.data, 0, player)) return nullptr;
+    if (!SafeRead(player, off.playerController, controller)) return nullptr;
+    return controller;
+}
+
+void* LocalPawn() {
+    void* pawn = nullptr;
+    SafeRead(LocalPlayerController(), off.controllerPawn, pawn);
+    return pawn;
+}
+
+}  // namespace af::ue

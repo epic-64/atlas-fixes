@@ -1,0 +1,52 @@
+#pragma once
+
+// Minimal Unreal Engine types and helpers. Layouts that are part of the engine's ABI and
+// tiny (FName, FString, TArray) are declared here; everything else is reached through
+// field offsets looked up in the PDB at startup (see Resolve()).
+
+#include <cstdint>
+#include <string>
+#include <string_view>
+
+namespace af::ue {
+
+struct FName {
+    int32_t comparisonIndex;
+    int32_t number;
+};
+
+template <typename T>
+struct TArray {
+    T* data;
+    int32_t num;
+    int32_t max;
+};
+
+struct FString {
+    TArray<wchar_t> chars;
+};
+
+// Resolves engine globals, functions and field offsets. Call once after pdb::Load().
+// Returns false (and logs what is missing) if anything required wasn't found.
+bool Resolve();
+
+// Must be called from the game thread.
+std::string NameToString(const FName& name);
+std::string ObjectName(const void* object);   // e.g. "PlayerPawn_C_0"
+std::string ClassName(const void* object);    // name of the object's UClass
+
+// True if the object's class is `className` (without the U/A prefix, e.g. "PrimalCharacter")
+// or derives from it.
+bool IsA(const void* object, std::string_view className);
+
+int32_t ObjectCount();
+
+void* Engine();          // GEngine
+void* LocalPlayerController();
+void* LocalPawn();
+
+// Runs `callback` on the game thread after every UGameEngine::Tick.
+using TickCallback = void (*)(float deltaSeconds);
+bool InstallTickHook(TickCallback callback);
+
+}  // namespace af::ue

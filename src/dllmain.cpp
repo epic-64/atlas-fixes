@@ -1,0 +1,85 @@
+#include <windows.h>
+
+#include <chrono>
+#include <string>
+
+#include "core/config.h"
+#include "core/hooks.h"
+#include "core/log.h"
+#include "core/pdb.h"
+#include "game/state.h"
+#include "game/ue.h"
+#include "game/vanilla_hud.h"
+#include "render/overlay.h"
+
+namespace af::proxy {
+void Init();
+}
+
+namespace {
+
+HMODULE g_module = nullptr;
+
+// version.dll is loaded by every exe in the folder (server, BattlEye launcher, ...);
+// only the game client gets the mod.
+bool IsGameClient() {
+    wchar_t path[MAX_PATH];
+    DWORD n = GetModuleFileNameW(nullptr, path, MAX_PATH);
+    if (n == 0 || n >= MAX_PATH) return false;
+    std::wstring exe(path, n);
+    exe = exe.substr(exe.find_last_of(L"\\/") + 1);
+    return _wcsicmp(exe.c_str(), L"AtlasGame.exe") == 0;
+}
+
+// Runs on the game thread after every engine tick.
+void OnGameTick(float delta) {
+    af::state::Update(delta);
+    af::vanilla_hud::Update();
+}
+
+DWORD WINAPI InitThread(LPVOID) {
+    using namespace af;
+    using Clock = std::chrono::steady_clock;
+    log::Init(g_module);
+    config::Init(g_module);
+    proxy::Init();
+    log::Info("atlas-fixes starting");
+
+    auto t0 = Clock::now();
+    if (!pdb::Load()) {
+        log::Error("could not load AtlasGame.pdb; mod disabled");
+        return 1;
+    }
+    log::Info("PDB loaded in {} ms",
+              std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - t0).count());
+
+    if (!ue::Resolve() || !state::Init()) {
+        log::Error("engine symbols missing; mod disabled (game version changed?)");
+        return 1;
+    }
+    if (!vanilla_hud::Init()) log::Error("vanilla HUD hiding unavailable");
+
+    // Wait for the engine to exist before hooking its tick.
+    while (!ue::Engine()) Sleep(100);
+    log::Info("GEngine is up");
+
+    if (!hooks::Init()) return 1;
+    if (!ue::InstallTickHook(&OnGameTick)) return 1;
+    if (!overlay::Install(g_module)) log::Error("overlay hooks failed; running without overlay");
+    log::Info("atlas-fixes ready");
+    return 0;
+}
+
+}  // namespace
+
+BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID) {
+    if (reason == DLL_PROCESS_ATTACH) {
+        DisableThreadLibraryCalls(module);
+        g_module = module;
+        if (IsGameClient()) {
+            HANDLE t = CreateThread(nullptr, 0, &InitThread, nullptr, 0, nullptr);
+            if (t) CloseHandle(t);
+        }
+    }
+    return TRUE;
+}

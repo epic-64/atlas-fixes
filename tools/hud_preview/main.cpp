@@ -1,0 +1,171 @@
+// Renders the replacement HUD (src/render/hud.cpp, unchanged) over a game screenshot,
+// offscreen with D3D11, and writes a PNG, so the design can be iterated without the game.
+//
+//   hud_preview.exe <background.png> <out.png> [normal|danger]
+
+#include <d3d11.h>
+#include <wincodec.h>
+#include <windows.h>
+
+#include <algorithm>
+#include <cstdio>
+#include <string>
+#include <vector>
+
+#include <imgui.h>
+#include <imgui_impl_dx11.h>
+
+#include "game/state.h"
+#include "render/fonts.h"
+#include "render/hud.h"
+
+namespace {
+
+template <typename T>
+void Release(T*& p) {
+    if (p) p->Release();
+    p = nullptr;
+}
+
+#define CHECK(hr, what)                                                \
+    do {                                                               \
+        if (FAILED(hr)) {                                              \
+            fprintf(stderr, "%s failed: 0x%08lX\n", what, long(hr));   \
+            return 1;                                                  \
+        }                                                              \
+    } while (0)
+
+af::state::Snapshot MakeScenario(const std::string& name) {
+    af::state::Snapshot s;
+    s.showHud = true;
+    auto& p = s.player;
+    p.valid = true;
+    for (size_t i = 0; i < p.max.size(); ++i) p.max[i] = 100;
+    p.max[7] = 300;  // weight
+    // Health, Stamina, Torpidity, Oxygen, Food, Water, Temperature, Weight
+    if (name == "danger") {
+        float v[] = {21, 14, 35, 48, 18, 9, 50, 306};
+        for (int i = 0; i < 8; ++i) p.current[i] = v[i];
+    } else {
+        float v[] = {84, 62, 0, 100, 71, 44, 50, 118};
+        for (int i = 0; i < 8; ++i) p.current[i] = v[i];
+    }
+    return s;
+}
+
+}  // namespace
+
+int wmain(int argc, wchar_t** argv) {
+    if (argc < 3) {
+        fprintf(stderr, "usage: hud_preview <background.png> <out.png> [normal|danger]\n");
+        return 2;
+    }
+    std::wstring scenarioW = argc > 3 ? argv[3] : L"normal";
+    std::string scenario;
+    for (wchar_t c : scenarioW) scenario += char(c);  // ASCII scenario names
+
+    CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    IWICImagingFactory* wic = nullptr;
+    CHECK(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&wic)), "WIC");
+
+    // Background screenshot -> RGBA pixels.
+    IWICBitmapDecoder* dec = nullptr;
+    CHECK(wic->CreateDecoderFromFilename(argv[1], nullptr, GENERIC_READ, WICDecodeMetadataCacheOnLoad, &dec), "decode");
+    IWICBitmapFrameDecode* frame = nullptr;
+    CHECK(dec->GetFrame(0, &frame), "frame");
+    IWICFormatConverter* conv = nullptr;
+    CHECK(wic->CreateFormatConverter(&conv), "converter");
+    CHECK(conv->Initialize(frame, GUID_WICPixelFormat32bppRGBA, WICBitmapDitherTypeNone, nullptr, 0,
+                           WICBitmapPaletteTypeCustom), "convert");
+    UINT w = 0, h = 0;
+    conv->GetSize(&w, &h);
+    std::vector<uint8_t> bg(size_t(w) * h * 4);
+    CHECK(conv->CopyPixels(nullptr, w * 4, UINT(bg.size()), bg.data()), "pixels");
+
+    ID3D11Device* dev = nullptr;
+    ID3D11DeviceContext* ctx = nullptr;
+    CHECK(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION, &dev,
+                            nullptr, &ctx), "device");
+
+    D3D11_TEXTURE2D_DESC td{};
+    td.Width = w;
+    td.Height = h;
+    td.MipLevels = td.ArraySize = 1;
+    td.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    td.SampleDesc.Count = 1;
+    td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+    D3D11_SUBRESOURCE_DATA init{bg.data(), w * 4, 0};
+    ID3D11Texture2D* bgTex = nullptr;
+    CHECK(dev->CreateTexture2D(&td, &init, &bgTex), "bg texture");
+    ID3D11ShaderResourceView* bgSrv = nullptr;
+    CHECK(dev->CreateShaderResourceView(bgTex, nullptr, &bgSrv), "bg srv");
+
+    td.BindFlags = D3D11_BIND_RENDER_TARGET;
+    ID3D11Texture2D* rt = nullptr;
+    CHECK(dev->CreateTexture2D(&td, nullptr, &rt), "rt");
+    ID3D11RenderTargetView* rtv = nullptr;
+    CHECK(dev->CreateRenderTargetView(rt, nullptr, &rtv), "rtv");
+    td.BindFlags = 0;
+    td.Usage = D3D11_USAGE_STAGING;
+    td.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    ID3D11Texture2D* staging = nullptr;
+    CHECK(dev->CreateTexture2D(&td, nullptr, &staging), "staging");
+
+    ImGui::CreateContext();
+    ImGuiIO& io = ImGui::GetIO();
+    io.IniFilename = nullptr;
+    io.DisplaySize = ImVec2(float(w), float(h));
+    io.DeltaTime = 1.0f / 60;
+    ImGui_ImplDX11_Init(dev, ctx);
+    af::fonts::Build(GetModuleHandleW(nullptr), std::clamp(h / 1080.0f, 0.75f, 3.0f));
+
+    af::state::Snapshot snap = MakeScenario(scenario);
+    // Start from full values so the bars animate down like real damage, then settle.
+    af::state::Snapshot start = snap;
+    for (size_t i = 0; i < 2; ++i) start.player.current[i] = start.player.max[i];
+
+    const int kFrames = 150;  // 2.5 s: fade-in done, damage trail mid-drain
+    for (int i = 0; i < kFrames; ++i) {
+        ImGui_ImplDX11_NewFrame();
+        ImGui::NewFrame();
+        ImGui::GetBackgroundDrawList()->AddImage(reinterpret_cast<ImTextureID>(bgSrv), ImVec2(0, 0), io.DisplaySize);
+        af::hud::Draw(i < 30 ? start : snap);
+        ImGui::Render();
+        const float clear[4] = {0, 0, 0, 1};
+        ctx->OMSetRenderTargets(1, &rtv, nullptr);
+        ctx->ClearRenderTargetView(rtv, clear);
+        ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
+    }
+
+    ctx->CopyResource(staging, rt);
+    D3D11_MAPPED_SUBRESOURCE map;
+    CHECK(ctx->Map(staging, 0, D3D11_MAP_READ, 0, &map), "map");
+
+    IWICStream* stream = nullptr;
+    CHECK(wic->CreateStream(&stream), "stream");
+    CHECK(stream->InitializeFromFilename(argv[2], GENERIC_WRITE), "open out");
+    IWICBitmapEncoder* enc = nullptr;
+    CHECK(wic->CreateEncoder(GUID_ContainerFormatPng, nullptr, &enc), "encoder");
+    CHECK(enc->Initialize(stream, WICBitmapEncoderNoCache), "enc init");
+    IWICBitmapFrameEncode* out = nullptr;
+    CHECK(enc->CreateNewFrame(&out, nullptr), "enc frame");
+    CHECK(out->Initialize(nullptr), "frame init");
+    CHECK(out->SetSize(w, h), "size");
+    WICPixelFormatGUID fmt = GUID_WICPixelFormat32bppRGBA;
+    CHECK(out->SetPixelFormat(&fmt), "format");
+    // The PNG encoder may substitute BGRA for RGBA; swap channels to match what it picked.
+    std::vector<uint8_t> px(size_t(map.RowPitch) * h);
+    memcpy(px.data(), map.pData, px.size());
+    if (fmt != GUID_WICPixelFormat32bppRGBA)
+        for (UINT y = 0; y < h; ++y)
+            for (UINT x = 0; x < w; ++x) std::swap(px[y * map.RowPitch + x * 4], px[y * map.RowPitch + x * 4 + 2]);
+    CHECK(out->WritePixels(h, map.RowPitch, UINT(px.size()), px.data()), "write");
+    CHECK(out->Commit(), "commit");
+    CHECK(enc->Commit(), "enc commit");
+    ctx->Unmap(staging, 0);
+
+    ImGui_ImplDX11_Shutdown();
+    ImGui::DestroyContext();
+    printf("wrote %ls (%ux%u, %s)\n", argv[2], w, h, scenario.c_str());
+    return 0;
+}

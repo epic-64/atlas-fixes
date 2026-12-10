@@ -1,0 +1,23 @@
+#pragma once
+
+struct ImFont;
+struct ImVec2;
+
+namespace af::fonts {
+
+struct Set {
+    ImFont* text = nullptr;   // UI text with inline icons; ImGui's default font
+    ImFont* label = nullptr;  // secondary numbers and labels (not "small": a Windows macro)
+    ImFont* icons = nullptr;  // large HUD icons
+    float scale = 1.0f;       // HUD scale the fonts were built for (screen height / 1080)
+};
+
+// Builds the font atlas. Call after ImGui::CreateContext, before the first NewFrame.
+void Build(void* dllModule, float scale);
+const Set& Get();
+
+// Optical centre of a large icon glyph, relative to its text draw position, in pixels at
+// the icon font's own size (scale by drawSize / icons->FontSize).
+ImVec2 IconCentre(unsigned int codepoint);
+
+}  // namespace af::fonts

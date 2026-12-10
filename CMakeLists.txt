@@ -1,0 +1,96 @@
+cmake_minimum_required(VERSION 3.24)
+project(atlas_fixes LANGUAGES C CXX)
+
+if(NOT MSVC OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
+    message(FATAL_ERROR "atlas-fixes must be built with MSVC for x64 (the game is a 64-bit MSVC binary).")
+endif()
+
+# 23 maps to /std:c++latest on MSVC 19.29, which is where VS 2019 enables <format>.
+set(CMAKE_CXX_STANDARD 23)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+# Static CRT: the DLL must not depend on a redistributable being installed.
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+
+# Folder containing AtlasGame.exe; the `deploy` target copies the DLL there.
+set(ATLAS_GAME_BIN "E:/SteamBlitz/steamapps/common/ATLAS/ShooterGame/Binaries/Win64"
+    CACHE PATH "Folder containing AtlasGame.exe")
+
+include(FetchContent)
+# SOURCE_SUBDIR points nowhere so only the sources are fetched; we build them ourselves.
+FetchContent_Declare(minhook
+    GIT_REPOSITORY https://github.com/TsudaKageyu/minhook.git
+    GIT_TAG v1.3.3
+    GIT_SHALLOW TRUE
+    SOURCE_SUBDIR _none)
+FetchContent_Declare(imgui
+    GIT_REPOSITORY https://github.com/ocornut/imgui.git
+    GIT_TAG v1.91.0
+    GIT_SHALLOW TRUE
+    SOURCE_SUBDIR _none)
+# Lucide icon font (ISC license), embedded into the DLL as a resource.
+FetchContent_Declare(lucide
+    URL https://registry.npmjs.org/lucide-static/-/lucide-static-1.89.0.tgz
+    URL_HASH SHA256=48d3567cd108d28ce6ac71d088d68e5e9aa672eb46443d66c62d736db620b606
+    DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+    SOURCE_SUBDIR _none)
+FetchContent_MakeAvailable(minhook imgui lucide)
+
+set(LUCIDE_TTF "${lucide_SOURCE_DIR}/font/lucide.ttf")
+configure_file(src/resources.rc.in "${CMAKE_CURRENT_BINARY_DIR}/resources.rc" @ONLY)
+
+add_library(minhook STATIC
+    ${minhook_SOURCE_DIR}/src/buffer.c
+    ${minhook_SOURCE_DIR}/src/hook.c
+    ${minhook_SOURCE_DIR}/src/trampoline.c
+    ${minhook_SOURCE_DIR}/src/hde/hde64.c)
+target_include_directories(minhook PUBLIC ${minhook_SOURCE_DIR}/include)
+
+add_library(imgui STATIC
+    ${imgui_SOURCE_DIR}/imgui.cpp
+    ${imgui_SOURCE_DIR}/imgui_draw.cpp
+    ${imgui_SOURCE_DIR}/imgui_tables.cpp
+    ${imgui_SOURCE_DIR}/imgui_widgets.cpp
+    ${imgui_SOURCE_DIR}/backends/imgui_impl_dx11.cpp
+    ${imgui_SOURCE_DIR}/backends/imgui_impl_win32.cpp)
+target_include_directories(imgui PUBLIC ${imgui_SOURCE_DIR} ${imgui_SOURCE_DIR}/backends)
+target_compile_definitions(imgui PUBLIC IMGUI_DISABLE_OBSOLETE_FUNCTIONS)
+
+add_library(atlas_fixes SHARED
+    src/dllmain.cpp
+    src/proxy/version_proxy.cpp
+    src/proxy/version.def
+    src/core/config.cpp
+    src/core/log.cpp
+    src/core/pdb.cpp
+    src/core/hooks.cpp
+    src/game/safe_read.cpp
+    src/game/ue.cpp
+    src/game/state.cpp
+    src/game/vanilla_hud.cpp
+    src/render/fonts.cpp
+    src/render/hud.cpp
+    src/render/overlay.cpp
+    src/render/panels.cpp
+    "${CMAKE_CURRENT_BINARY_DIR}/resources.rc")
+target_include_directories(atlas_fixes PRIVATE src)
+target_compile_definitions(atlas_fixes PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)
+target_compile_options(atlas_fixes PRIVATE /W4 /permissive- /utf-8)
+target_link_libraries(atlas_fixes PRIVATE minhook imgui d3d11 dxgi dbghelp)
+set_target_properties(atlas_fixes PROPERTIES OUTPUT_NAME version)
+
+# Offscreen HUD preview: renders src/render/hud.cpp over a screenshot into a PNG.
+add_executable(hud_preview
+    tools/hud_preview/main.cpp
+    src/core/log.cpp
+    src/render/fonts.cpp
+    src/render/hud.cpp
+    "${CMAKE_CURRENT_BINARY_DIR}/resources.rc")
+target_include_directories(hud_preview PRIVATE src)
+target_compile_definitions(hud_preview PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)
+target_compile_options(hud_preview PRIVATE /W4 /permissive- /utf-8)
+target_link_libraries(hud_preview PRIVATE imgui d3d11 windowscodecs ole32)
+
+add_custom_target(deploy
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:atlas_fixes> "${ATLAS_GAME_BIN}/version.dll"
+    DEPENDS atlas_fixes
+    COMMENT "Copying version.dll into ${ATLAS_GAME_BIN}")

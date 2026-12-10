@@ -1,0 +1,18 @@
+#pragma once
+
+// Lucide icon font codepoints (lucide-static 1.89.0, font/codepoints.json), UTF-8 encoded.
+// Add new icons to kIconRanges in fonts.cpp as well, or they won't be rasterized.
+namespace af::icons {
+
+inline constexpr char kHeart[] = "\xEE\x83\xB2";        // U+E0F2 heart
+inline constexpr char kZap[] = "\xEE\x86\xB4";          // U+E1B4 zap
+inline constexpr char kDrumstick[] = "\xEE\x89\x9B";    // U+E25B drumstick
+inline constexpr char kDroplet[] = "\xEE\x82\xB4";      // U+E0B4 droplet
+inline constexpr char kWeight[] = "\xEE\x94\xB0";       // U+E530 weight
+inline constexpr char kWind[] = "\xEE\x86\xB0";         // U+E1B0 wind
+inline constexpr char kMoon[] = "\xEE\x84\x9E";         // U+E11E moon
+inline constexpr char kThermometer[] = "\xEE\x86\x86";  // U+E186 thermometer
+inline constexpr char kSwords[] = "\xEE\x8A\xB4";       // U+E2B4 swords
+inline constexpr char kSparkles[] = "\xEE\x90\x92";     // U+E412 sparkles
+
+}  // namespace af::icons

@@ -1,0 +1,4 @@
+// Generated into the build folder by CMake (configure_file) with the fetched font's path.
+#include "@CMAKE_CURRENT_SOURCE_DIR@/src/resource.h"
+
+IDR_LUCIDE_TTF RCDATA "@LUCIDE_TTF@"

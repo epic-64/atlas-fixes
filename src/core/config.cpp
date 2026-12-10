@@ -1,0 +1,54 @@
+#include "core/config.h"
+
+#include <windows.h>
+
+#include <fstream>
+#include <map>
+#include <mutex>
+
+namespace af::config {
+namespace {
+
+std::mutex g_mutex;
+std::wstring g_path;
+std::map<std::string, std::string, std::less<>> g_values;
+
+void SaveLocked() {
+    if (g_path.empty()) return;
+    std::ofstream f(g_path, std::ios::trunc);
+    f << "# atlas-fixes settings (edited from the Insert overlay)\n";
+    for (auto& [k, v] : g_values) f << k << '=' << v << '\n';
+}
+
+}  // namespace
+
+void Init(void* dllModule) {
+    std::lock_guard lock(g_mutex);
+    wchar_t path[MAX_PATH];
+    DWORD n = GetModuleFileNameW(static_cast<HMODULE>(dllModule), path, MAX_PATH);
+    if (n == 0 || n >= MAX_PATH) return;
+    g_path.assign(path, n);
+    g_path = g_path.substr(0, g_path.find_last_of(L"\\/") + 1) + L"atlas-fixes.ini";
+
+    std::ifstream f(g_path);
+    std::string line;
+    while (std::getline(f, line)) {
+        if (line.empty() || line[0] == '#') continue;
+        auto eq = line.find('=');
+        if (eq != std::string::npos) g_values[line.substr(0, eq)] = line.substr(eq + 1);
+    }
+}
+
+bool GetBool(std::string_view key, bool fallback) {
+    std::lock_guard lock(g_mutex);
+    auto it = g_values.find(key);
+    return it == g_values.end() ? fallback : it->second == "1";
+}
+
+void SetBool(std::string_view key, bool value) {
+    std::lock_guard lock(g_mutex);
+    g_values[std::string(key)] = value ? "1" : "0";
+    SaveLocked();
+}
+
+}  // namespace af::config

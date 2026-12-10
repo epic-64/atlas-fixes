@@ -1,0 +1,24 @@
+# Build output
+/build/
+/out/
+/cmake-build-*/
+CMakeUserPresets.json
+
+# IDEs
+/.vs/
+/.vscode/
+/.idea/
+*.user
+*.suo
+
+# Python
+__pycache__/
+*.pyc
+
+# Runtime files (normally written next to the DLL in the game folder)
+*.log
+atlas-fixes.ini
+
+# OS
+Thumbs.db
+desktop.ini
