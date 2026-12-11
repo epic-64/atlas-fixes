@@ -47,7 +47,7 @@ python tools/pdb_query.py types "*Inventory*"              # find type names
 
 After 4 s with nothing changing, the capsule dims to 25%. It lights up again on any change, and it stays lit while something is urgent: low health or stamina, a need doing damage, freezing or overheating.
 
-**Classic** stacks the vitals at the bottom centre and gives vitamins their own card. In both layouts the hotbar is top left, buffs bottom left and the item log bottom right. In the classic layout:
+**Classic** stacks the vitals at the bottom centre and gives vitamins their own card. In both layouts the hotbar is top left, buffs bottom left and the item log next to the crosshair. In the classic layout:
 
 - **Bottom centre: vitals.** Health and stamina bars with a damage trail, and an XP bar with the level. Stamina hides when full. Status chips sit above the bars. Negative states are icon-only: cold, hot, freezing, overheating and combat. A need doing damage has no chip, because its ring carries the warning. Wet, indoors and level-ups keep their labels.
 - **Need rings** under the bars, shown only when there is something to do. Food and water appear below 50%, weight at 75% of capacity, oxygen when not full and torpor when above zero. A ring that's doing damage gets a red halo and a "!" badge.
@@ -55,7 +55,7 @@ After 4 s with nothing changing, the capsule dims to 25%. It lights up again on 
 - **A red edge vignette** at low health.
 - **Top left: the hotbar.** It shows the item icons, number keys, stack counts and durability. The item in hand is outlined.
 - **Bottom left: buffs and debuffs**, each with its icon, a time-left bar and timer, and a stack count. A tile pulses in its last 10 s.
-- **Bottom right: the item log**, showing pickups and removals ("+12 Wood").
+- **Next to the crosshair: the item log**, showing pickups and removals ("+12 Wood"), so gathering reads at a glance.
 
 Item and buff icons are the game's own textures. `src/render/game_textures.cpp` follows a `UTexture2D` to its D3D11 shader resource view on the render thread, which owns it. This is the one exception to the rule that render code never touches game objects.
 

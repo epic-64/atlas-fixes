@@ -392,7 +392,7 @@ void DrawBuffs(ImDrawList* dl, const state::Player& p, float A, float S, ImVec2 
     }
 }
 
-// --- Item log: what went in and out of the inventory, bottom-right, newest at the bottom --
+// --- Item log: what went in and out of the inventory, next to the crosshair ---------------
 void DrawItemLog(ImDrawList* dl, const state::Player& p, float A, float S, ImVec2 screen, float dt) {
     std::unordered_map<double, float> ages;
     for (const state::ItemNotice& n : p.itemLog) {
@@ -403,10 +403,12 @@ void DrawItemLog(ImDrawList* dl, const state::Player& p, float A, float S, ImVec
     if (p.itemLog.empty()) return;
 
     const fonts::Set& f = fonts::Get();
-    const float rowH = 36 * S, gap = 6 * S, icon = 26 * S, padX = 10 * S, r = rowH / 2;
-    const float right = screen.x - 24 * S;
-    float bottom = screen.y - 24 * S;
-    const size_t shown = std::min<size_t>(p.itemLog.size(), 8);
+    const float rowH = 32 * S, gap = 5 * S, icon = 24 * S, padX = 10 * S, r = rowH / 2;
+    // Just above-right of the crosshair, newest nearest to it, so gathering reads at a glance
+    // (the info hint card sits below the crosshair).
+    const float left = std::round(screen.x / 2 + 48 * S);
+    float bottom = std::round(screen.y / 2 - 14 * S);
+    const size_t shown = std::min<size_t>(p.itemLog.size(), 5);
 
     for (size_t k = 0; k < shown; ++k) {
         const state::ItemNotice& n = p.itemLog[p.itemLog.size() - 1 - k];  // newest first, stacking up
@@ -423,8 +425,8 @@ void DrawItemLog(ImDrawList* dl, const state::Player& p, float A, float S, ImVec
         ImVec2 as = f.text->CalcTextSizeA(f.text->FontSize, FLT_MAX, 0, amount);
         ImVec2 ns = f.text->CalcTextSizeA(f.text->FontSize, FLT_MAX, 0, n.item.c_str());
         float w = padX + icon + 8 * S + as.x + 6 * S + ns.x + padX + 4 * S;
-        float slide = (1 - in) * 24 * S;
-        ImVec2 a(right - w + slide, bottom - rowH), b(right + slide, bottom);
+        float slide = (1 - in) * -16 * S;  // slides in from the crosshair side
+        ImVec2 a(left + slide, bottom - rowH), b(left + w + slide, bottom);
 
         dl->AddRectFilled(a, b, Col(Mix(kPanel, accent, 0.10f), 0.70f * NA), r);
         dl->AddRect(a, b, Col(accent, 0.35f * NA), r, 0, 1.0f * S);
