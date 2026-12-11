@@ -586,7 +586,10 @@ void DrawCharacter(const state::Snapshot& s, ImVec2 a, ImVec2 b, float A, float 
             char pts[16], gain[24];
             snprintf(pts, sizeof(pts), "%d", lv.points);
             dl->AddText(f.text, f.text->FontSize, ImVec2(b.x - 230 * S, cy - f.text->FontSize / 2), Col(kWhite, 0.8f * A), pts);
-            if (lv.canLevel) {
+            // CanLevelUp is also false while there are no points to spend (it checks for the
+            // experience), so a stat only counts as maxed when there are points and it's refused.
+            bool maxed = canSpend && !lv.canLevel;
+            if (!maxed) {
                 FormatGain(gain, sizeof(gain), st, lv.gain);
                 dl->AddText(f.text, f.text->FontSize, ImVec2(b.x - 150 * S, cy - f.text->FontSize / 2),
                             Col(canSpend ? kGold : kWhite, (canSpend ? 1.0f : 0.45f) * A), gain);

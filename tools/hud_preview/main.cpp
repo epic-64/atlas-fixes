@@ -5,6 +5,7 @@
 //   hud_preview.exe <background.png> <out.png> inventory [<mouse x> <mouse y> [<drag to x> <drag to y>]]
 //                                                                               (the inventory screen)
 //   hud_preview.exe <background.png> <out.png> character [<mouse x> <mouse y>]   (its Character tab)
+//   hud_preview.exe <background.png> <out.png> character-nopoints                 (... with no points to spend)
 //   hud_preview.exe <background.png> <out.png> crafting [<mouse x> <mouse y>]    (its Crafting tab)
 
 #include <d3d11.h>
@@ -90,7 +91,7 @@ af::state::Snapshot MakeScenario(const std::string& name) {
         in.started = started++;
         p.itemLog.push_back(in);
     }
-    if (name == "inventory" || name == "character" || name == "crafting") {
+    if (name == "inventory" || name == "character" || name == "character-nopoints" || name == "crafting") {
         auto& inv = s.inventory;
         // Recipes: {name, category, type, seconds, can make, station, queued, {ingredient, need, have}...}
         using RT = af::state::ItemType;
@@ -331,7 +332,11 @@ int wmain(int argc, wchar_t** argv) {
     af::fonts::Build(GetModuleHandleW(nullptr), std::clamp(h / 1080.0f, 0.75f, 3.0f));
 
     af::state::Snapshot snap = MakeScenario(scenario);
-    if (scenario == "character") af::inventory_screen::ShowCharacter();
+    if (scenario == "character" || scenario == "character-nopoints") af::inventory_screen::ShowCharacter();
+    if (scenario == "character-nopoints") {  // as the game reports it: CanLevelUp is false for all
+        snap.player.levelUpsAvailable = 0;
+        for (auto& st : snap.inventory.stats) st.canLevel = false;
+    }
     if (scenario == "crafting") af::inventory_screen::ShowCrafting();
     // Start from full values so the bars animate down like real damage, then settle.
     af::state::Snapshot start = snap;
