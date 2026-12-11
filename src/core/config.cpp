@@ -2,6 +2,7 @@
 
 #include <windows.h>
 
+#include <atomic>
 #include <fstream>
 #include <map>
 #include <mutex>
@@ -12,6 +13,7 @@ namespace {
 std::mutex g_mutex;
 std::wstring g_path;
 std::map<std::string, std::string, std::less<>> g_values;
+std::atomic<bool> g_uiEnabled{true};
 
 void SaveLocked() {
     if (g_path.empty()) return;
@@ -37,6 +39,15 @@ void Init(void* dllModule) {
         auto eq = line.find('=');
         if (eq != std::string::npos) g_values[line.substr(0, eq)] = line.substr(eq + 1);
     }
+    auto ui = g_values.find("ui:enabled");
+    g_uiEnabled = ui == g_values.end() || ui->second == "1";
+}
+
+bool UiEnabled() { return g_uiEnabled; }
+
+void SetUiEnabled(bool on) {
+    g_uiEnabled = on;
+    SetBool("ui:enabled", on);
 }
 
 bool GetBool(std::string_view key, bool fallback) {

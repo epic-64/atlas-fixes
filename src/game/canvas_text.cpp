@@ -219,7 +219,7 @@ void Record(Line&& l) {
     if (g_building.lines.size() < 512) g_building.lines.push_back(std::move(l));
 }
 
-bool Ours(const Line& l) { return g_restyle && l.kind != Kind::Passthrough; }
+bool Ours(const Line& l) { return g_restyle && config::UiEnabled() && l.kind != Kind::Passthrough; }
 
 // While the game lays out a line we take over, the inner FCanvasTextItem draws land here.
 const Line* g_pending = nullptr;
@@ -384,7 +384,7 @@ void __fastcall TileDrawDetour(void* item, void* canvas) {
     if (g_loggedImageSites.size() < 300 && g_loggedImageSites.insert(site).second)
         log::Info("canvas image {} @({:.0f},{:.0f}) {:.0f}x{:.0f}", im.caller, im.x, im.y, im.w, im.h);
     if (g_building.images.size() < 512) g_building.images.push_back(im);
-    if (!im.hidden) origTileDraw(item, canvas);
+    if (!im.hidden || !config::UiEnabled()) origTileDraw(item, canvas);
 }
 
 }  // namespace

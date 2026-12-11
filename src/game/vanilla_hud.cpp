@@ -83,6 +83,7 @@ void* g_loggedTreeFor = nullptr;
 
 struct Walker {
     const std::set<std::string, std::less<>>& hidden;
+    bool enabled;  // master switch: when off, everything we hid is restored
     bool collect;
     std::vector<Node>* nodes;
     std::unordered_map<void*, uint8_t>* seen;  // widgets reached this tick
@@ -95,7 +96,7 @@ struct Walker {
 
         bool hide = hidden.contains(path);
         (*seen)[widget] = 1;
-        Apply(widget, vis, hide);
+        Apply(widget, vis, hide && enabled);
 
         if (collect) {
             std::string name = path.substr(path.find_last_of('/') + 1);
@@ -205,12 +206,12 @@ void Update() {
     bool collect = g_inspecting || logTree;
     std::vector<Node> nodes;
     std::unordered_map<void*, uint8_t> seen;
-    Walker w{hidden, collect, &nodes, &seen};
+    Walker w{hidden, config::UiEnabled(), collect, &nodes, &seen};
     for (const Root& r : g_roots) {
         void* widget = nullptr;
         if (SafeRead(hud, r.offset, widget)) w.Visit(widget, r.label, 0);
     }
-    if (hidden.contains(kTutorialLabel)) ClearTutorialHint(hud);
+    if (config::UiEnabled() && hidden.contains(kTutorialLabel)) ClearTutorialHint(hud);
     // Forget widgets that are gone (HUD rebuilt on respawn, level change...).
     std::erase_if(g_original, [&](const auto& kv) { return !seen.contains(kv.first); });
 

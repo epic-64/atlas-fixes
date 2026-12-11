@@ -164,6 +164,11 @@ void Draw(const state::Snapshot& s) {
     ImGui::SetNextWindowSize(ImVec2(560, 0), ImGuiCond_FirstUseEver);
     ImGui::Begin("atlas-fixes");
     ImGui::TextDisabled("Insert toggles this overlay");
+    bool ui = config::UiEnabled();
+    if (ImGui::Checkbox("UI improvements (master switch)", &ui)) config::SetUiEnabled(ui);
+    ImGui::SameLine();
+    ImGui::TextDisabled(ui ? "on" : "off: the game's own UI, untouched");
+    ImGui::Separator();
     bool inspecting = false;
     if (ImGui::BeginTabBar("tabs")) {
         if (ImGui::BeginTabItem("HUD")) {

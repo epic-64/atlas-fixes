@@ -16,6 +16,7 @@
 #include <imgui_impl_dx11.h>
 #include <imgui_impl_win32.h>
 
+#include "core/config.h"
 #include "core/hooks.h"
 #include "core/log.h"
 #include "game/state.h"
@@ -220,8 +221,10 @@ void RenderFrame() {
     }
     ImGui::NewFrame();
     state::Snapshot snapshot = state::Get();
-    world_text::Draw();
-    hud::Draw(snapshot);
+    if (config::UiEnabled()) {
+        world_text::Draw();
+        hud::Draw(snapshot);
+    }
     if (visible) panels::Draw(snapshot);
     else vanilla_hud::SetInspecting(false);
     ImGui::Render();
