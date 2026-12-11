@@ -101,7 +101,6 @@ struct {
     IdleFade staminaFade;
     Presence food, water, weight, oxygen, torpor;  // need rings show only when actionable
     Presence cold, freezing, hot, overheating, levelUp, wet, combat, indoors;
-    Presence starving, dehydrated, suffocating, encumbered;
     Presence hotbar;
     std::array<Presence, state::kHotbarSlots> equipped;
     std::unordered_map<std::string, float> buffAge;  // seconds each shown buff has been up
@@ -487,7 +486,7 @@ void Draw(const state::Snapshot& s) {
     // Layout: hotbar top-left, vitals centred along the bottom, buffs bottom-left, item log
     // bottom-right. The vitals stack upward from the bottom edge.
     const float mid = std::round(screen.x / 2);
-    const float barW = 520 * S;
+    const float barW = 300 * S;
     const float barX = std::round(mid - barW / 2);
     const float iconX = barX - 20 * S;   // centre of the icon column left of the bars
     const float barIcon = 22 * S;        // heart and zap share one size so the column reads evenly
@@ -631,11 +630,8 @@ void Draw(const state::Snapshot& s) {
         Rgb color;
         Edge edge;
     } pills[] = {
-        // Negative states are icon-only chips (empty label); things hurting you come first.
-        {g.dehydrated, p.In(SS::Dehydration), icons::kDroplet, "", kDanger, Edge::Severe},
-        {g.starving, p.In(SS::Starvation), icons::kDrumstick, "", kDanger, Edge::Severe},
-        {g.suffocating, p.In(SS::Suffocation), icons::kWind, "", kDanger, Edge::Severe},
-        {g.encumbered, p.In(SS::Encumbered), icons::kWeight, "", kWarn, Edge::Severe},
+        // Negative states are icon-only chips (empty label). Needs doing damage have no chip:
+        // their ring carries the warning (red halo and "!").
         {g.levelUp, p.levelUpsAvailable > 0, icons::kSparkles, levelLabel, kGold, Edge::Highlight},
         {g.freezing, freezing, icons::kSnowflake, "", kCold, Edge::Severe},
         {g.cold, p.In(SS::Cold) && !freezing, icons::kThermoCold, "", kCold, Edge::Normal},

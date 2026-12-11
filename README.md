@@ -39,7 +39,7 @@ python tools/pdb_query.py types "*Inventory*"              # find type names
 
 `src/render/hud.cpp` draws the replacement HUD:
 
-- **Bottom centre: vitals.** Health and stamina bars with a damage trail, and an XP bar with the level. Stamina hides when full. Status chips sit above the bars. Negative states are icon-only: needs doing damage, cold, hot, freezing, overheating and combat. Wet, indoors and level-ups keep their labels.
+- **Bottom centre: vitals.** Health and stamina bars with a damage trail, and an XP bar with the level. Stamina hides when full. Status chips sit above the bars. Negative states are icon-only: cold, hot, freezing, overheating and combat. A need doing damage has no chip, because its ring carries the warning. Wet, indoors and level-ups keep their labels.
 - **Need rings** under the bars, shown only when there is something to do. Food and water appear below 50%, weight at 75% of capacity, oxygen when not full and torpor when above zero. A ring that's doing damage gets a red halo and a "!" badge.
 - **Vitamins** get their own card right of the vitals, with one bar each for A to D. A vitamin the game flags as low or too high lights up, and the worst ones pulse.
 - **A red edge vignette** at low health.
