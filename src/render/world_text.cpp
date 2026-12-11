@@ -134,13 +134,15 @@ void DrawBlock(ImDrawList* dl, const Block& block, float sx, float sy, float S) 
     const bool hint = block.kind == Kind::Hint;
     ImFont* plainFont = hint ? f.text : f.label;
     const float pad = 10 * S, rowGap = 4 * S, keyH = 21 * S, keyPad = 6 * S, chipGap = 7 * S;
+    // Prompts are what you act on: a size up from the rest, key cap included.
+    const float pkeyH = 25 * S, pkeyPad = 7 * S, pgap = 9 * S;
     float cardW = 0, cardH = 0;
     for (Row& r : rows) {
         switch (r.type) {
             case RowType::Prompt: {
-                float kw = std::max(keyH, TextSize(f.label, r.a).x + 2 * keyPad);
-                r.w = kw + 8 * S + TextSize(f.text, r.b).x;
-                r.h = keyH;
+                float kw = std::max(pkeyH, TextSize(f.promptKey, r.a).x + 2 * pkeyPad);
+                r.w = kw + pgap + TextSize(f.prompt, r.b).x;
+                r.h = pkeyH;
                 break;
             }
             case RowType::Title: {
@@ -174,16 +176,17 @@ void DrawBlock(ImDrawList* dl, const Block& block, float sx, float sy, float S) 
         float x = first.centreX ? std::round(x0 + (cardW - r.w) / 2) : x0 + pad;
         switch (r.type) {
             case RowType::Prompt: {
-                float kw = std::max(keyH, TextSize(f.label, r.a).x + 2 * keyPad);
-                dl->AddRectFilled(ImVec2(x, y), ImVec2(x + kw, y + keyH), Col({0.93f, 0.94f, 0.96f}, 0.95f * alpha), 4 * S);
-                dl->AddRectFilled(ImVec2(x, y + keyH - 2 * S), ImVec2(x + kw, y + keyH), Col({0.60f, 0.62f, 0.68f}, 0.95f * alpha),
-                                  4 * S, ImDrawFlags_RoundCornersBottom);
-                ImVec2 ks = TextSize(f.label, r.a);
-                dl->AddText(f.label, f.label->FontSize, ImVec2(std::round(x + (kw - ks.x) / 2), std::round(y + (keyH - 2 * S - ks.y) / 2)),
+                float kw = std::max(pkeyH, TextSize(f.promptKey, r.a).x + 2 * pkeyPad);
+                dl->AddRectFilled(ImVec2(x, y), ImVec2(x + kw, y + pkeyH), Col({0.93f, 0.94f, 0.96f}, 0.95f * alpha), 5 * S);
+                dl->AddRectFilled(ImVec2(x, y + pkeyH - 2.5f * S), ImVec2(x + kw, y + pkeyH),
+                                  Col({0.60f, 0.62f, 0.68f}, 0.95f * alpha), 5 * S, ImDrawFlags_RoundCornersBottom);
+                ImVec2 ks = TextSize(f.promptKey, r.a);
+                dl->AddText(f.promptKey, f.promptKey->FontSize,
+                            ImVec2(std::round(x + (kw - ks.x) / 2), std::round(y + (pkeyH - 2.5f * S - ks.y) / 2)),
                             Col({0.08f, 0.09f, 0.11f}, alpha), r.a.c_str());
-                ImVec2 as = TextSize(f.text, r.b);
+                ImVec2 as = TextSize(f.prompt, r.b);
                 Rgb ac = Whitish(r.color) ? kWhite : Mix(r.color, kWhite, 0.35f);
-                Shadowed(dl, f.text, ImVec2(x + kw + 8 * S, std::round(y + (keyH - as.y) / 2)), Col(ac, 0.95f * alpha),
+                Shadowed(dl, f.prompt, ImVec2(x + kw + pgap, std::round(y + (pkeyH - as.y) / 2)), Col(ac, 0.95f * alpha),
                          alpha, r.b.c_str());
                 break;
             }

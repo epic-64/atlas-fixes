@@ -124,6 +124,8 @@ void Build(void* dllModule, float scale) {
     g_set.text = AddText(atlas, semibold, 17.0f * scale);
     if (haveIcons) AddIcons(atlas, lucide, lucideSize, 16.0f * scale, true);
     g_set.label = AddText(atlas, semibold, 13.0f * scale);
+    g_set.prompt = AddText(atlas, semibold, 20.0f * scale);
+    g_set.promptKey = AddText(atlas, semibold, 15.0f * scale);
     if (haveIcons) {
         AddIcons(atlas, lucide, lucideSize, 28.0f * scale, false);  // drawn at <= 28 px
         g_set.icons = atlas->Fonts.back();

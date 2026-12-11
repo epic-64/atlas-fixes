@@ -9,6 +9,8 @@ struct Set {
     ImFont* text = nullptr;   // UI text with inline icons; ImGui's default font
     ImFont* label = nullptr;  // secondary numbers and labels (not "small": a Windows macro)
     ImFont* icons = nullptr;  // large HUD icons
+    ImFont* prompt = nullptr;     // world prompts: the action ("Drag Body")
+    ImFont* promptKey = nullptr;  // world prompts: the key on its cap ("E")
     float scale = 1.0f;       // HUD scale the fonts were built for (screen height / 1080)
 };
 
