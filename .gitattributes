@@ -1,9 +1,6 @@
-# Text files are stored with LF in the repo and checked out with CRLF (a Windows/MSVC
-# project), whatever each machine's core.autocrlf says.
-* text=auto eol=crlf
-
-# Shell scripts must keep LF to run under Git Bash.
-*.sh text eol=lf
+# Text files use LF everywhere: in the repo and in the working tree, whatever each
+# machine's core.autocrlf says. (MSVC, CMake and Python are all fine with LF.)
+* text=auto eol=lf
 
 # Binary assets.
 *.png binary
