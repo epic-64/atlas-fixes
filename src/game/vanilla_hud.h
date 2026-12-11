@@ -1,31 +1,32 @@
 #pragma once
 
-// Hides individual pieces of the game's own HUD (UMG widgets) so ours can replace them.
-// The user picks pieces in the overlay's HUD inspector; choices persist in the config.
+// Hides pieces of the game's own HUD (UMG widgets) so ours can replace them.
+//
+// The HUD is mostly Blueprint-built, so its pieces aren't C++ fields: we walk the live
+// widget trees of the HUD's top-level widgets and address each widget by the path of
+// designer names from its root, e.g. "PlayerHUD/RightSide/StatusIcons". Hidden paths
+// persist in the config as "hide:<path>=1".
 
-#include <atomic>
-#include <span>
+#include <string>
+#include <vector>
 
 namespace af::vanilla_hud {
 
-enum class Owner { Hud, PlayerHud };  // AShooterHUD field, or UPlayerHUDUI field
-
-struct Element {
-    const char* field;   // pointer field holding the widget
-    Owner owner;
-    const char* label;   // shown in the inspector
-    bool hideByDefault;  // replaced by our HUD
-
-    // Runtime state.
-    std::atomic<bool> hide{false};     // desired (render thread writes)
-    std::atomic<bool> present{false};  // widget exists right now (game thread writes)
-    int32_t offset = -1;
+struct Node {
+    std::string path;   // unique key, also used for hiding
+    std::string name;   // last path component
+    std::string cls;    // widget class name
+    int depth = 0;
+    bool visible = false;  // Visibility is Visible / HitTestInvisible / SelfHitTestInvisible
+    bool hidden = false;   // we hide it
 };
-
-std::span<Element> Elements();
 
 bool Init();    // resolve offsets, load choices from config
 void Update();  // game thread, every tick
-void SaveChoice(Element& e);
+
+// For the inspector (render thread). The tree is only collected while someone asks for it.
+void SetInspecting(bool on);
+std::vector<Node> Tree();
+void SetHidden(const std::string& path, bool hidden);
 
 }  // namespace af::vanilla_hud

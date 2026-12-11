@@ -1,7 +1,9 @@
 #include "game/vanilla_hud.h"
 
+#include <atomic>
 #include <cstdint>
-#include <string>
+#include <mutex>
+#include <set>
 #include <unordered_map>
 
 #include "core/config.h"
@@ -14,87 +16,192 @@ namespace af::vanilla_hud {
 namespace {
 
 // ESlateVisibility::Type
-constexpr uint8_t kCollapsed = 1;
+constexpr uint8_t kCollapsed = 1, kHidden = 2;
+constexpr const char* kConfigPrefix = "hide:";
+constexpr int kMaxDepth = 32;
+constexpr size_t kMaxNodes = 4000;
 
-Element g_elements[] = {
-    {"TutorialUI", Owner::Hud, "Tutorial hint text (top left)", true},
-    {"PrimaryStatusBarsWidget", Owner::PlayerHud, "Status bars (primary)", true},
-    {"SecondaryStatusBarsWidget", Owner::PlayerHud, "Status bars (secondary)", true},
-    {"ElementBarWidget", Owner::PlayerHud, "Element bar", false},
-    {"CompassBarWidget", Owner::PlayerHud, "Compass bar", false},
-    {"SlotItemPanel", Owner::PlayerHud, "Hotbar", false},
-    {"RightSideTopAnchor", Owner::PlayerHud, "Right side, top", false},
-    {"RightSideBottomAnchor", Owner::PlayerHud, "Right side, bottom", false},
-    {"LeftSideAnchor", Owner::PlayerHud, "Left side", false},
-    {"CurrentTimeLabel", Owner::PlayerHud, "Time label", false},
-    {"CurrentDayLabel", Owner::PlayerHud, "Day label", false},
-    {"CurrentTemperatureLabel", Owner::PlayerHud, "Temperature label", false},
-    {"PlayerNameLabel", Owner::PlayerHud, "Player name label", false},
-    {"LockOnPanel", Owner::PlayerHud, "Lock-on panel", false},
-    {"ReloadingPanel", Owner::PlayerHud, "Reloading panel", false},
-    {"ShipRowingBarPanel", Owner::PlayerHud, "Ship rowing bar", false},
+// Paths hidden unless the user says otherwise (the config stores explicit 0s too).
+// Found from the widget tree dump in atlas-fixes.log.
+const char* const kDefaultHidden[] = {
+    // The wall of control hints, top left.
+    "TopOverlay/CanvasPanel_0/TutorialHintLabel",
+    "Tutorial",
+    // The whole right-hand status column. Its own widget tick re-shows the individual
+    // bars every frame, so hiding them one by one doesn't stick; the container does.
+    "PlayerHUD/CanvasPanel_0/RightSideBottomAnchor",
 };
 
-using SetVisibilityFn = void(__fastcall*)(void* widget, uint8_t visibility);
+// Top-level widgets owned by AShooterHUD that we walk, with the root name used in paths.
+struct Root {
+    const char* field;
+    const char* label;
+    int32_t offset = -1;
+};
+Root g_roots[] = {
+    {"MyPlayerHUD", "PlayerHUD"},
+    {"MyOverlayHUD", "Overlay"},
+    {"MyTopOverlayHUD", "TopOverlay"},
+    {"TutorialUI", "Tutorial"},
+};
+
+// UWidget::SetVisibility(TEnumAsByte<ESlateVisibility::Type>). TEnumAsByte has a
+// user-declared copy constructor, so MSVC x64 passes it by hidden reference: the
+// function reads the byte through a pointer (`movzx eax, byte ptr [rdx]`). Passing the
+// value directly crashes. The PDB shows the parameter as by-value; the ABI doesn't.
+using SetVisibilityFn = void(__fastcall*)(void* widget, const uint8_t* visibility);
 SetVisibilityFn fnSetVisibility = nullptr;
-int32_t offMyHud = -1, offPlayerHud = -1, offVisibility = -1;
 
-// Visibility each widget had before we collapsed it, so unticking restores it exactly.
+void SetVisibility(void* widget, uint8_t visibility) { fnSetVisibility(widget, &visibility); }
+
+struct {
+    int32_t myHud = -1, visibility = -1, widgetTree = -1, rootWidget = -1, panelSlots = -1, slotContent = -1;
+} off;
+
+// Shared state.
+std::mutex g_mutex;
+std::set<std::string, std::less<>> g_hiddenPaths;  // guarded by g_mutex
+std::vector<Node> g_tree;                           // guarded by g_mutex
+std::atomic<bool> g_inspecting{false};
+
+// Game-thread state: visibility each widget had before we collapsed it.
 std::unordered_map<void*, uint8_t> g_original;
+void* g_loggedTreeFor = nullptr;
 
-std::string ConfigKey(const Element& e) { return std::string("hide.") + e.field; }
+struct Walker {
+    const std::set<std::string, std::less<>>& hidden;
+    bool collect;
+    std::vector<Node>* nodes;
+    std::unordered_map<void*, uint8_t>* seen;  // widgets reached this tick
+    size_t count = 0;
 
-void Apply(Element& e, void* widget) {
-    uint8_t vis = 0;
-    if (!SafeRead(widget, offVisibility, vis)) return;
-    auto it = g_original.find(widget);
-    if (e.hide) {
-        if (vis == kCollapsed) return;
-        // The game may change visibility itself; remember its latest wish.
-        g_original[widget] = vis;
-        fnSetVisibility(widget, kCollapsed);
-    } else if (it != g_original.end()) {
-        fnSetVisibility(widget, it->second);
-        g_original.erase(it);
+    void Visit(void* widget, const std::string& path, int depth) {
+        if (!widget || depth > kMaxDepth || ++count > kMaxNodes) return;
+        uint8_t vis = 0;
+        if (!SafeRead(widget, off.visibility, vis)) return;
+
+        bool hide = hidden.contains(path);
+        (*seen)[widget] = 1;
+        Apply(widget, vis, hide);
+
+        if (collect) {
+            std::string name = path.substr(path.find_last_of('/') + 1);
+            nodes->push_back({path, name, ue::ClassName(widget), depth,
+                              vis != kCollapsed && vis != kHidden, hide});
+        }
+        // Children of panels (Canvas, VerticalBox, Overlay, ...).
+        if (ue::IsA(widget, "PanelWidget")) {
+            ue::TArray<void*> slots{};
+            if (SafeRead(widget, off.panelSlots, slots) && slots.num > 0 && slots.num < 1024) {
+                for (int32_t i = 0; i < slots.num; ++i) {
+                    void *slot = nullptr, *child = nullptr;
+                    if (!SafeRead(slots.data, i * int32_t(sizeof(void*)), slot)) continue;
+                    if (!SafeRead(slot, off.slotContent, child)) continue;
+                    Visit(child, path + "/" + ue::ObjectName(child), depth + 1);
+                }
+            }
+        }
+        // Nested user widgets have their own tree.
+        if (ue::IsA(widget, "UserWidget")) {
+            void *tree = nullptr, *root = nullptr;
+            if (SafeRead(widget, off.widgetTree, tree) && SafeRead(tree, off.rootWidget, root))
+                Visit(root, path + "/" + ue::ObjectName(root), depth + 1);
+        }
     }
+
+    void Apply(void* widget, uint8_t vis, bool hide) {
+        auto it = g_original.find(widget);
+        if (hide) {
+            if (vis == kCollapsed) return;
+            g_original[widget] = vis;  // the game may change it itself; keep its latest wish
+            SetVisibility(widget, kCollapsed);
+        } else if (it != g_original.end()) {
+            SetVisibility(widget, it->second);
+            g_original.erase(it);
+        }
+    }
+};
+
+void LogTree(const std::vector<Node>& nodes) {
+    log::Info("HUD widget tree ({} widgets):", nodes.size());
+    for (const Node& n : nodes)
+        log::Info("  {}{} [{}]{}", std::string(size_t(n.depth) * 2, ' '), n.path, n.cls, n.visible ? "" : " (not visible)");
 }
 
 }  // namespace
 
-std::span<Element> Elements() { return g_elements; }
-
 bool Init() {
     fnSetVisibility = reinterpret_cast<SetVisibilityFn>(pdb::Address("UWidget::SetVisibility", 1));
-    offMyHud = pdb::Offset("APlayerController", "MyHUD");
-    offPlayerHud = pdb::Offset("AShooterHUD", "MyPlayerHUD");
-    offVisibility = pdb::Offset("UWidget", "Visiblity");  // sic, the engine's spelling
-    bool ok = fnSetVisibility && offMyHud >= 0 && offPlayerHud >= 0 && offVisibility >= 0;
-    for (Element& e : g_elements) {
-        e.offset = pdb::Offset(e.owner == Owner::Hud ? "AShooterHUD" : "UPlayerHUDUI", e.field);
-        if (e.offset < 0) log::Error("vanilla_hud: field {} not found", e.field);
-        e.hide = config::GetBool(ConfigKey(e), e.hideByDefault);
+    off.myHud = pdb::Offset("APlayerController", "MyHUD");
+    off.visibility = pdb::Offset("UWidget", "Visiblity");  // sic, the engine's spelling
+    off.widgetTree = pdb::Offset("UUserWidget", "WidgetTree");
+    off.rootWidget = pdb::Offset("UWidgetTree", "RootWidget");
+    off.panelSlots = pdb::Offset("UPanelWidget", "Slots");
+    off.slotContent = pdb::Offset("UPanelSlot", "Content");
+    bool ok = fnSetVisibility && off.myHud >= 0 && off.visibility >= 0 && off.widgetTree >= 0 &&
+              off.rootWidget >= 0 && off.panelSlots >= 0 && off.slotContent >= 0;
+    for (Root& r : g_roots) {
+        r.offset = pdb::Offset("AShooterHUD", r.field);
+        if (r.offset < 0) log::Error("vanilla_hud: AShooterHUD::{} not found", r.field);
     }
+
+    std::lock_guard lock(g_mutex);
+    for (const char* path : kDefaultHidden)
+        if (config::GetBool(std::string(kConfigPrefix) + path, true)) g_hiddenPaths.insert(path);
+    for (const std::string& key : config::Keys(kConfigPrefix))
+        if (config::GetBool(key, false)) g_hiddenPaths.insert(key.substr(std::char_traits<char>::length(kConfigPrefix)));
     if (!ok) log::Error("vanilla_hud: required symbols missing");
     return ok;
 }
 
-void SaveChoice(Element& e) { config::SetBool(ConfigKey(e), e.hide); }
-
 void Update() {
     void* hud = nullptr;
-    void* playerHud = nullptr;
-    if (SafeRead(ue::LocalPlayerController(), offMyHud, hud) && ue::IsA(hud, "ShooterHUD"))
-        SafeRead(hud, offPlayerHud, playerHud);
-
-    for (Element& e : g_elements) {
-        void* owner = e.owner == Owner::Hud ? hud : playerHud;
-        void* widget = nullptr;
-        bool present = owner && SafeRead(owner, e.offset, widget);
-        e.present = present;
-        if (present) Apply(e, widget);
+    if (!SafeRead(ue::LocalPlayerController(), off.myHud, hud) || !ue::IsA(hud, "ShooterHUD")) {
+        g_original.clear();
+        return;
     }
-    // Forget widgets that no longer exist (HUD recreated on respawn / level change).
-    if (!hud) g_original.clear();
+
+    std::set<std::string, std::less<>> hidden;
+    {
+        std::lock_guard lock(g_mutex);
+        hidden = g_hiddenPaths;
+    }
+    bool logTree = g_loggedTreeFor != hud;
+    bool collect = g_inspecting || logTree;
+    std::vector<Node> nodes;
+    std::unordered_map<void*, uint8_t> seen;
+    Walker w{hidden, collect, &nodes, &seen};
+    for (const Root& r : g_roots) {
+        void* widget = nullptr;
+        if (SafeRead(hud, r.offset, widget)) w.Visit(widget, r.label, 0);
+    }
+    // Forget widgets that are gone (HUD rebuilt on respawn, level change...).
+    std::erase_if(g_original, [&](const auto& kv) { return !seen.contains(kv.first); });
+
+    if (logTree && !nodes.empty()) {
+        LogTree(nodes);
+        g_loggedTreeFor = hud;
+    }
+    if (g_inspecting) {
+        std::lock_guard lock(g_mutex);
+        g_tree = std::move(nodes);
+    }
+}
+
+void SetInspecting(bool on) { g_inspecting = on; }
+
+std::vector<Node> Tree() {
+    std::lock_guard lock(g_mutex);
+    return g_tree;
+}
+
+void SetHidden(const std::string& path, bool hidden) {
+    {
+        std::lock_guard lock(g_mutex);
+        if (hidden) g_hiddenPaths.insert(path);
+        else g_hiddenPaths.erase(path);
+    }
+    config::SetBool(kConfigPrefix + path, hidden);
 }
 
 }  // namespace af::vanilla_hud

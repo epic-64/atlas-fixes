@@ -18,10 +18,13 @@ Set g_set;
 
 // Only the Lucide glyphs we use (see icons.h); pairs of [first, last], zero-terminated.
 const ImWchar kIconRanges[] = {
-    0xE0B4, 0xE0B4,  // droplet
+    0xE0B4, 0xE0B5,  // droplet, droplets
+    0xE0D2, 0xE0D2,  // flame
     0xE0F2, 0xE0F2,  // heart
+    0xE0F5, 0xE0F5,  // house
     0xE11E, 0xE11E,  // moon
-    0xE186, 0xE186,  // thermometer
+    0xE165, 0xE165,  // snowflake
+    0xE186, 0xE188,  // thermometer, thermometer-snowflake, thermometer-sun
     0xE1B0, 0xE1B0,  // wind
     0xE1B4, 0xE1B4,  // zap
     0xE25B, 0xE25B,  // drumstick

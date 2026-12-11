@@ -17,11 +17,34 @@ inline constexpr std::array<const char*, 17> kStatusNames = {
     "Vitamin A",   "Vitamin B",       "Vitamin C",      "Vitamin D",
     "Stamina recovery"};
 
+// EPrimalCharacterStatusState::Type from the PDB (subset we use).
+enum class StatusState : int {
+    Starvation = 2, Dehydration = 3, Suffocation = 4, Encumbered = 5,
+    Hypothermia = 6, Hyperthermia = 7, Injured = 8, Cold = 11, Hot = 12,
+    Exhausted = 31, LowStamina = 32, CombatState = 33,
+    Count = 39,
+};
+
+// Vitamin states: VitaminALowest = 14, then Low, High, Highest; B, C, D follow in blocks of 4.
+inline int VitaminState(int vitamin /*0..3*/, int level /*0 lowest, 1 low, 2 high, 3 highest*/) {
+    return 14 + vitamin * 4 + level;
+}
+
 struct Player {
     bool valid = false;
     std::string pawnClass;
     std::array<float, kStatusNames.size()> current{};
     std::array<float, kStatusNames.size()> max{};
+    uint64_t states = 0;  // bit i = UPrimalCharacterStatusComponent::IsInStatusState(i)
+
+    int level = 0;          // APrimalCharacter::GetCharacterLevel
+    float xpFrac = 0;       // progress to the next level, 0..1 (1 at max level)
+    int levelUpsAvailable = 0;
+    float wetness = 0;      // AShooterCharacter::Wetness, 0..1
+    bool indoors = false;   // AShooterCharacter::bIsIndoors
+
+    bool In(StatusState s) const { return (states >> int(s)) & 1; }
+    bool In(int state) const { return (states >> state) & 1; }
 };
 
 struct Snapshot {

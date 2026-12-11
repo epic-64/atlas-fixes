@@ -67,10 +67,13 @@ add_library(atlas_fixes SHARED
     src/game/ue.cpp
     src/game/state.cpp
     src/game/vanilla_hud.cpp
+    src/game/canvas_text.cpp
+    src/game/wild_levels.cpp
     src/render/fonts.cpp
     src/render/hud.cpp
     src/render/overlay.cpp
     src/render/panels.cpp
+    src/render/world_text.cpp
     "${CMAKE_CURRENT_BINARY_DIR}/resources.rc")
 target_include_directories(atlas_fixes PRIVATE src)
 target_compile_definitions(atlas_fixes PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)
@@ -84,6 +87,8 @@ add_executable(hud_preview
     src/core/log.cpp
     src/render/fonts.cpp
     src/render/hud.cpp
+    src/render/world_text.cpp
+    tools/hud_preview/canvas_text_stub.cpp
     "${CMAKE_CURRENT_BINARY_DIR}/resources.rc")
 target_include_directories(hud_preview PRIVATE src)
 target_compile_definitions(hud_preview PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)

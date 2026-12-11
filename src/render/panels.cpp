@@ -1,7 +1,16 @@
 #include "render/panels.h"
 
+#include <algorithm>
+#include <cctype>
+#include <climits>
+#include <cstring>
+#include <string>
+#include <vector>
+
 #include <imgui.h>
 
+#include "core/config.h"
+#include "game/canvas_text.h"
 #include "game/state.h"
 #include "game/vanilla_hud.h"
 
@@ -35,18 +44,116 @@ void StatusTab(const state::Snapshot& s) {
     }
 }
 
+bool ContainsNoCase(const std::string& hay, const char* needle) {
+    if (!*needle) return true;
+    auto it = std::search(hay.begin(), hay.end(), needle, needle + strlen(needle),
+                          [](char a, char b) { return std::tolower(uint8_t(a)) == std::tolower(uint8_t(b)); });
+    return it != hay.end();
+}
+
 void HudTab() {
-    ImGui::TextWrapped("Hide pieces of the game's own HUD. Ticked = hidden. Greyed out = not on screen right now.");
-    ImGui::Spacing();
-    for (vanilla_hud::Element& e : vanilla_hud::Elements()) {
-        bool hide = e.hide;
-        ImGui::BeginDisabled(!e.present);
-        if (ImGui::Checkbox(e.label, &hide)) {
-            e.hide = hide;
-            vanilla_hud::SaveChoice(e);
+    ImGui::TextWrapped(
+        "The game's own HUD widgets, live. Tick a box to hide that widget (and everything in it). "
+        "Grey = not currently visible. Choices are saved.");
+    static char filter[128] = "";
+    ImGui::SetNextItemWidth(-1);
+    ImGui::InputTextWithHint("##filter", "filter by name or class...", filter, sizeof(filter));
+
+    std::vector<vanilla_hud::Node> tree = vanilla_hud::Tree();
+    if (tree.empty()) {
+        ImGui::TextDisabled("no HUD right now (main menu?)");
+        return;
+    }
+
+    ImGui::BeginChild("tree", ImVec2(0, 460), ImGuiChildFlags_Border);
+    const float indent = ImGui::GetStyle().IndentSpacing;
+    const float x0 = ImGui::GetCursorPosX();
+    int skipBelow = INT_MAX;  // depth of a collapsed node whose subtree we're skipping
+    for (size_t i = 0; i < tree.size(); ++i) {
+        const vanilla_hud::Node& n = tree[i];
+        bool filtering = filter[0] != 0;
+        if (filtering) {
+            if (!ContainsNoCase(n.path, filter) && !ContainsNoCase(n.cls, filter)) continue;
+        } else {
+            if (n.depth > skipBelow) continue;
+            skipBelow = INT_MAX;
         }
-        ImGui::EndDisabled();
-        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", e.field);
+
+        ImGui::PushID(n.path.c_str());
+        ImGui::SetCursorPosX(x0 + (filtering ? 0 : n.depth * indent));
+        bool hide = n.hidden;
+        if (ImGui::Checkbox("##hide", &hide)) vanilla_hud::SetHidden(n.path, hide);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("hide %s", n.path.c_str());
+        ImGui::SameLine();
+
+        bool hasChildren = !filtering && i + 1 < tree.size() && tree[i + 1].depth > n.depth;
+        ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_NoTreePushOnOpen | ImGuiTreeNodeFlags_SpanAvailWidth;
+        if (!hasChildren) flags |= ImGuiTreeNodeFlags_Leaf;
+        if (n.depth < 1) flags |= ImGuiTreeNodeFlags_DefaultOpen;
+        if (!n.visible) ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+        const std::string& label = filtering ? n.path : n.name;
+        bool open = ImGui::TreeNodeEx("##node", flags, "%s  [%s]", label.c_str(), n.cls.c_str());
+        if (!n.visible) ImGui::PopStyleColor();
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", n.path.c_str());
+        if (hasChildren && !open) skipBelow = n.depth;
+        ImGui::PopID();
+    }
+    ImGui::EndChild();
+}
+
+// Live list of the text the game draws on the HUD canvas, with who drew it.
+void TextTab() {
+    bool restyle = config::GetBool("text:restyle", true);
+    if (ImGui::Checkbox("Restyle prompts and nameplates", &restyle)) config::SetBool("text:restyle", restyle);
+    canvas_text::Frame frame = canvas_text::Latest();
+    ImGui::TextDisabled("canvas %.0fx%.0f, %d lines", frame.canvasW, frame.canvasH, int(frame.lines.size()));
+    if (ImGui::BeginTable("text", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable | ImGuiTableFlags_ScrollY,
+                          ImVec2(0, 360))) {
+        ImGui::TableSetupColumn("Kind", ImGuiTableColumnFlags_WidthFixed, 80);
+        ImGui::TableSetupColumn("Text");
+        ImGui::TableSetupColumn("Pos", ImGuiTableColumnFlags_WidthFixed, 90);
+        ImGui::TableSetupColumn("Caller");
+        ImGui::TableHeadersRow();
+        for (const canvas_text::Line& l : frame.lines) {
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+            ImGui::TextUnformatted(canvas_text::KindName(l.kind));
+            ImGui::TableNextColumn();
+            ImGui::TextColored(ImVec4(l.r, l.g, l.b, 1), "%s", l.text.c_str());
+            ImGui::TableNextColumn();
+            ImGui::Text("%.0f, %.0f", l.x, l.y);
+            ImGui::TableNextColumn();
+            ImGui::TextDisabled("%s", l.caller.c_str());
+        }
+        ImGui::EndTable();
+    }
+
+    // Images, one row per call site (a site often draws many quads, e.g. hotbar slots).
+    ImGui::SeparatorText("Images (tick to hide)");
+    std::vector<const canvas_text::Image*> sites;
+    for (const canvas_text::Image& im : frame.images) {
+        bool seen = false;
+        for (const canvas_text::Image* s : sites) seen |= s->caller == im.caller;
+        if (!seen) sites.push_back(&im);
+    }
+    if (ImGui::BeginTable("images", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY, ImVec2(0, 260))) {
+        ImGui::TableSetupColumn("Hide", ImGuiTableColumnFlags_WidthFixed, 40);
+        ImGui::TableSetupColumn("Caller");
+        ImGui::TableSetupColumn("Pos / size", ImGuiTableColumnFlags_WidthFixed, 160);
+        ImGui::TableHeadersRow();
+        for (const canvas_text::Image* im : sites) {
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+            bool hidden = im->hidden;
+            ImGui::PushID(im->caller.c_str());
+            if (ImGui::Checkbox("##hide", &hidden)) config::SetBool("hideimage:" + im->caller, hidden);
+            ImGui::PopID();
+            ImGui::TableNextColumn();
+            ImGui::TextUnformatted(im->caller.c_str());
+            ImGui::TableNextColumn();
+            ImGui::Text("%.0f,%.0f  %.0fx%.0f", im->x, im->y, im->w, im->h);
+        }
+        ImGui::EndTable();
     }
 }
 
@@ -54,12 +161,26 @@ void HudTab() {
 
 void Draw(const state::Snapshot& s) {
     ImGui::SetNextWindowPos(ImVec2(40, 40), ImGuiCond_FirstUseEver);
-    ImGui::SetNextWindowSize(ImVec2(440, 0), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize(ImVec2(560, 0), ImGuiCond_FirstUseEver);
     ImGui::Begin("atlas-fixes");
     ImGui::TextDisabled("Insert toggles this overlay");
+    bool inspecting = false;
     if (ImGui::BeginTabBar("tabs")) {
         if (ImGui::BeginTabItem("HUD")) {
+            inspecting = true;
             HudTab();
+            ImGui::EndTabItem();
+        }
+        if (ImGui::BeginTabItem("Text")) {
+            TextTab();
+            ImGui::EndTabItem();
+        }
+        if (ImGui::BeginTabItem("Gameplay")) {
+            bool fixed = config::GetBool("gameplay:fixedWildLevels", true);
+            if (ImGui::Checkbox("Wild creatures at typical strength", &fixed))
+                config::SetBool("gameplay:fixedWildLevels", fixed);
+            ImGui::TextDisabled("No random levels: each species spawns at the average of what the game\n"
+                                "would roll, the same everywhere. Applies to newly spawned creatures.");
             ImGui::EndTabItem();
         }
         if (ImGui::BeginTabItem("Status")) {
@@ -69,6 +190,7 @@ void Draw(const state::Snapshot& s) {
         ImGui::EndTabBar();
     }
     ImGui::End();
+    vanilla_hud::SetInspecting(inspecting);  // the game thread only collects the tree while shown
 }
 
 }  // namespace af::panels

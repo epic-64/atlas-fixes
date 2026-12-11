@@ -2,6 +2,9 @@
 
 #include <windows.h>
 
+#include <map>
+#include <unordered_map>
+
 #include "core/hooks.h"
 #include "core/log.h"
 #include "core/pdb.h"
@@ -97,10 +100,15 @@ bool InstallTickHook(TickCallback callback) {
 }
 
 std::string NameToString(const FName& name) {
+    // An FName's text never changes, so cache it: tree walks resolve hundreds per tick.
+    static std::unordered_map<uint64_t, std::string> cache;
+    uint64_t key = (uint64_t(uint32_t(name.comparisonIndex)) << 32) | uint32_t(name.number);
+    if (auto it = cache.find(key); it != cache.end()) return it->second;
     FString s{};
     fnNameToString(&name, &s);
     std::string out = Narrow(s.chars.data, s.chars.num - 1);  // num includes the terminator
     if (s.chars.data) fnFree(s.chars.data);
+    if (cache.size() < 200000) cache.emplace(key, out);
     return out;
 }
 
@@ -119,13 +127,19 @@ std::string ClassName(const void* object) {
 bool IsA(const void* object, std::string_view className) {
     void* cls = nullptr;
     if (!SafeRead(object, off.objClass, cls)) return false;
-    for (int depth = 0; cls && depth < 64; ++depth) {
-        if (ObjectName(cls) == className) return true;
+    // Cache per (class, name): class hierarchies don't change at runtime.
+    static std::map<std::pair<void*, std::string>, bool, std::less<>> cache;
+    auto key = std::make_pair(cls, std::string(className));
+    if (auto it = cache.find(key); it != cache.end()) return it->second;
+    bool result = false;
+    for (void* c = cls; c && !result;) {
+        result = ObjectName(c) == className;
         void* super = nullptr;
-        SafeRead(cls, off.structSuper, super);
-        cls = super;
+        SafeRead(c, off.structSuper, super);
+        c = super;
     }
-    return false;
+    if (cache.size() < 50000) cache.emplace(std::move(key), result);
+    return result;
 }
 
 int32_t ObjectCount() {
@@ -148,6 +162,13 @@ void* LocalPlayerController() {
     if (!SafeRead(players.data, 0, player)) return nullptr;
     if (!SafeRead(player, off.playerController, controller)) return nullptr;
     return controller;
+}
+
+void* World() {
+    void *viewport = nullptr, *world = nullptr;
+    if (!SafeRead(Engine(), off.engineGameViewport, viewport)) return nullptr;
+    if (!SafeRead(viewport, off.viewportWorld, world)) return nullptr;
+    return world;
 }
 
 void* LocalPawn() {

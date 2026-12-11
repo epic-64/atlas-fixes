@@ -18,6 +18,7 @@
 #include "game/state.h"
 #include "render/fonts.h"
 #include "render/hud.h"
+#include "render/world_text.h"
 
 namespace {
 
@@ -42,11 +43,35 @@ af::state::Snapshot MakeScenario(const std::string& name) {
     p.valid = true;
     for (size_t i = 0; i < p.max.size(); ++i) p.max[i] = 100;
     p.max[7] = 300;  // weight
+    p.level = 23;
+    p.xpFrac = 0.58f;
+    float vit[] = {74, 66, 81, 58};
+    for (int i = 0; i < 4; ++i) p.current[12 + i] = vit[i];
     // Health, Stamina, Torpidity, Oxygen, Food, Water, Temperature, Weight
+    auto set = [&](af::state::StatusState st) { p.states |= uint64_t(1) << int(st); };
+    using SS = af::state::StatusState;
     if (name == "danger") {
         float v[] = {21, 14, 35, 48, 18, 9, 50, 306};
         for (int i = 0; i < 8; ++i) p.current[i] = v[i];
+        set(SS::Cold);
+        set(SS::Hypothermia);
+        set(SS::CombatState);
+        p.wetness = 0.64f;
+        set(af::state::StatusState(af::state::VitaminState(1, 0)));  // B lowest
+        set(af::state::StatusState(af::state::VitaminState(2, 1)));  // C low
+        float dvit[] = {62, 4, 21, 80};
+        for (int i = 0; i < 4; ++i) p.current[12 + i] = dvit[i];
+    } else if (name == "hot") {
+        float v[] = {66, 40, 0, 100, 55, 28, 50, 90};
+        for (int i = 0; i < 8; ++i) p.current[i] = v[i];
+        set(SS::Hot);
+        set(SS::Hyperthermia);
+        p.levelUpsAvailable = 2;
+        p.xpFrac = 1.0f;
     } else {
+        set(SS::Cold);
+        p.indoors = true;
+        p.wetness = 0.21f;
         float v[] = {84, 62, 0, 100, 71, 44, 50, 118};
         for (int i = 0; i < 8; ++i) p.current[i] = v[i];
     }
@@ -129,6 +154,7 @@ int wmain(int argc, wchar_t** argv) {
         ImGui_ImplDX11_NewFrame();
         ImGui::NewFrame();
         ImGui::GetBackgroundDrawList()->AddImage(reinterpret_cast<ImTextureID>(bgSrv), ImVec2(0, 0), io.DisplaySize);
+        af::world_text::Draw();
         af::hud::Draw(i < 30 ? start : snap);
         ImGui::Render();
         const float clear[4] = {0, 0, 0, 1};

@@ -51,4 +51,12 @@ void SetBool(std::string_view key, bool value) {
     SaveLocked();
 }
 
+std::vector<std::string> Keys(std::string_view prefix) {
+    std::lock_guard lock(g_mutex);
+    std::vector<std::string> out;
+    for (auto it = g_values.lower_bound(prefix); it != g_values.end() && it->first.starts_with(prefix); ++it)
+        out.push_back(it->first);
+    return out;
+}
+
 }  // namespace af::config

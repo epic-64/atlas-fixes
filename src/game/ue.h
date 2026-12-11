@@ -42,6 +42,7 @@ bool IsA(const void* object, std::string_view className);
 int32_t ObjectCount();
 
 void* Engine();          // GEngine
+void* World();           // the game viewport's world (single player: the one world)
 void* LocalPlayerController();
 void* LocalPawn();
 

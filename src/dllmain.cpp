@@ -8,6 +8,8 @@
 #include "core/log.h"
 #include "core/pdb.h"
 #include "game/state.h"
+#include "game/canvas_text.h"
+#include "game/wild_levels.h"
 #include "game/ue.h"
 #include "game/vanilla_hud.h"
 #include "render/overlay.h"
@@ -35,6 +37,7 @@ bool IsGameClient() {
 void OnGameTick(float delta) {
     af::state::Update(delta);
     af::vanilla_hud::Update();
+    af::canvas_text::EndFrame();
 }
 
 DWORD WINAPI InitThread(LPVOID) {
@@ -65,6 +68,8 @@ DWORD WINAPI InitThread(LPVOID) {
 
     if (!hooks::Init()) return 1;
     if (!ue::InstallTickHook(&OnGameTick)) return 1;
+    if (!canvas_text::Init()) log::Error("canvas text restyling unavailable");
+    if (!wild_levels::Init()) log::Error("fixed wild levels unavailable");
     if (!overlay::Install(g_module)) log::Error("overlay hooks failed; running without overlay");
     log::Info("atlas-fixes ready");
     return 0;

@@ -19,9 +19,11 @@
 #include "core/hooks.h"
 #include "core/log.h"
 #include "game/state.h"
+#include "game/vanilla_hud.h"
 #include "render/fonts.h"
 #include "render/hud.h"
 #include "render/panels.h"
+#include "render/world_text.h"
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND, UINT, WPARAM, LPARAM);
 
@@ -217,8 +219,10 @@ void RenderFrame() {
     }
     ImGui::NewFrame();
     state::Snapshot snapshot = state::Get();
+    world_text::Draw();
     hud::Draw(snapshot);
     if (visible) panels::Draw(snapshot);
+    else vanilla_hud::SetInspecting(false);
     ImGui::Render();
 
     // The DX11 backend restores pipeline state itself, but not the render targets.

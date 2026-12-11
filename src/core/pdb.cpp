@@ -182,4 +182,21 @@ uint32_t SizeOf(std::string_view type) {
     return id && TypeInfo(id, TI_GET_LENGTH, len) ? uint32_t(len) : 0;
 }
 
+Function FunctionAt(uintptr_t address) {
+    std::lock_guard lock(g_mutex);
+    if (!g_base) return {};
+    alignas(SYMBOL_INFOW) char buf[sizeof(SYMBOL_INFOW) + MAX_SYM_NAME * sizeof(WCHAR)] = {};
+    auto* info = reinterpret_cast<SYMBOL_INFOW*>(buf);
+    info->SizeOfStruct = sizeof(SYMBOL_INFOW);
+    info->MaxNameLen = MAX_SYM_NAME;
+    DWORD64 displacement = 0;
+    if (!SymFromAddrW(kSession, address, &displacement, info)) return {};
+    Function f;
+    int n = WideCharToMultiByte(CP_UTF8, 0, info->Name, int(info->NameLen), nullptr, 0, nullptr, nullptr);
+    f.name.resize(n);
+    WideCharToMultiByte(CP_UTF8, 0, info->Name, int(info->NameLen), f.name.data(), n, nullptr, nullptr);
+    f.start = uintptr_t(address - displacement);
+    return f;
+}
+
 }  // namespace af::pdb

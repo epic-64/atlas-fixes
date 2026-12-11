@@ -14,5 +14,11 @@ inline constexpr char kMoon[] = "\xEE\x84\x9E";         // U+E11E moon
 inline constexpr char kThermometer[] = "\xEE\x86\x86";  // U+E186 thermometer
 inline constexpr char kSwords[] = "\xEE\x8A\xB4";       // U+E2B4 swords
 inline constexpr char kSparkles[] = "\xEE\x90\x92";     // U+E412 sparkles
+inline constexpr char kSnowflake[] = "\xEE\x85\xA5";    // U+E165 snowflake
+inline constexpr char kThermoCold[] = "\xEE\x86\x87";   // U+E187 thermometer-snowflake
+inline constexpr char kThermoHot[] = "\xEE\x86\x88";    // U+E188 thermometer-sun
+inline constexpr char kFlame[] = "\xEE\x83\x92";        // U+E0D2 flame
+inline constexpr char kDroplets[] = "\xEE\x82\xB5";     // U+E0B5 droplets
+inline constexpr char kHouse[] = "\xEE\x83\xB5";        // U+E0F5 house
 
 }  // namespace af::icons

@@ -4,6 +4,7 @@ Usage:
   python tools/pdb_query.py sym  <wildcard>          e.g.  sym "UObject::ProcessEvent"
   python tools/pdb_query.py type <TypeName>          e.g.  type APrimalCharacter
   python tools/pdb_query.py types <wildcard>         e.g.  types "*InventoryComponent*"
+  python tools/pdb_query.py sig  <wildcard>          e.g.  sig "UCanvas::DrawText*"
 
 Uses the system DbgHelp.dll. The first load of the 460 MB PDB takes a while.
 """
@@ -107,6 +108,8 @@ def children(base, type_id):
 
 
 def describe_type_id(base, tid):
+    if tid is None:
+        return "?"
     """Best-effort readable name of a field's type."""
     n = type_name(base, tid)
     if n:
@@ -183,13 +186,39 @@ def cmd_type(base, name):
         print(line)
 
 
+def cmd_sig(base, pattern):
+    """Function signatures: return type and parameter types (excluding `this`)."""
+    hits = []
+
+    @ENUM_CB
+    def cb(info, size, ctx):
+        s = info.contents
+        if s.Tag == SymTagFunction:
+            hits.append((s.Address - base, s.TypeIndex, s.Name[: s.NameLen]))
+        return len(hits) < 200
+
+    dbghelp.SymEnumSymbolsW(FAKE_PROCESS, ctypes.c_ulonglong(base), pattern, cb, None)
+    for rva, ti, name in sorted(hits, key=lambda h: h[2]):
+        ret = describe_type_id(base, type_info(base, ti, TI_GET_TYPE, wt.ULONG))
+        args = []
+        for k in children(base, ti):
+            t = type_info(base, k, TI_GET_TYPE, wt.ULONG)
+            a = describe_type_id(base, t)
+            # SymTagUDT by value: MSVC x64 passes classes with a user-declared copy ctor
+            # or dtor (e.g. TEnumAsByte, FVector) by hidden reference. Check the disasm.
+            if type_info(base, t, TI_GET_SYMTAG, wt.ULONG) == 11:
+                a += " [by-value class: may be passed by pointer, check disasm]"
+            args.append(a)
+        print(f"rva=0x{rva:08X} {ret} {name}({', '.join(args)})")
+
+
 def main():
     if len(sys.argv) < 3:
         print(__doc__)
         return 1
     base = init()
     cmd, arg = sys.argv[1], sys.argv[2]
-    {"sym": cmd_sym, "type": cmd_type, "types": cmd_types}[cmd](base, arg)
+    {"sym": cmd_sym, "type": cmd_type, "types": cmd_types, "sig": cmd_sig}[cmd](base, arg)
     return 0
 
 

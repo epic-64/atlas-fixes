@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <string>
 #include <string_view>
 
 // Runtime lookups into AtlasGame.pdb (shipped with the game) through DbgHelp.
@@ -20,5 +21,13 @@ int32_t Offset(std::string_view type, std::string_view field);
 
 // sizeof(type), or 0 if missing.
 uint32_t SizeOf(std::string_view type);
+
+// The function containing `address` (e.g. a return address). Empty name if unknown.
+// Slow (DbgHelp): cache results.
+struct Function {
+    std::string name;
+    uintptr_t start = 0;
+};
+Function FunctionAt(uintptr_t address);
 
 }  // namespace af::pdb
