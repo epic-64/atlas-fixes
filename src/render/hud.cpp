@@ -220,6 +220,61 @@ float Pill(ImDrawList* dl, ImVec2 pos, float h, const char* glyph, const char* l
     return w;
 }
 
+// A heart outline as a polygon, unit width, centred on (0, 0): the classic parametric
+// heart, x = 16 sin^3 t, y = 13 cos t - 5 cos 2t - 2 cos 3t - cos 4t, normalized, with its
+// notch and tip trimmed to clean points.
+const std::vector<ImVec2>& HeartShape() {
+    static const std::vector<ImVec2> shape = [] {
+        // Near t = 0 the curve runs straight down into a thin slit at the notch, which
+        // anti-aliasing turns into a stripe; skip that stretch so the notch is a clean V.
+        auto at = [](float t) {
+            return ImVec2(16 * std::pow(std::sin(t), 3.0f),
+                          -(13 * std::cos(t) - 5 * std::cos(2 * t) - 2 * std::cos(3 * t) - std::cos(4 * t)));
+        };
+        // The bottom tip (t = pi) has the same kind of thin spike: cut it to a clean point too.
+        const float skip = 0.42f, tipSkip = 0.80f;
+        const int n = 22;  // points per side
+        std::vector<ImVec2> pts;
+        for (int i = 0; i <= n; ++i) pts.push_back(at(skip + (kPi - tipSkip - skip) * i / n));  // right side, down
+        pts.push_back(ImVec2(0, at(kPi - tipSkip).y + 5.5f));                                  // the tip
+        for (int i = 0; i <= n; ++i) pts.push_back(at(kPi + tipSkip + (kPi - tipSkip - skip) * i / n));  // left side, up
+        pts.push_back(ImVec2(0, at(skip).y + 1.5f));                                           // the notch
+        float minY = 1e9f, maxY = -1e9f;
+        for (const ImVec2& v : pts) {
+            minY = std::min(minY, v.y);
+            maxY = std::max(maxY, v.y);
+        }
+        float midY = (minY + maxY) / 2;
+        for (ImVec2& v : pts) v = ImVec2(v.x / 32.0f, (v.y - midY) / 32.0f);
+        return pts;
+    }();
+    return shape;
+}
+
+// Health as a row of hearts, each worth an equal share of max health. Hearts fill left to
+// right (partial hearts are clipped), with the damage trail draining across them in white.
+void Hearts(ImDrawList* dl, float x, float cy, int count, float size, float spacing, const BarAnim& anim, float alpha,
+            float S) {
+    const std::vector<ImVec2>& unit = HeartShape();
+    std::vector<ImVec2> pts(unit.size());
+    for (int i = 0; i < count; ++i) {
+        float hx = x + i * (size + spacing);
+        ImVec2 c(hx + size / 2, cy);
+        for (size_t k = 0; k < unit.size(); ++k) pts[k] = ImVec2(c.x + unit[k].x * size, c.y + unit[k].y * size);
+        dl->AddConcavePolyFilled(pts.data(), int(pts.size()), Col({0, 0, 0}, 0.45f * alpha));
+        dl->AddPolyline(pts.data(), int(pts.size()), Col(kWhite, 0.14f * alpha), ImDrawFlags_Closed, 1.0f * S);
+        auto fill = [&](float frac, ImU32 col) {
+            float f = std::clamp(frac * count - i, 0.0f, 1.0f);
+            if (f <= 0.01f) return;
+            dl->PushClipRect(ImVec2(hx - 1, cy - size), ImVec2(hx + size * f, cy + size), true);
+            dl->AddConcavePolyFilled(pts.data(), int(pts.size()), col);
+            dl->PopClipRect();
+        };
+        fill(anim.trail, Col(kWhite, 0.55f * alpha));
+        fill(anim.shown, Col(kHealth, alpha));
+    }
+}
+
 // The mark for anything that can kill you: a pulsing red halo around the element (a circle
 // of radius r at c) and a red "!" badge on its top-right.
 void DangerMark(ImDrawList* dl, ImVec2 c, float r, float alpha, float S) {
@@ -456,7 +511,7 @@ void DrawItemLog(ImDrawList* dl, const state::Player& p, float A, float S, ImVec
 
 // --- Single-row layout: everything about you in one capsule along the bottom centre -----
 //
-//   B ━ | (🍗) (💧) |  ━━━━━━  ━━━━  | ❄ 💧64% ⚔      (health bar at the screen centre)
+//   B ━ | (🍗) (💧) |  ♥♥♥♥♥♥♥♡♡♡  ━━━━  | ❄ 💧64% ⚔      (hearts at the screen centre)
 //
 // Groups appear only when they have something in them; every item's width follows its
 // fade so the row re-centres smoothly.
@@ -475,13 +530,14 @@ void DrawSingleRow(ImDrawList* dl, const state::Player& p, float A, float S, ImV
     bool urgent = false;  // keeps the capsule lit
 
     // Group 0: vitals.
-    // Health and stamina: bare bars, told apart by colour. Low health pulses the bar.
+    // Health as a row of hearts, stamina as a bare bar. Low health pulses the hearts.
     float health = Frac(p, Health), stamina = Frac(p, Stamina);
     {
-        const float bw = 150 * S, bh = 8 * S;
+        const int count = 10;
+        const float hs = 15 * S, hg = 3 * S;
         float pulse = health < 0.3f ? 0.6f + 0.4f * Pulse(health < 0.15f ? 9.0f : 5.0f) : 1.0f;
-        items.push_back({0, bw, 1, [=](float x, float cy, float a) {
-                             Bar(dl, ImVec2(x, cy - bh / 2), ImVec2(bw, bh), g.health, kHealth, a * pulse);
+        items.push_back({0, count * hs + (count - 1) * hg, 1, [=](float x, float cy, float a) {
+                             Hearts(dl, x, cy, count, hs, hg, g.health, a * pulse, S);
                          }});
     }
     {
