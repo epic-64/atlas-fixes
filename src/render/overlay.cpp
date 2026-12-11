@@ -52,7 +52,7 @@ ID3D11RenderTargetView* g_rtv = nullptr;
 HWND g_hwnd = nullptr;
 bool g_imguiReady = false;
 void* g_dllModule = nullptr;
-float g_fontScale = 0;  // scale the font atlas was built for
+float g_fontScale = 0, g_fontHudSize = 0;  // what the font atlas was built for
 
 // HUD scale from the back-buffer height: 1.0 at 1080p.
 float ScaleFor(UINT height) { return std::clamp(height / 1080.0f, 0.75f, 3.0f); }
@@ -61,8 +61,10 @@ void RebuildFontsIfNeeded() {
     DXGI_SWAP_CHAIN_DESC desc;
     if (FAILED(g_swapChain->GetDesc(&desc))) return;
     float scale = ScaleFor(desc.BufferDesc.Height);
-    if (std::fabs(scale - g_fontScale) < 0.01f) return;
-    fonts::Build(g_dllModule, scale);
+    float hudSize = config::HudSize();
+    if (std::fabs(scale - g_fontScale) < 0.01f && std::fabs(hudSize - g_fontHudSize) < 0.01f) return;
+    fonts::Build(g_dllModule, scale, hudSize);
+    g_fontHudSize = hudSize;
     ImGui_ImplDX11_InvalidateDeviceObjects();  // font texture is recreated on the next NewFrame
     g_fontScale = scale;
 }

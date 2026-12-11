@@ -333,7 +333,7 @@ int wmain(int argc, wchar_t** argv) {
     io.DisplaySize = ImVec2(float(w), float(h));
     io.DeltaTime = 1.0f / 60;
     ImGui_ImplDX11_Init(dev, ctx);
-    af::fonts::Build(GetModuleHandleW(nullptr), std::clamp(h / 1080.0f, 0.75f, 3.0f));
+    af::fonts::Build(GetModuleHandleW(nullptr), std::clamp(h / 1080.0f, 0.75f, 3.0f), 1.3f);  // hud:size default
 
     af::state::Snapshot snap = MakeScenario(scenario);
     if (scenario == "character" || scenario == "character-nopoints") af::inventory_screen::ShowCharacter();

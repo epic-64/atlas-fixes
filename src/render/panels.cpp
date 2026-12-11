@@ -1,6 +1,7 @@
 #include "render/panels.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cctype>
 #include <climits>
 #include <cstring>
@@ -10,6 +11,7 @@
 #include <imgui.h>
 
 #include "core/config.h"
+#include "render/fonts.h"
 #include "game/canvas_text.h"
 #include "game/state.h"
 #include "game/vanilla_hud.h"
@@ -55,6 +57,8 @@ void HudTab() {
     bool row = config::GetBool("hud:singleRow", true);
     if (ImGui::Checkbox("Single-row layout (vitals, needs and statuses in one capsule)", &row))
         config::SetBool("hud:singleRow", row);
+    int size = int(std::lround(config::HudSize() * 100));
+    if (ImGui::SliderInt("HUD size", &size, 70, 200, "%d%%")) config::SetFloat("hud:size", float(size));
     ImGui::Separator();
     ImGui::TextWrapped(
         "The game's own HUD widgets, live. Tick a box to hide that widget (and everything in it). "

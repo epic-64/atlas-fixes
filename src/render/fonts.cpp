@@ -2,6 +2,7 @@
 
 #include <windows.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
@@ -157,11 +158,12 @@ void ComputeIconCentres(ImFontAtlas* atlas) {
 
 }  // namespace
 
-void Build(void* dllModule, float scale) {
+void Build(void* dllModule, float scale, float hudSize) {
     ImFontAtlas* atlas = ImGui::GetIO().Fonts;
     atlas->Clear();
     g_set = {};
     g_set.scale = scale;
+    g_set.hudScale = scale * hudSize;
 
     std::string semibold = WindowsFont("seguisb.ttf");
     if (semibold.empty()) semibold = WindowsFont("segoeui.ttf");
@@ -179,6 +181,11 @@ void Build(void* dllModule, float scale) {
     g_set.promptKey = AddText(atlas, semibold, 15.0f * scale);
     g_set.title = AddText(atlas, semibold, 26.0f * scale);
     g_set.heading = AddText(atlas, semibold, 21.0f * scale);
+    // The HUD: glanced at, so a touch smaller than the screens, but its labels no longer
+    // tiny: at the default 130% about 16.5 and 14 px real (em) size at 1080p.
+    g_set.hudText = AddText(atlas, semibold, 17.0f * g_set.hudScale);
+    if (haveIcons) AddIcons(atlas, lucide, lucideSize, 16.0f * g_set.hudScale, true);
+    g_set.hudLabel = AddText(atlas, semibold, 14.5f * g_set.hudScale);
     // The screens' sizes are real font sizes (em, as in Windows or CSS), converted.
     const float em = LineHeightPerEm(semibold) * scale;
     g_set.screenText = AddText(atlas, semibold, 18.0f * em);
@@ -188,14 +195,15 @@ void Build(void* dllModule, float scale) {
     g_set.screenHeading = AddText(atlas, semibold, 22.0f * em);
     log::Info("screen fonts: line height {:.2f} em", em / scale);
     if (haveIcons) {
-        AddIcons(atlas, lucide, lucideSize, 28.0f * scale, false);  // drawn at <= 28 px
+        // Drawn at up to 28 px (HUD rings: 28 at HUD scale).
+        AddIcons(atlas, lucide, lucideSize, 28.0f * std::max(scale, g_set.hudScale), false);
         g_set.icons = atlas->Fonts.back();
     } else {
         g_set.icons = g_set.text;
     }
     atlas->Build();
     if (haveIcons) ComputeIconCentres(atlas);
-    log::Info("fonts built at scale {:.2f}", scale);
+    log::Info("fonts built at scale {:.2f}, HUD {:.2f}", scale, g_set.hudScale);
 }
 
 const Set& Get() { return g_set; }

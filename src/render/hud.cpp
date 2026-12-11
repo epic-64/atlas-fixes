@@ -25,6 +25,15 @@ namespace {
 
 using namespace af::ui;
 
+// The HUD's fonts and scale, under the usual names: text, label and scale are the HUD's own.
+fonts::Set HudFonts() {
+    fonts::Set f = fonts::Get();
+    if (f.hudText) f.text = f.hudText;
+    if (f.hudLabel) f.label = f.hudLabel;
+    f.scale = f.hudScale;
+    return f;
+}
+
 // Status indices (EPrimalCharacterStatusValue::Type).
 enum Stat { Health = 0, Stamina = 1, Torpidity = 2, Oxygen = 3, Food = 4, Water = 5, Weight = 7, VitaminA = 12 };
 
@@ -139,7 +148,7 @@ constexpr float kPillH = 26;
 // A pill with an empty label is a round icon-only chip.
 float PillWidth(const char* label, float scale) {
     if (!*label) return kPillH * scale;
-    ImFont* font = fonts::Get().label;
+    ImFont* font = HudFonts().label;
     float tw = font->CalcTextSizeA(font->FontSize, FLT_MAX, 0, label).x;
     return (kPillPadL + kPillIcon + kPillGap + kPillPadR) * scale + tw;
 }
@@ -147,7 +156,7 @@ float PillWidth(const char* label, float scale) {
 // Rounded status pill: [icon Label]. Returns its width.
 float Pill(ImDrawList* dl, ImVec2 pos, float h, const char* glyph, const char* label, Rgb color, Edge edge,
            float alpha, float scale) {
-    const fonts::Set& f = fonts::Get();
+    const fonts::Set& f = HudFonts();
     ImFont* font = f.label;
     float fs = font->FontSize;
     ImVec2 ts = font->CalcTextSizeA(fs, FLT_MAX, 0, label);
@@ -236,7 +245,7 @@ void DangerMark(ImDrawList* dl, ImVec2 c, float r, float alpha, float S) {
     ImVec2 bc(c.x + r * 0.72f, c.y - r * 0.72f);
     float br = std::max(5.5f * S, r * 0.38f);
     dl->AddCircleFilled(bc, br, Col(kDanger, alpha), 20);
-    ImFont* bf = fonts::Get().label;
+    ImFont* bf = HudFonts().label;
     float fs = bf->FontSize * std::min(1.0f, br / (7 * S));
     ImVec2 ts = bf->CalcTextSizeA(fs, FLT_MAX, 0, "!");
     dl->AddText(bf, fs, ImVec2(std::round(bc.x - ts.x / 2), std::round(bc.y - ts.y / 2)), Col(kWhite, alpha), "!");
@@ -283,7 +292,7 @@ void DrawHotbar(ImDrawList* dl, const state::Player& p, float A, float S, float 
     float HA = A * g.hotbar.alpha;
     if (HA < 0.01f) return;
 
-    const fonts::Set& f = fonts::Get();
+    const fonts::Set& f = HudFonts();
     const float size = 50 * S, gap = 6 * S, r = 8 * S;
     const float x0 = std::round(24 * S), y0 = std::round(24 * S);  // top-left corner
 
@@ -340,7 +349,7 @@ void DrawBuffs(ImDrawList* dl, const state::Player& p, float A, float S, ImVec2 
     g.buffAge.swap(ages);
     if (p.buffs.empty()) return;
 
-    const fonts::Set& f = fonts::Get();
+    const fonts::Set& f = HudFonts();
     const float size = 40 * S, gap = 8 * S, r = 7 * S, rowH = size + 26 * S;
     const int perRow = 6;
     const float left = 28 * S, bottom = screen.y - 24 * S;  // same bottom edge as the vitals capsule
@@ -395,7 +404,7 @@ void DrawItemLog(ImDrawList* dl, const state::Player& p, float A, float S, ImVec
     g.noticeAge.swap(ages);
     if (p.itemLog.empty()) return;
 
-    const fonts::Set& f = fonts::Get();
+    const fonts::Set& f = HudFonts();
     const float rowH = 32 * S, gap = 5 * S, icon = 24 * S, padX = 10 * S, r = rowH / 2;
     // Just above-right of the crosshair, newest nearest to it, so gathering reads at a glance
     // (the info hint card sits below the crosshair).
@@ -441,7 +450,7 @@ void DrawItemLog(ImDrawList* dl, const state::Player& p, float A, float S, ImVec
 // fade so the row re-centres smoothly. Full health and full stamina fold away too, so with
 // nothing to report the whole capsule fades out.
 void DrawSingleRow(ImDrawList* dl, const state::Player& p, float A, float S, ImVec2 screen, float dt) {
-    const fonts::Set& f = fonts::Get();
+    const fonts::Set& f = HudFonts();
     using SS = state::StatusState;
     struct Item {
         int group;
@@ -507,12 +516,13 @@ void DrawSingleRow(ImDrawList* dl, const state::Player& p, float A, float S, ImV
                              ImVec2 lc(x + lr, cy);
                              dl->AddCircleFilled(lc, lr, Col(kPanel, 0.6f * a), 24);
                              dl->AddCircle(lc, lr - 1 * S, Col(c, 0.7f * a), 24, 1.5f * S);
-                             Icon(dl, glyph, lc, 13 * S, Col(Mix(c, kWhite, 0.3f), a));
+                             Icon(dl, glyph, lc, 13 * S, Col(kVitamin[v], a));
                              if (deadly) DangerMark(dl, lc, lr, a, S);
                              ImVec2 b0(x + lw, std::round(cy - bh / 2)), b1(x + lw + bw, b0.y + bh);
                              dl->AddRectFilled(b0, b1, Col({0, 0, 0}, 0.45f * a), bh / 2);
                              if (frac > 0.002f)
-                                 dl->AddRectFilled(b0, ImVec2(b0.x + std::max(bh, bw * frac), b1.y), Col(c, a), bh / 2);
+                                 dl->AddRectFilled(b0, ImVec2(b0.x + std::max(bh, bw * frac), b1.y), Col(kVitamin[v], a),
+                                                   bh / 2);
                          }});
     }
 
@@ -645,7 +655,7 @@ void DrawSingleRow(ImDrawList* dl, const state::Player& p, float A, float S, ImV
 void SetLayout(Layout layout) { g_layout = layout; }
 
 void Draw(const state::Snapshot& s) {
-    const fonts::Set& f = fonts::Get();
+    const fonts::Set& f = HudFonts();
     if (!f.icons) return;
     ImGuiIO& io = ImGui::GetIO();
     float dt = std::clamp(io.DeltaTime, 0.0f, 0.1f);
@@ -789,13 +799,17 @@ void Draw(const state::Snapshot& s) {
             // Quiet while fine; flagged ones light up, the worst ones pulse.
             float a = A * (lowest || highest ? 0.75f + 0.25f * Pulse(5) : low || high ? 1.0f : 0.7f);
             float rowY = y0 + padY + rowH * v + (rowH - 4 * S) / 2;
-            Icon(dl, kVitaminGlyphs[v], ImVec2(x0 + padX + 8 * S, rowY), 16 * S, Col(Mix(c, kWhite, 0.3f), a));
+            Icon(dl, kVitaminGlyphs[v], ImVec2(x0 + padX + 8 * S, rowY), 16 * S, Col(kVitamin[v], a));
             float bx = x0 + padX + letterW;
             ImVec2 b0(bx, std::round(rowY - h / 2)), b1(bx + w, std::round(rowY - h / 2) + h);
             dl->AddRectFilled(b0, b1, Col({0, 0, 0}, 0.45f * a), h / 2);
             dl->AddRectFilled(b0, b1, Col(kWhite, 0.08f * a), h / 2);
             float frac = Frac(p, VitaminA + v);
-            if (frac > 0.002f) dl->AddRectFilled(b0, ImVec2(b0.x + std::max(h, w * frac), b1.y), Col(c, a), h / 2);
+            // The bar keeps the vitamin's colour; a low or high one gets a warning outline.
+            if (frac > 0.002f) dl->AddRectFilled(b0, ImVec2(b0.x + std::max(h, w * frac), b1.y), Col(kVitamin[v], a), h / 2);
+            if (low || high || lowest || highest)
+                dl->AddRect(ImVec2(b0.x - 2 * S, b0.y - 2 * S), ImVec2(b1.x + 2 * S, b1.y + 2 * S), Col(c, a), h / 2 + 2 * S, 0,
+                            1.5f * S);
             if (lowest || highest) DangerMark(dl, ImVec2(x0 + padX + 4 * S, rowY), 7 * S, A, S);
         }
     }

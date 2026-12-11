@@ -19,11 +19,16 @@ struct Set {
     ImFont* screenLabel = nullptr;
     ImFont* screenTitle = nullptr;
     ImFont* screenHeading = nullptr;
-    float scale = 1.0f;       // HUD scale the fonts were built for (screen height / 1080)
+    // The HUD (status bar, hotbar, buffs): its own size on top of the screen scale.
+    ImFont* hudText = nullptr;
+    ImFont* hudLabel = nullptr;
+    float scale = 1.0f;       // scale the fonts were built for (screen height / 1080)
+    float hudScale = 1.0f;    // scale * the HUD size setting
 };
 
 // Builds the font atlas. Call after ImGui::CreateContext, before the first NewFrame.
-void Build(void* dllModule, float scale);
+// hudSize: the HUD's own size factor (1 = as designed at 1080p).
+void Build(void* dllModule, float scale, float hudSize = 1.0f);
 const Set& Get();
 
 // Optical centre of a large icon glyph, relative to its text draw position, in pixels at

@@ -517,7 +517,7 @@ void DrawCharacter(const state::Snapshot& s, ImVec2 a, ImVec2 b, float A, float 
             float max = p.max[idx], vfrac = max > 0 ? std::clamp(p.current[idx] / max, 0.0f, 1.0f) : 0.0f;
             bool low = p.In(state::VitaminState(v, 0)) || p.In(state::VitaminState(v, 1));
             bool high = p.In(state::VitaminState(v, 2)) || p.In(state::VitaminState(v, 3));
-            Rgb color = low || high ? kWarn : kVitamin[v];
+            Rgb color = kVitamin[v];  // its own colour; "low" / "high" beside it says the rest
             Icon(dl, glyphs[v], ImVec2(x + f.label->FontSize * 0.55f, y + f.label->FontSize / 2), f.label->FontSize * 0.95f,
                  Col(kVitamin[v], A));
             dl->AddText(f.label, f.label->FontSize, ImVec2(x + iconW, y), Col(kWhite, 0.75f * A), kVitaminFood[v]);

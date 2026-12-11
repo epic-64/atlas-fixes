@@ -15,6 +15,12 @@ void SetBool(std::string_view key, bool value);
 float GetFloat(std::string_view key, float fallback);
 void SetFloat(std::string_view key, float value);
 
+// The HUD's size on top of the screen scale (hud:size, percent; 1 = as designed at 1080p).
+inline float HudSize() {
+    float percent = GetFloat("hud:size", 130.0f);
+    return (percent < 70.0f ? 70.0f : percent > 200.0f ? 200.0f : percent) / 100.0f;
+}
+
 // Master switch for everything we change about the UI ("ui:enabled"): off shows the game's
 // own UI untouched, for comparisons. Cheap (an atomic), so it can be checked per draw call.
 bool UiEnabled();
