@@ -68,6 +68,7 @@ void SetVisibility(void* widget, uint8_t visibility) { fnSetVisibility(widget, &
 
 struct {
     int32_t myHud = -1, visibility = -1, widgetTree = -1, rootWidget = -1, panelSlots = -1, slotContent = -1;
+    int32_t tutorialHint = -1;  // AShooterHUD::TutorialHintString
 } off;
 
 // Shared state.
@@ -134,6 +135,27 @@ struct Walker {
     }
 };
 
+// The tutorial label's text (e.g. the fists' wall of combat controls) comes from
+// AShooterHUD::TutorialHintString, set through AShooterPlayerController::SetTutorialHintText.
+// The label re-shows itself when the text changes, so while it's hidden we also empty the
+// string in place: Num 1 is just the terminator, the allocation stays the game's.
+constexpr const char* kTutorialLabel = "TopOverlay/CanvasPanel_0/TutorialHintLabel";
+
+void ClearTutorialHint(void* hud) {
+    ue::FString s{};
+    if (!SafeRead(hud, off.tutorialHint, s) || !s.chars.data || s.chars.num <= 1) return;
+    static bool logged = false;
+    if (!logged) {
+        logged = true;
+        log::Info("vanilla_hud: clearing tutorial hint \"{}\"", ue::ReadFString(hud, off.tutorialHint, 80));
+    }
+    wchar_t probe = 0;
+    if (!SafeCopy(&probe, s.chars.data, sizeof(probe))) return;  // buffer still readable?
+    s.chars.data[0] = L'\0';
+    auto* stored = reinterpret_cast<ue::FString*>(static_cast<uint8_t*>(hud) + off.tutorialHint);
+    stored->chars.num = 1;
+}
+
 void LogTree(const std::vector<Node>& nodes) {
     log::Info("HUD widget tree ({} widgets):", nodes.size());
     for (const Node& n : nodes)
@@ -150,6 +172,7 @@ bool Init() {
     off.rootWidget = pdb::Offset("UWidgetTree", "RootWidget");
     off.panelSlots = pdb::Offset("UPanelWidget", "Slots");
     off.slotContent = pdb::Offset("UPanelSlot", "Content");
+    off.tutorialHint = pdb::Offset("AShooterHUD", "TutorialHintString");
     bool ok = fnSetVisibility && off.myHud >= 0 && off.visibility >= 0 && off.widgetTree >= 0 &&
               off.rootWidget >= 0 && off.panelSlots >= 0 && off.slotContent >= 0;
     for (Root& r : g_roots) {
@@ -187,6 +210,7 @@ void Update() {
         void* widget = nullptr;
         if (SafeRead(hud, r.offset, widget)) w.Visit(widget, r.label, 0);
     }
+    if (hidden.contains(kTutorialLabel)) ClearTutorialHint(hud);
     // Forget widgets that are gone (HUD rebuilt on respawn, level change...).
     std::erase_if(g_original, [&](const auto& kv) { return !seen.contains(kv.first); });
 

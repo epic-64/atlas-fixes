@@ -28,6 +28,9 @@ struct {
     // Buffs
     int32_t buffs = -1, buffDesc = -1, buffDeactivateAfter = -1, buffStart = -1;
     int32_t descIcon = -1, descName = -1, descColor = -1;
+    // Item log (AShooterHUD::ItemHUDNotifications, TArray<FHUDNotification>)
+    int32_t itemNotices = -1, noticeSize = 0, noticeString = -1, noticeTexture = -1, noticeRemaining = -1,
+            noticeColor = -1, noticeStarted = -1, noticeItemName = -1, noticeQuantity = -1;
 } off;
 
 // bool UPrimalCharacterStatusComponent::IsInStatusState(EPrimalCharacterStatusState::Type) const.
@@ -184,6 +187,42 @@ void ReadBuffs(void* pawn, Player& p) {
     }
 }
 
+std::string TrimVerb(std::string s) {
+    while (!s.empty() && (s.back() == ' ' || s.back() == ':')) s.pop_back();
+    return s;
+}
+
+void ReadItemLog(Player& p) {
+    void* hud = nullptr;
+    ue::TArray<uint8_t> notices{};
+    if (off.itemNotices < 0 || off.noticeSize <= 0) return;
+    if (!SafeRead(ue::LocalPlayerController(), off.myHud, hud) || !SafeRead(hud, off.itemNotices, notices)) return;
+    int n = std::clamp(notices.num, 0, 32);
+    for (int i = 0; i < n; ++i) {
+        const uint8_t* e = notices.data + size_t(i) * off.noticeSize;
+        ItemNotice it;
+        if (!SafeRead(e, off.noticeRemaining, it.remaining)) continue;
+        SafeRead(e, off.noticeTexture, it.icon);
+        it.verb = TrimVerb(ue::ReadFString(e, off.noticeString, 40));
+        it.item = ue::ReadFString(e, off.noticeItemName, 64);
+        SafeRead(e, off.noticeQuantity, it.quantity);
+        SafeRead(e, off.noticeStarted, it.started);
+        uint8_t bgra[4] = {};
+        if (SafeRead(e, off.noticeColor, bgra))
+            it.color = (uint32_t(bgra[3]) << 24) | (uint32_t(bgra[2]) << 16) | (uint32_t(bgra[1]) << 8) | bgra[0];
+        static int logged = 0;  // a few samples, to learn the game's verbs
+        if (logged < 8 && it.started != 0) {
+            static double last = 0;
+            if (it.started != last) {
+                last = it.started;
+                ++logged;
+                log::Info("item log: verb \"{}\" item \"{}\" x{}", it.verb, it.item, it.quantity);
+            }
+        }
+        p.itemLog.push_back(std::move(it));
+    }
+}
+
 void ReadPlayer(Player& p) {
     void* pawn = ue::LocalPawn();
     if (!pawn) return;
@@ -198,6 +237,7 @@ void ReadPlayer(Player& p) {
     ReadLevel(pawn, status, p);
     ReadHotbar(pawn, p);
     ReadBuffs(pawn, p);
+    ReadItemLog(p);
     if (ue::IsA(pawn, "ShooterCharacter")) {
         SafeRead(pawn, off.wetness, p.wetness);
         // bIsIndoors is bit 1 of a 32-bit bitfield word; DbgHelp doesn't report bit
@@ -252,6 +292,17 @@ bool Init() {
     off.descName = pdb::Offset("FStatusValueModifierDescription", "ModifierName");
     off.descColor = pdb::Offset("FStatusValueModifierDescription", "ModifierColor");
     if (off.buffs < 0 || off.buffDesc < 0 || off.descIcon < 0) log::Error("state: buff offsets unresolved; no buffs");
+
+    off.itemNotices = pdb::Offset("AShooterHUD", "ItemHUDNotifications");
+    off.noticeSize = int32_t(pdb::SizeOf("FHUDNotification"));
+    off.noticeString = pdb::Offset("FHUDNotification", "NotificationString");
+    off.noticeTexture = pdb::Offset("FHUDNotification", "NotificationTexture");
+    off.noticeRemaining = pdb::Offset("FHUDNotification", "RemainingDisplayTime");
+    off.noticeColor = pdb::Offset("FHUDNotification", "NotificationColor");
+    off.noticeStarted = pdb::Offset("FHUDNotification", "StartedTime");
+    off.noticeItemName = pdb::Offset("FHUDNotification", "ItemName");
+    off.noticeQuantity = pdb::Offset("FHUDNotification", "ItemQuantity");
+    if (off.itemNotices < 0 || off.noticeSize <= 0) log::Error("state: item log offsets unresolved");
 
     bool ok = off.statusComponent >= 0 && off.current >= 0 && off.max >= 0 && off.myHud >= 0;
     if (!ok) log::Error("state: status component offsets unresolved");

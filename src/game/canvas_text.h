@@ -27,6 +27,7 @@ struct Line {
     float x = 0, y = 0;     // canvas pixels; for lines we restyle, the centre of the game's box
     float canvasW = 0, canvasH = 0;  // the canvas they're relative to
     bool centreX = false, centreY = false;
+    bool screenCentre = false;  // ours to place in the middle of the screen, wherever the game put it
     float scale = 1;
     float r = 1, g = 1, b = 1, a = 1;  // sRGB
     Kind kind = Kind::Passthrough;

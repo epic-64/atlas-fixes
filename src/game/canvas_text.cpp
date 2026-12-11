@@ -64,6 +64,7 @@ struct Caller {
     bool actorDrawHud = false;
     bool mainHud = false;  // AShooterHUD::DrawUIHUD
     bool infoHint = false;  // AShooterHUD::ShowInfoItems ("Equip Fists or Torch and Use to harvest ...")
+    bool itemLog = false;   // AShooterHUD::DrawItemHUDNOtifications ("ADDED: 1x Stone"); our HUD has its own
 };
 std::unordered_map<uintptr_t, Caller> g_callers;  // by return address
 std::unordered_set<uintptr_t> g_loggedSites;
@@ -169,6 +170,7 @@ const Caller* FindCaller(void* const* frames, USHORT count, uintptr_t& site) {
                              !n.starts_with("AShooterHUD") && !n.starts_with("AHUD");
             c.mainHud = n == "AShooterHUD::DrawUIHUD";
             c.infoHint = n == "AShooterHUD::ShowInfoItems";
+            c.itemLog = n == "AShooterHUD::DrawItemHUDNOtifications";
             it = g_callers.emplace(ret, std::move(c)).first;
         }
         if (it->second.fn) {
@@ -198,11 +200,14 @@ void Classify(Line& l) {
         l.caller = c->name + buf;
     }
 
-    if (StartsWithFold(l.text, "Wetness")) l.kind = Kind::Suppressed;
+    if (StartsWithFold(l.text, "Wetness") || (c && c->itemLog)) l.kind = Kind::Suppressed;
     else if (c && c->actorDrawHud) l.kind = Kind::Nameplate;
     else if (LooksLikePrompt(l.text)) l.kind = Kind::Prompt;
     else if (c && c->mainHud && l.centreX && l.centreY) l.kind = Kind::Hint;  // "Requires Skill ..."
-    else if (c && c->infoHint && l.centreX) l.kind = Kind::Hint;  // centred across the top
+    else if (c && c->infoHint && l.centreX) {  // the game puts it across the top; we centre it
+        l.kind = Kind::Hint;
+        l.screenCentre = true;
+    }
 
     // Log each call site once with a sample, so new kinds of text can be classified.
     if (site && g_loggedSites.size() < 400 && g_loggedSites.insert(site).second)
@@ -366,7 +371,14 @@ void __fastcall TileDrawDetour(void* item, void* canvas) {
     im.h = size[1];
 
     auto it = g_siteHidden.find(site);
-    if (it == g_siteHidden.end()) it = g_siteHidden.emplace(site, config::GetBool("hideimage:" + im.caller, false)).first;
+    if (it == g_siteHidden.end()) {
+        // Hidden unless the user says otherwise: the status icons in the bottom-right corner
+        // (our HUD shows those states) and the item log's icons (our HUD has its own log).
+        std::string_view fn = c->name;
+        bool byDefault = fn == "UPrimalCharacterStatusComponent::DrawLocalPlayerHUD" ||
+                         fn == "AShooterHUD::DrawItemHUDNOtifications";
+        it = g_siteHidden.emplace(site, config::GetBool("hideimage:" + im.caller, byDefault)).first;
+    }
     im.hidden = it->second;
 
     if (g_loggedImageSites.size() < 300 && g_loggedImageSites.insert(site).second)

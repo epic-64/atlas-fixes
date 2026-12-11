@@ -103,6 +103,7 @@ struct {
     Presence hotbar;
     std::array<Presence, state::kHotbarSlots> equipped;
     std::unordered_map<std::string, float> buffAge;  // seconds each shown buff has been up
+    std::unordered_map<double, float> noticeAge;     // per item-log entry (keyed by its start time)
 } g;
 
 float Frac(const state::Player& p, int i) {
@@ -394,6 +395,71 @@ void DrawBuffs(ImDrawList* dl, const state::Player& p, float A, float S, ImVec2 
     }
 }
 
+bool StartsWithFold(const std::string& s, const char* prefix) {
+    for (size_t i = 0; prefix[i]; ++i)
+        if (i >= s.size() || std::toupper(static_cast<unsigned char>(s[i])) != prefix[i]) return false;
+    return true;
+}
+
+// --- Item log: what went in and out of the inventory, bottom-right, newest at the bottom --
+void DrawItemLog(ImDrawList* dl, const state::Player& p, float A, float S, ImVec2 screen, float dt) {
+    std::unordered_map<double, float> ages;
+    for (const state::ItemNotice& n : p.itemLog) {
+        auto it = g.noticeAge.find(n.started);
+        ages[n.started] = (it == g.noticeAge.end() ? 0.0f : it->second) + dt;
+    }
+    g.noticeAge.swap(ages);
+    if (p.itemLog.empty()) return;
+
+    const fonts::Set& f = fonts::Get();
+    const float rowH = 36 * S, gap = 6 * S, icon = 26 * S, padX = 10 * S, r = rowH / 2;
+    const float right = screen.x - 24 * S;
+    float bottom = screen.y - 24 * S;
+    const size_t shown = std::min<size_t>(p.itemLog.size(), 8);
+
+    for (size_t k = 0; k < shown; ++k) {
+        const state::ItemNotice& n = p.itemLog[p.itemLog.size() - 1 - k];  // newest first, stacking up
+        float age = g.noticeAge[n.started];
+        float in = std::clamp(age / 0.2f, 0.0f, 1.0f);
+        float out = std::clamp(n.remaining / 0.6f, 0.0f, 1.0f);
+        float NA = A * std::min(in, out);
+        if (NA < 0.01f) continue;
+
+        // "+12 Stone" for additions, "-3 Stone" for removals, else the game's word ("Spoiled").
+        char amount[48];
+        Rgb accent = kGood;
+        if (StartsWithFold(n.verb, "ADD")) {
+            snprintf(amount, sizeof(amount), "+%d", n.quantity);
+        } else if (StartsWithFold(n.verb, "REMOV")) {
+            snprintf(amount, sizeof(amount), "-%d", n.quantity);
+            accent = kWarn;
+        } else {
+            std::string word = n.verb;
+            for (size_t i = 1; i < word.size(); ++i) word[i] = char(std::tolower(static_cast<unsigned char>(word[i])));
+            snprintf(amount, sizeof(amount), "%s %d\xC3\x97", word.c_str(), n.quantity);
+            accent = kDanger;
+            if ((n.color >> 24) != 0)
+                accent = Mix({((n.color >> 16) & 0xFF) / 255.0f, ((n.color >> 8) & 0xFF) / 255.0f, (n.color & 0xFF) / 255.0f},
+                             kWhite, 0.15f);
+        }
+        ImVec2 as = f.text->CalcTextSizeA(f.text->FontSize, FLT_MAX, 0, amount);
+        ImVec2 ns = f.text->CalcTextSizeA(f.text->FontSize, FLT_MAX, 0, n.item.c_str());
+        float w = padX + icon + 8 * S + as.x + 6 * S + ns.x + padX + 4 * S;
+        float slide = (1 - in) * 24 * S;
+        ImVec2 a(right - w + slide, bottom - rowH), b(right + slide, bottom);
+
+        dl->AddRectFilled(a, b, Col(Mix(kPanel, accent, 0.10f), 0.70f * NA), r);
+        dl->AddRect(a, b, Col(accent, 0.35f * NA), r, 0, 1.0f * S);
+        float x = a.x + padX, cy = (a.y + b.y) / 2;
+        GameIcon(dl, n.icon, n.item, ImVec2(x, cy - icon / 2), ImVec2(x + icon, cy + icon / 2), Col(kWhite, NA), NA);
+        x += icon + 8 * S;
+        ShadowText(dl, f.text, ImVec2(x, cy - as.y / 2), Col(accent, NA), NA, amount);
+        x += as.x + 6 * S;
+        ShadowText(dl, f.text, ImVec2(x, cy - ns.y / 2), Col(kWhite, 0.92f * NA), NA, n.item.c_str());
+        bottom -= (rowH + gap) * std::min(in, out);  // rows ease in and close up as they go
+    }
+}
+
 }  // namespace
 
 void Draw(const state::Snapshot& s) {
@@ -522,6 +588,7 @@ void Draw(const state::Snapshot& s) {
 
     DrawHotbar(dl, p, A, S, screen, dt);
     DrawBuffs(dl, p, A, S, screen, dt);
+    DrawItemLog(dl, p, A, S, screen, dt);
 
     // --- Status pills ----------------------------------------------------------------------
     // Severe temperature states replace the mild ones, so at most one pill per side shows.

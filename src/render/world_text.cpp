@@ -253,7 +253,8 @@ void Draw() {
         const Line& first = *b.lines.front();
         if (first.canvasW <= 0 || first.canvasH <= 0) continue;
         float lx = io.DisplaySize.x / first.canvasW, ly = io.DisplaySize.y / first.canvasH;
-        DrawBlock(dl, b, first.x * lx, first.y * ly, S);
+        if (first.screenCentre) DrawBlock(dl, b, io.DisplaySize.x / 2, io.DisplaySize.y * 0.62f, S);  // below the crosshair
+        else DrawBlock(dl, b, first.x * lx, first.y * ly, S);
     }
 }
 

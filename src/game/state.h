@@ -55,6 +55,17 @@ struct Buff {
     int stacks = 1;
 };
 
+// An entry of the game's item log ("ADDED: 1x Stone"), newest last.
+struct ItemNotice {
+    const void* icon = nullptr;  // UTexture2D*, as in HotbarSlot
+    std::string verb;            // the game's own label, e.g. "ADDED" (localized)
+    std::string item;
+    int quantity = 0;
+    uint32_t color = 0;          // 0xAARRGGBB, the colour the game gives the verb
+    float remaining = 0;         // seconds until the game drops it
+    double started = 0;          // game's StartedTime: identifies the entry across ticks
+};
+
 struct Player {
     bool valid = false;
     std::string pawnClass;
@@ -70,6 +81,7 @@ struct Player {
 
     std::array<HotbarSlot, kHotbarSlots> hotbar{};
     std::vector<Buff> buffs;
+    std::vector<ItemNotice> itemLog;
 
     bool In(StatusState s) const { return (states >> int(s)) & 1; }
     bool In(int state) const { return (states >> state) & 1; }
