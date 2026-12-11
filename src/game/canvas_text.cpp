@@ -63,6 +63,7 @@ struct Caller {
     std::string name;  // function name only
     bool actorDrawHud = false;
     bool mainHud = false;  // AShooterHUD::DrawUIHUD
+    bool infoHint = false;  // AShooterHUD::ShowInfoItems ("Equip Fists or Torch and Use to harvest ...")
 };
 std::unordered_map<uintptr_t, Caller> g_callers;  // by return address
 std::unordered_set<uintptr_t> g_loggedSites;
@@ -167,6 +168,7 @@ const Caller* FindCaller(void* const* frames, USHORT count, uintptr_t& site) {
             c.actorDrawHud = (n.ends_with("::DrawHUD") || n.find("FloatingHUD") != std::string_view::npos) &&
                              !n.starts_with("AShooterHUD") && !n.starts_with("AHUD");
             c.mainHud = n == "AShooterHUD::DrawUIHUD";
+            c.infoHint = n == "AShooterHUD::ShowInfoItems";
             it = g_callers.emplace(ret, std::move(c)).first;
         }
         if (it->second.fn) {
@@ -200,6 +202,7 @@ void Classify(Line& l) {
     else if (c && c->actorDrawHud) l.kind = Kind::Nameplate;
     else if (LooksLikePrompt(l.text)) l.kind = Kind::Prompt;
     else if (c && c->mainHud && l.centreX && l.centreY) l.kind = Kind::Hint;  // "Requires Skill ..."
+    else if (c && c->infoHint && l.centreX) l.kind = Kind::Hint;  // centred across the top
 
     // Log each call site once with a sample, so new kinds of text can be classified.
     if (site && g_loggedSites.size() < 400 && g_loggedSites.insert(site).second)

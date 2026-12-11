@@ -30,6 +30,18 @@ const char* const kDefaultHidden[] = {
     // The whole right-hand status column. Its own widget tick re-shows the individual
     // bars every frame, so hiding them one by one doesn't stick; the container does.
     "PlayerHUD/CanvasPanel_0/RightSideBottomAnchor",
+    // The item hotbar (ours replaces it) and the F1-F10 feat bar above it.
+    "PlayerHUD/CanvasPanel_0/ItemSlotPanelChild/ItemSlotDataList",
+    "PlayerHUD/CanvasPanel_0/ItemSlotPanelChild/FeatIconWidget1",
+    "PlayerHUD/CanvasPanel_0/ItemSlotPanelChild/FeatIconWidget2",
+    "PlayerHUD/CanvasPanel_0/ItemSlotPanelChild/FeatIconWidget3",
+    "PlayerHUD/CanvasPanel_0/ItemSlotPanelChild/FeatIconWidget4",
+    "PlayerHUD/CanvasPanel_0/ItemSlotPanelChild/FeatIconWidget5",
+    "PlayerHUD/CanvasPanel_0/ItemSlotPanelChild/FeatIconWidget6",
+    "PlayerHUD/CanvasPanel_0/ItemSlotPanelChild/FeatIconWidget7",
+    "PlayerHUD/CanvasPanel_0/ItemSlotPanelChild/FeatIconWidget8",
+    "PlayerHUD/CanvasPanel_0/ItemSlotPanelChild/FeatIconWidget9",
+    "PlayerHUD/CanvasPanel_0/ItemSlotPanelChild/FeatIconWidget10",
 };
 
 // Top-level widgets owned by AShooterHUD that we walk, with the root name used in paths.
