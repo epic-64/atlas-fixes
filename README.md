@@ -55,7 +55,7 @@ After 4 s with nothing changing, the capsule dims to 25%. It lights up again on 
 - **Vitamins** get their own card right of the vitals, with one bar each for A to D. A vitamin the game flags as low or too high lights up, and the worst ones pulse.
 - **A red edge vignette** at low health.
 - **Top left: the hotbar.** It shows the item icons, number keys, stack counts and durability. The item in hand is outlined.
-- **Bottom left: buffs and debuffs**, each with its icon, a time-left bar and timer, and a stack count. A tile pulses in its last 10 s.
+- **Bottom left: buffs and debuffs**, level with the bottom of the vitals. Each has its icon, a time-left bar, its timer on top and a stack count. A tile pulses in its last 10 s.
 - **Next to the crosshair: the item log**, showing pickups and removals ("+12 Wood"), so gathering reads at a glance.
 
 Item and buff icons are the game's own textures. `src/render/game_textures.cpp` follows a `UTexture2D` to its D3D11 shader resource view on the render thread, which owns it. This is the one exception to the rule that render code never touches game objects.

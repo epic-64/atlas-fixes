@@ -349,7 +349,7 @@ void FormatRemaining(char* out, size_t n, float seconds) {
     else snprintf(out, n, "%dh", (s + 1800) / 3600);
 }
 
-// --- Buffs and debuffs: tiles in the bottom-left corner, rows stacking upward ------------
+// --- Buffs and debuffs: tiles in the bottom-left corner, timers on top, rows stacking up -
 void DrawBuffs(ImDrawList* dl, const state::Player& p, float A, float S, ImVec2 screen, float dt) {
     // Fade-in per buff, keyed by name and icon; forget the ones that ended.
     std::unordered_map<std::string, float> ages;
@@ -364,7 +364,7 @@ void DrawBuffs(ImDrawList* dl, const state::Player& p, float A, float S, ImVec2 
     const fonts::Set& f = fonts::Get();
     const float size = 40 * S, gap = 8 * S, r = 7 * S, rowH = size + 26 * S;
     const int perRow = 6;
-    const float left = 28 * S, bottom = screen.y - 24 * S;
+    const float left = 28 * S, bottom = screen.y - 24 * S;  // same bottom edge as the vitals capsule
 
     for (size_t i = 0; i < p.buffs.size(); ++i) {
         const state::Buff& b = p.buffs[i];
@@ -372,7 +372,7 @@ void DrawBuffs(ImDrawList* dl, const state::Player& p, float A, float S, ImVec2 
         float BA = A * appear;
         if (b.remaining >= 0 && b.remaining < 10) BA *= 0.55f + 0.45f * Pulse(6);  // about to run out
         int col = int(i) % perRow, row = int(i) / perRow;
-        float x = left + col * (size + gap), y = bottom - (row + 1) * rowH;
+        float x = left + col * (size + gap), y = bottom - size - row * rowH;  // timer sits above the tile
         ImVec2 a(x, y), c(x + size, y + size);
 
         Rgb tint = kWhite;
@@ -401,7 +401,7 @@ void DrawBuffs(ImDrawList* dl, const state::Player& p, float A, float S, ImVec2 
             char t[16];
             FormatRemaining(t, sizeof(t), b.remaining);
             ImVec2 ts = f.label->CalcTextSizeA(f.label->FontSize, FLT_MAX, 0, t);
-            ShadowText(dl, f.label, ImVec2(x + (size - ts.x) / 2, c.y + 3 * S), Col(kWhite, 0.9f * BA), BA, t);
+            ShadowText(dl, f.label, ImVec2(x + (size - ts.x) / 2, a.y - ts.y - 2 * S), Col(kWhite, 0.9f * BA), BA, t);
         }
     }
 }
