@@ -167,7 +167,7 @@ void Draw(const state::Snapshot& s) {
     bool ui = config::UiEnabled();
     if (ImGui::Checkbox("UI improvements (master switch)", &ui)) config::SetUiEnabled(ui);
     ImGui::SameLine();
-    ImGui::TextDisabled(ui ? "on" : "off: the game's own UI, untouched");
+    ImGui::TextDisabled(ui ? "on  (F8 toggles)" : "off: the game's own UI, untouched  (F8 toggles)");
     ImGui::Separator();
     bool inspecting = false;
     if (ImGui::BeginTabBar("tabs")) {

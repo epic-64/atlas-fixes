@@ -33,6 +33,7 @@ namespace af::overlay {
 namespace {
 
 constexpr UINT kToggleKey = VK_INSERT;
+constexpr UINT kMasterSwitchKey = VK_F8;  // UI improvements on/off, for comparing with vanilla
 
 using PresentFn = HRESULT(STDMETHODCALLTYPE*)(IDXGISwapChain*, UINT, UINT);
 using ResizeBuffersFn = HRESULT(STDMETHODCALLTYPE*)(IDXGISwapChain*, UINT, UINT, UINT, DXGI_FORMAT, UINT);
@@ -127,6 +128,12 @@ LRESULT CALLBACK WndProcDetour(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     }
     if (msg == WM_KEYUP && wp == kToggleKey) return 0;
+    // Kept from the game: in ATLAS F8 is also feat slot 8.
+    if (msg == WM_KEYDOWN && wp == kMasterSwitchKey) {
+        if (!(lp & (1 << 30))) config::SetUiEnabled(!config::UiEnabled());
+        return 0;
+    }
+    if (msg == WM_KEYUP && wp == kMasterSwitchKey) return 0;
 
     if (g_visible) {
         if (msg == WM_INPUT) {

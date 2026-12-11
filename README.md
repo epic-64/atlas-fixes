@@ -7,7 +7,7 @@ A native UI overhaul for ATLAS, single-player only. It's built as a `version.dll
 - **Loading.** `AtlasGame.exe` imports `VERSION.dll`. Our DLL is named `version.dll` and sits next to the exe, so it loads first, then forwards every real call to `System32\version.dll`. It only activates inside `AtlasGame.exe`.
 - **Symbols.** The game ships its full private PDB (`AtlasGame.pdb`). At startup we load it with DbgHelp (about 4 s, off the game thread) and resolve functions, globals and struct field offsets by name. There are no hard-coded addresses.
 - **Threads.** The game-thread hook on `UGameEngine::Tick` copies game state into a snapshot (`src/game/state.*`). The render-thread hook on `IDXGISwapChain::Present` draws the UI from that snapshot. Render code never touches game objects.
-- **Input.** **Insert** toggles the overlay. While it's open, mouse and keyboard input go only to the overlay, and the cursor is a virtual one driven by raw mouse deltas, because the game locks the OS cursor.
+- **Input.** **F8** switches all UI changes off and on, to compare with the game's own UI. It takes the key from the game, where F8 is feat slot 8. **Insert** toggles the overlay. While it's open, mouse and keyboard input go only to the overlay, and the cursor is a virtual one driven by raw mouse deltas, because the game locks the OS cursor.
 
 ## Build
 
