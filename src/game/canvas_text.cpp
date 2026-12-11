@@ -173,6 +173,65 @@ bool ContainsFold(std::string_view s, std::string_view needle) {
     return false;
 }
 
+// --- Trimming nameplates the game draws -----------------------------------------------
+// "Wild Male Pig - Lvl 9" -> "Wild Male Pig". The game draws the FText's display string;
+// for the length of the draw call we point that FString at our trimmed copy, then put the
+// original back. FText::Rebuild runs first so the draw call's own Rebuild has nothing to do
+// (and can't swap the string object while ours is in it).
+using RebuildFn = void(__fastcall*)(void* ftext);
+RebuildFn fnRebuild = nullptr;
+
+struct RawFString {
+    wchar_t* data;
+    int32_t num, max;
+};
+
+// The trimmed name, or empty if there's nothing to trim.
+std::wstring TrimmedName(const std::string& utf8) {
+    size_t cut = utf8.find(" - Lvl ");
+    if (cut == std::string::npos || cut == 0) return {};
+    int n = MultiByteToWideChar(CP_UTF8, 0, utf8.data(), int(cut), nullptr, 0);
+    std::wstring w(size_t(n), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, utf8.data(), int(cut), w.data(), n);
+    return w;
+}
+
+bool Rebuild(void* ftext) {  // no C++ objects here: __try needs that
+    __try {
+        fnRebuild(ftext);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+class SwapText {
+public:
+    SwapText(void* ftext, const std::wstring& replacement) {
+        if (!fnRebuild || replacement.empty() || !Rebuild(ftext)) return;
+        if (!SafeRead(ftext, off.displayString, str_) || !str_ || !SafeRead(str_, 0, saved_)) {
+            str_ = nullptr;
+            return;
+        }
+        buf_ = replacement;
+        RawFString ours{buf_.data(), int32_t(buf_.size() + 1), int32_t(buf_.size() + 1)};
+        if (!SafeCopy(str_, &ours, sizeof(ours))) str_ = nullptr;
+    }
+    ~SwapText() {
+        RawFString now{};
+        if (str_ && SafeRead(str_, 0, now) && now.data == buf_.data()) SafeCopy(str_, &saved_, sizeof(saved_));
+    }
+    SwapText(const SwapText&) = delete;
+    SwapText& operator=(const SwapText&) = delete;
+
+private:
+    void* str_ = nullptr;
+    RawFString saved_{};
+    std::wstring buf_;
+};
+
+bool TrimLevels() { return config::GetBool("text:hideLevels", true); }
+
 // First return address on the stack that isn't canvas plumbing: the game code that asked
 // for this text. Cached per return address (SymFromAddr is slow).
 const Caller* FindCaller(void* const* frames, USHORT count, uintptr_t& site) {
@@ -364,6 +423,13 @@ float __fastcall CanvasDrawTextDetour(void* canvas, void* font, void* text, floa
             y = g_canvasH * 0.62f;
         }
         l.drawnByGame = true;
+        std::wstring name = l.kind == Kind::Nameplate && TrimLevels() ? TrimmedName(l.text) : std::wstring();
+        if (!name.empty()) {
+            l.text = Utf8(name.data(), int(name.size()));
+            SwapText swap(text, name);
+            Record(std::move(l));
+            return orig();
+        }
         Record(std::move(l));
         return orig();
     }
@@ -420,7 +486,14 @@ void __fastcall TextDrawDetour(void* item, void* canvas) {
             float smaller[2] = {scale[0] * g_gameScale, scale[1] * g_gameScale};
             SafeCopy(static_cast<uint8_t*>(item) + off.scale, smaller, sizeof(smaller));
             l.drawnByGame = true;
-            origTextDraw(item, canvas);
+            std::wstring name = l.kind == Kind::Nameplate && TrimLevels() ? TrimmedName(l.text) : std::wstring();
+            if (!name.empty()) {
+                l.text = Utf8(name.data(), int(name.size()));
+                SwapText swap(static_cast<uint8_t*>(item) + off.text, name);
+                origTextDraw(item, canvas);
+            } else {
+                origTextDraw(item, canvas);
+            }
         }
         Record(std::move(l));
         return;
@@ -514,6 +587,8 @@ bool Init() {
     off.drawnSize = pdb::Offset("FCanvasTextItem", "DrawnSize");
     off.tileSize = pdb::Offset("FCanvasTileItem", "Size");
     off.displayString = pdb::Offset("FText", "DisplayString");
+    fnRebuild = reinterpret_cast<RebuildFn>(pdb::Address("FText::Rebuild", 0));
+    if (!fnRebuild) log::Error("canvas text: FText::Rebuild not found; levels stay on nameplates");
     off.hudCanvas = pdb::Offset("AHUD", "Canvas");
     off.sizeX = pdb::Offset("UCanvas", "SizeX");
     off.sizeY = pdb::Offset("UCanvas", "SizeY");

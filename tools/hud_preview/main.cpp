@@ -93,6 +93,7 @@ af::state::Snapshot MakeScenario(const std::string& name) {
         set(SS::Hypothermia);
         set(SS::CombatState);
         set(SS::Dehydration);
+        set(SS::Injured);
         p.wetness = 0.64f;
         set(af::state::StatusState(af::state::VitaminState(1, 0)));  // B lowest
         set(af::state::StatusState(af::state::VitaminState(2, 1)));  // C low

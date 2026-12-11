@@ -29,6 +29,7 @@ const ImWchar kIconRanges[] = {
     0xE1B4, 0xE1B4,  // zap
     0xE25B, 0xE25B,  // drumstick
     0xE2B4, 0xE2B4,  // swords
+    0xE358, 0xE358,  // bone
     0xE412, 0xE412,  // sparkles
     0xE530, 0xE530,  // weight
     0,

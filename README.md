@@ -50,7 +50,7 @@ Anything with nothing to report fades out: full health and full stamina fold awa
 
 **Classic** stacks the vitals at the bottom centre and gives vitamins their own card. In both layouts the hotbar is top left, buffs bottom left and the item log next to the crosshair. In the classic layout:
 
-- **Bottom centre: vitals.** Health and stamina bars with a damage trail. Stamina hides when full. Status chips sit above the bars. Negative states are icon-only: cold, hot, freezing, overheating and combat. A need doing damage has no chip, because its ring carries the warning. Wet, indoors and level-ups keep their labels.
+- **Bottom centre: vitals.** Health and stamina bars with a damage trail. Stamina hides when full. Status chips sit above the bars. Negative states are icon-only: cold, hot, freezing, overheating, injured (a broken bone: no running) and combat. A need doing damage has no chip, because its ring carries the warning. Wet, indoors and level-ups keep their labels.
 - **Need rings** under the bars, shown only when there is something to do. Food and water appear below 50%, weight at 75% of capacity, oxygen when not full and torpor when above zero. A ring that's doing damage gets a red halo and a "!" badge.
 - **Vitamins** get their own card right of the vitals, with one bar each for A to D. A vitamin the game flags as low or too high lights up, and the worst ones pulse.
 - **A red edge vignette** at low health.
@@ -58,7 +58,7 @@ Anything with nothing to report fades out: full health and full stamina fold awa
 - **Bottom left: buffs and debuffs**, level with the bottom of the vitals. Each has its icon, a time-left bar, its timer on top and a stack count. A tile pulses in its last 10 s.
 - **Next to the crosshair: the item log**, showing pickups and removals ("+12 Wood"), so gathering reads at a glance.
 
-**Text in the world** (prompts, names, hints) keeps the game's own font and colours, drawn at 85% of its size (Text tab, "Game text size"). Only the unneeded parts are removed. A nameplate shows just its first line, the name; prompts under it stay. The harvest hint ("Equip Fists or Torch ...") moves from the top of the screen to just below the crosshair. Our own style for this text is still there as an option in the Text tab.
+**Text in the world** (prompts, names, hints) keeps the game's own font and colours, drawn at 85% of its size (Text tab, "Game text size"). Only the unneeded parts are removed. A nameplate shows just the name: no level ("Wild Male Pig", not "Wild Male Pig - Lvl 9") and none of the lines under it, but prompts stay. The harvest hint ("Equip Fists or Torch ...") moves from the top of the screen to just below the crosshair. Our own style for this text is still there as an option in the Text tab.
 
 **Less clutter in the world.** Looking at a structure shows only its prompts ("[E] Access Inventory"). Its name, slot count, health, quick pickup timer and bare key hints like "[LeftAlt]" are hidden, because the structure's own UI shows them (Text tab, "Hide structure info"). "Company ID" text is always hidden: it's no use in single player. A carcass shows only its prompts ("Drag Body"), not its name or decay timer.
 

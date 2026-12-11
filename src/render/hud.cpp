@@ -101,7 +101,7 @@ struct {
     BarAnim health, stamina, xp;
     IdleFade healthFade, staminaFade;
     Presence food, water, weight, oxygen, torpor;  // need rings show only when actionable
-    Presence cold, freezing, hot, overheating, levelUp, wet, combat, indoors;
+    Presence cold, freezing, hot, overheating, levelUp, wet, combat, indoors, injured;
     Presence hotbar;
     std::array<Presence, state::kHotbarSlots> equipped;
     std::unordered_map<std::string, float> buffAge;  // seconds each shown buff has been up
@@ -614,6 +614,7 @@ void DrawSingleRow(ImDrawList* dl, const state::Player& p, float A, float S, ImV
             {g.overheating, overheating, icons::kFlame, "", kHot, true},
             {g.hot, p.In(SS::Hot) && !overheating, icons::kThermoHot, "", kHot, false},
             {g.wet, p.wetness > 0.02f, icons::kDroplets, wetLabel, kWater, false},
+            {g.injured, p.In(SS::Injured), icons::kBone, "", kWarn, false},  // broken bone: can't run
             {g.combat, p.In(SS::CombatState), icons::kSwords, "", kCombat, false},
             {g.indoors, p.indoors, icons::kHouse, "", kWeight, false},
         };
@@ -901,6 +902,7 @@ void Draw(const state::Snapshot& s) {
         {g.overheating, overheating, icons::kFlame, "", kHot, Edge::Severe},
         {g.hot, p.In(SS::Hot) && !overheating, icons::kThermoHot, "", kHot, Edge::Normal},
         {g.wet, p.wetness > 0.02f, icons::kDroplets, wetLabel, kWater, Edge::Normal},
+        {g.injured, p.In(SS::Injured), icons::kBone, "", kWarn, Edge::Normal},
         {g.combat, p.In(SS::CombatState), icons::kSwords, "", kCombat, Edge::Normal},
         {g.indoors, p.indoors, icons::kHouse, "Indoors", kWeight, Edge::Normal},
     };

@@ -20,5 +20,6 @@ inline constexpr char kThermoHot[] = "\xEE\x86\x88";    // U+E188 thermometer-su
 inline constexpr char kFlame[] = "\xEE\x83\x92";        // U+E0D2 flame
 inline constexpr char kDroplets[] = "\xEE\x82\xB5";     // U+E0B5 droplets
 inline constexpr char kHouse[] = "\xEE\x83\xB5";        // U+E0F5 house
+inline constexpr char kBone[] = "\xEE\x8D\x98";         // U+E358 bone
 
 }  // namespace af::icons
