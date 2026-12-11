@@ -72,16 +72,13 @@ af::state::Snapshot MakeScenario(const std::string& name) {
         buff.stacks = b.stacks;
         p.buffs.push_back(buff);
     }
-    // Item log, oldest first.
-    struct N { const char* verb; const char* item; int qty; uint32_t color; float rem; };
+    // Item log, oldest first: {item, quantity, seconds left}
+    struct N { const char* item; int qty; float rem; };
     double started = 1;
-    for (N n : {N{"SPOILED", "Blackberry", 1, 0xFFFF6A3Du, 3.5f}, N{"ADDED", "Stone", 1, 0xFF3DE8F0u, 5},
-                N{"ADDED", "Wood", 12, 0xFF3DE8F0u, 6}, N{"REMOVED", "Thatch", 3, 0xFFF0D23Du, 7}}) {
+    for (N n : {N{"Blackberry", -1, 3.5f}, N{"Stone", 1, 5}, N{"Wood", 12, 6}, N{"Thatch", -3, 7}}) {
         af::state::ItemNotice in;
-        in.verb = n.verb;
         in.item = n.item;
         in.quantity = n.qty;
-        in.color = n.color;
         in.remaining = n.rem;
         in.started = started++;
         p.itemLog.push_back(in);

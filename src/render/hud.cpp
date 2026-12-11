@@ -395,12 +395,6 @@ void DrawBuffs(ImDrawList* dl, const state::Player& p, float A, float S, ImVec2 
     }
 }
 
-bool StartsWithFold(const std::string& s, const char* prefix) {
-    for (size_t i = 0; prefix[i]; ++i)
-        if (i >= s.size() || std::toupper(static_cast<unsigned char>(s[i])) != prefix[i]) return false;
-    return true;
-}
-
 // --- Item log: what went in and out of the inventory, bottom-right, newest at the bottom --
 void DrawItemLog(ImDrawList* dl, const state::Player& p, float A, float S, ImVec2 screen, float dt) {
     std::unordered_map<double, float> ages;
@@ -425,23 +419,10 @@ void DrawItemLog(ImDrawList* dl, const state::Player& p, float A, float S, ImVec
         float NA = A * std::min(in, out);
         if (NA < 0.01f) continue;
 
-        // "+12 Stone" for additions, "-3 Stone" for removals, else the game's word ("Spoiled").
-        char amount[48];
-        Rgb accent = kGood;
-        if (StartsWithFold(n.verb, "ADD")) {
-            snprintf(amount, sizeof(amount), "+%d", n.quantity);
-        } else if (StartsWithFold(n.verb, "REMOV")) {
-            snprintf(amount, sizeof(amount), "-%d", n.quantity);
-            accent = kWarn;
-        } else {
-            std::string word = n.verb;
-            for (size_t i = 1; i < word.size(); ++i) word[i] = char(std::tolower(static_cast<unsigned char>(word[i])));
-            snprintf(amount, sizeof(amount), "%s %d\xC3\x97", word.c_str(), n.quantity);
-            accent = kDanger;
-            if ((n.color >> 24) != 0)
-                accent = Mix({((n.color >> 16) & 0xFF) / 255.0f, ((n.color >> 8) & 0xFF) / 255.0f, (n.color & 0xFF) / 255.0f},
-                             kWhite, 0.15f);
-        }
+        // "+12 Stone" for additions, "-3 Stone" for removals.
+        char amount[32];
+        Rgb accent = n.quantity < 0 ? kWarn : kGood;
+        snprintf(amount, sizeof(amount), "%+d", n.quantity);
         ImVec2 as = f.text->CalcTextSizeA(f.text->FontSize, FLT_MAX, 0, amount);
         ImVec2 ns = f.text->CalcTextSizeA(f.text->FontSize, FLT_MAX, 0, n.item.c_str());
         float w = padX + icon + 8 * S + as.x + 6 * S + ns.x + padX + 4 * S;

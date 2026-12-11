@@ -58,9 +58,9 @@ struct Buff {
 // An entry of the game's item log ("ADDED: 1x Stone"), newest last.
 struct ItemNotice {
     const void* icon = nullptr;  // UTexture2D*, as in HotbarSlot
-    std::string verb;            // the game's own label, e.g. "ADDED" (localized)
     std::string item;
-    int quantity = 0;
+    int quantity = 0;            // negative for items removed
+    int type = 0;                // FHUDNotification::ItemMsgType (meaning still being learned)
     uint32_t color = 0;          // 0xAARRGGBB, the colour the game gives the verb
     float remaining = 0;         // seconds until the game drops it
     double started = 0;          // game's StartedTime: identifies the entry across ticks

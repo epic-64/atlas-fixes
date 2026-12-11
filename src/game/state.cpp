@@ -30,7 +30,7 @@ struct {
     int32_t descIcon = -1, descName = -1, descColor = -1;
     // Item log (AShooterHUD::ItemHUDNotifications, TArray<FHUDNotification>)
     int32_t itemNotices = -1, noticeSize = 0, noticeString = -1, noticeTexture = -1, noticeRemaining = -1,
-            noticeColor = -1, noticeStarted = -1, noticeItemName = -1, noticeQuantity = -1;
+            noticeColor = -1, noticeStarted = -1, noticeItemName = -1, noticeQuantity = -1, noticeType = -1;
 } off;
 
 // bool UPrimalCharacterStatusComponent::IsInStatusState(EPrimalCharacterStatusState::Type) const.
@@ -187,11 +187,6 @@ void ReadBuffs(void* pawn, Player& p) {
     }
 }
 
-std::string TrimVerb(std::string s) {
-    while (!s.empty() && (s.back() == ' ' || s.back() == ':')) s.pop_back();
-    return s;
-}
-
 void ReadItemLog(Player& p) {
     void* hud = nullptr;
     ue::TArray<uint8_t> notices{};
@@ -203,20 +198,21 @@ void ReadItemLog(Player& p) {
         ItemNotice it;
         if (!SafeRead(e, off.noticeRemaining, it.remaining)) continue;
         SafeRead(e, off.noticeTexture, it.icon);
-        it.verb = TrimVerb(ue::ReadFString(e, off.noticeString, 40));
+        SafeRead(e, off.noticeType, it.type);
         it.item = ue::ReadFString(e, off.noticeItemName, 64);
         SafeRead(e, off.noticeQuantity, it.quantity);
         SafeRead(e, off.noticeStarted, it.started);
         uint8_t bgra[4] = {};
         if (SafeRead(e, off.noticeColor, bgra))
             it.color = (uint32_t(bgra[3]) << 24) | (uint32_t(bgra[2]) << 16) | (uint32_t(bgra[1]) << 8) | bgra[0];
-        static int logged = 0;  // a few samples, to learn the game's verbs
-        if (logged < 8 && it.started != 0) {
+        static int logged = 0;  // samples, to learn what the message types mean
+        if (logged < 30 && it.started != 0) {
             static double last = 0;
             if (it.started != last) {
                 last = it.started;
                 ++logged;
-                log::Info("item log: verb \"{}\" item \"{}\" x{}", it.verb, it.item, it.quantity);
+                log::Info("item log: type {} \"{}\" item \"{}\" x{}", it.type, ue::ReadFString(e, off.noticeString, 60),
+                          it.item, it.quantity);
             }
         }
         p.itemLog.push_back(std::move(it));
@@ -302,6 +298,7 @@ bool Init() {
     off.noticeStarted = pdb::Offset("FHUDNotification", "StartedTime");
     off.noticeItemName = pdb::Offset("FHUDNotification", "ItemName");
     off.noticeQuantity = pdb::Offset("FHUDNotification", "ItemQuantity");
+    off.noticeType = pdb::Offset("FHUDNotification", "ItemMsgType");
     if (off.itemNotices < 0 || off.noticeSize <= 0) log::Error("state: item log offsets unresolved");
 
     bool ok = off.statusComponent >= 0 && off.current >= 0 && off.max >= 0 && off.myHud >= 0;
