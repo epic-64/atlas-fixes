@@ -1,5 +1,8 @@
 #include "core/config.h"
 
+#include <cstdio>
+#include <cstdlib>
+
 #include <windows.h>
 
 #include <atomic>
@@ -59,6 +62,23 @@ bool GetBool(std::string_view key, bool fallback) {
 void SetBool(std::string_view key, bool value) {
     std::lock_guard lock(g_mutex);
     g_values[std::string(key)] = value ? "1" : "0";
+    SaveLocked();
+}
+
+float GetFloat(std::string_view key, float fallback) {
+    std::lock_guard lock(g_mutex);
+    auto it = g_values.find(key);
+    if (it == g_values.end()) return fallback;
+    char* end = nullptr;
+    float v = std::strtof(it->second.c_str(), &end);
+    return end != it->second.c_str() ? v : fallback;
+}
+
+void SetFloat(std::string_view key, float value) {
+    std::lock_guard lock(g_mutex);
+    char buf[32];
+    snprintf(buf, sizeof(buf), "%.3g", value);
+    g_values[std::string(key)] = buf;
     SaveLocked();
 }
 

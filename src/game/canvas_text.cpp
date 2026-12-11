@@ -2,6 +2,7 @@
 
 #include <windows.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cwctype>
 #include <mutex>
@@ -52,7 +53,15 @@ bool g_inCanvasDrawText = false;
 
 // Game thread only.
 float g_canvasW = 0, g_canvasH = 0;  // size of the last UCanvas text was drawn on
-bool g_restyle = true;
+bool g_restyle = false;   // "text:restyle": draw prompts/nameplates/hints ourselves
+float g_gameScale = 0.85f;  // "text:gameScale": otherwise the game draws them, this much smaller
+
+// Nameplate lines drawn this frame, to drop the extra lines under a name (level, timers...).
+struct NameplateLine {
+    uintptr_t fn;
+    float x, y;
+};
+std::vector<NameplateLine> g_nameplates;
 Frame g_building;
 
 std::mutex g_mutex;
@@ -227,7 +236,22 @@ void Classify(Line& l) {
     if (StartsWithFold(l.text, "Wetness") || (c && c->itemLog) || structureInfo || corpseName ||
         ContainsFold(l.text, "Company ID"))
         l.kind = Kind::Suppressed;
-    else if (c && c->actorDrawHud) l.kind = Kind::Nameplate;
+    else if (c && c->actorDrawHud) {
+        l.kind = Kind::Nameplate;
+        // A line right under another from the same actor overlay is detail ("Decomposes In",
+        // stats...): the name is enough at a glance. Prompts stay.
+        if (!LooksLikePrompt(l.text)) {
+            bool extra = false;
+            for (NameplateLine& np : g_nameplates)
+                if (np.fn == c->fn && std::fabs(np.x - l.x) < 4 && l.y > np.y + 1 && l.y - np.y < 80) {
+                    np.y = l.y;  // chain: the next line is measured from this one
+                    extra = true;
+                    break;
+                }
+            if (extra) l.kind = Kind::Suppressed;
+            else if (g_nameplates.size() < 256) g_nameplates.push_back({c->fn, l.x, l.y});
+        }
+    }
     else if (LooksLikePrompt(l.text)) l.kind = Kind::Prompt;
     else if (c && c->mainHud && l.centreX && l.centreY) l.kind = Kind::Hint;  // "Requires Skill ..."
     else if (c && c->infoHint && l.centreX) {  // the game puts it across the top; we centre it
@@ -246,6 +270,13 @@ void Record(Line&& l) {
 }
 
 bool Ours(const Line& l) { return g_restyle && config::UiEnabled() && l.kind != Kind::Passthrough; }
+
+// Text we don't draw ourselves but still curate: dropped, or drawn by the game a bit smaller
+// (and the info hint moved below the crosshair).
+bool Curated(const Line& l) {
+    return !g_restyle && config::UiEnabled() &&
+           (l.kind == Kind::Prompt || l.kind == Kind::Nameplate || l.kind == Kind::Hint || l.kind == Kind::Suppressed);
+}
 
 // While the game lays out a line we take over, the inner FCanvasTextItem draws land here.
 const Line* g_pending = nullptr;
@@ -321,6 +352,21 @@ float __fastcall CanvasDrawTextDetour(void* canvas, void* font, void* text, floa
     l.a = bgra[3] / 255.0f;
     Classify(l);
 
+    if (Curated(l)) {
+        if (l.kind == Kind::Suppressed) {
+            Record(std::move(l));
+            return 0;
+        }
+        xs *= g_gameScale;
+        ys *= g_gameScale;
+        if (l.screenCentre) {  // the game puts it across the top; below the crosshair instead
+            x = g_canvasW / 2;
+            y = g_canvasH * 0.62f;
+        }
+        l.drawnByGame = true;
+        Record(std::move(l));
+        return orig();
+    }
     if (!Ours(l)) {
         Line copy = l;
         Record(std::move(copy));
@@ -369,6 +415,16 @@ void __fastcall TextDrawDetour(void* item, void* canvas) {
     l.b = ToSrgb(color[2]);
     l.a = color[3];
     Classify(l);
+    if (Curated(l)) {
+        if (l.kind != Kind::Suppressed) {
+            float smaller[2] = {scale[0] * g_gameScale, scale[1] * g_gameScale};
+            SafeCopy(static_cast<uint8_t*>(item) + off.scale, smaller, sizeof(smaller));
+            l.drawnByGame = true;
+            origTextDraw(item, canvas);
+        }
+        Record(std::move(l));
+        return;
+    }
     if (!Ours(l)) {
         Record(std::move(l));
         return origTextDraw(item, canvas);
@@ -430,7 +486,9 @@ void EndFrame() {
     g_building.lines.clear();
     g_building.images.clear();
     g_siteHidden.clear();
-    g_restyle = config::GetBool("text:restyle", true);
+    g_nameplates.clear();
+    g_restyle = config::GetBool("text:restyle", false);
+    g_gameScale = std::clamp(config::GetFloat("text:gameScale", 0.85f), 0.5f, 1.5f);
 }
 
 const char* KindName(Kind k) {

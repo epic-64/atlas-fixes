@@ -12,6 +12,8 @@ void Init(void* dllModule);
 
 bool GetBool(std::string_view key, bool fallback);
 void SetBool(std::string_view key, bool value);
+float GetFloat(std::string_view key, float fallback);
+void SetFloat(std::string_view key, float value);
 
 // Master switch for everything we change about the UI ("ui:enabled"): off shows the game's
 // own UI untouched, for comparisons. Cheap (an atomic), so it can be checked per draw call.

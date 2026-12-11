@@ -238,7 +238,7 @@ void Draw() {
     std::vector<Block> blocks;
     const Line* prev = nullptr;
     for (const Line& l : frame.lines) {
-        if (l.kind != Kind::Prompt && l.kind != Kind::Nameplate && l.kind != Kind::Hint) {
+        if (l.drawnByGame || (l.kind != Kind::Prompt && l.kind != Kind::Nameplate && l.kind != Kind::Hint)) {
             prev = nullptr;
             continue;
         }

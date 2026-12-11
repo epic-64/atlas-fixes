@@ -33,6 +33,7 @@ struct Line {
     Kind kind = Kind::Passthrough;
     uintptr_t callerFn = 0;            // start of the issuing game function
     std::string caller;                // e.g. "APrimalCharacter::DrawHUD+0x2ff"
+    bool drawnByGame = false;          // left to the game (its own look), only resized or moved
 };
 
 // A textured quad drawn on the HUD canvas, for the inspector (and hiding by call site).

@@ -107,8 +107,12 @@ void HudTab() {
 
 // Live list of the text the game draws on the HUD canvas, with who drew it.
 void TextTab() {
-    bool restyle = config::GetBool("text:restyle", true);
-    if (ImGui::Checkbox("Restyle prompts and nameplates", &restyle)) config::SetBool("text:restyle", restyle);
+    bool restyle = config::GetBool("text:restyle", false);
+    if (ImGui::Checkbox("Draw prompts and nameplates in our own style", &restyle)) config::SetBool("text:restyle", restyle);
+    if (!restyle) {
+        float scale = config::GetFloat("text:gameScale", 0.85f);
+        if (ImGui::SliderFloat("Game text size", &scale, 0.6f, 1.0f, "%.2fx")) config::SetFloat("text:gameScale", scale);
+    }
     bool structureInfo = config::GetBool("text:hideStructureInfo", true);
     if (ImGui::Checkbox("Hide structure info (name, slots, health, pickup timer)", &structureInfo))
         config::SetBool("text:hideStructureInfo", structureInfo);
