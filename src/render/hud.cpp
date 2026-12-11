@@ -220,6 +220,20 @@ float Pill(ImDrawList* dl, ImVec2 pos, float h, const char* glyph, const char* l
     return w;
 }
 
+// The mark for anything that can kill you: a pulsing red halo around the element (a circle
+// of radius r at c) and a red "!" badge on its top-right.
+void DangerMark(ImDrawList* dl, ImVec2 c, float r, float alpha, float S) {
+    float pulse = Pulse(6);
+    dl->AddCircle(c, r + (2.5f + 2.0f * pulse) * S, Col(kDanger, alpha * (0.45f + 0.55f * pulse)), 40, 2.0f * S);
+    ImVec2 bc(c.x + r * 0.72f, c.y - r * 0.72f);
+    float br = std::max(5.5f * S, r * 0.38f);
+    dl->AddCircleFilled(bc, br, Col(kDanger, alpha), 20);
+    ImFont* bf = fonts::Get().label;
+    float fs = bf->FontSize * std::min(1.0f, br / (7 * S));
+    ImVec2 ts = bf->CalcTextSizeA(fs, FLT_MAX, 0, "!");
+    dl->AddText(bf, fs, ImVec2(std::round(bc.x - ts.x / 2), std::round(bc.y - ts.y / 2)), Col(kWhite, alpha), "!");
+}
+
 // ---------------------------------------------------------------------------------------
 // Needs: urgency drives colour and emphasis.
 
@@ -229,7 +243,7 @@ struct Need {
     Rgb color;
     float emphasis;  // 0 = calm (dimmed), 1 = needs attention
     float alpha;     // presence (conditional needs fade in/out)
-    bool hurting = false;  // the game says it's doing damage (starvation, dehydration, ...)
+    bool hurting = false;  // the game says it's doing damage (starvation, dehydration, suffocation)
 };
 
 Need DepletingNeed(const char* glyph, float frac, Rgb base) {
@@ -442,7 +456,7 @@ void DrawItemLog(ImDrawList* dl, const state::Player& p, float A, float S, ImVec
 
 // --- Single-row layout: everything about you in one capsule along the bottom centre -----
 //
-//   23  ━━━━━━  ━━━━ | (🍗) (💧) | B ━ | ❄ 💧64% ⚔
+//   ━━━━━━  ━━━━ | (🍗) (💧) | B ━ | ❄ 💧64% ⚔
 //
 // Groups appear only when they have something in them; every item's width follows its
 // fade so the row re-centres smoothly.
@@ -460,16 +474,7 @@ void DrawSingleRow(ImDrawList* dl, const state::Player& p, float A, float S, ImV
     const float iconS = 18 * S;
     bool urgent = false;  // keeps the capsule lit
 
-    // Group 0: level and vitals.
-    {
-        char lv[16];
-        snprintf(lv, sizeof(lv), "%d", p.level);
-        std::string level = lv;
-        ImVec2 ts = f.label->CalcTextSizeA(f.label->FontSize, FLT_MAX, 0, lv);
-        items.push_back({0, ts.x, 1, [=, &f](float x, float cy, float a) {
-                             ShadowText(dl, f.label, ImVec2(x, cy - ts.y / 2), Col(kXp, 0.95f * a), a, level.c_str());
-                         }});
-    }
+    // Group 0: vitals.
     // Health and stamina: bare bars, told apart by colour. Low health pulses the bar.
     float health = Frac(p, Health), stamina = Frac(p, Stamina);
     {
@@ -497,7 +502,7 @@ void DrawSingleRow(ImDrawList* dl, const state::Player& p, float A, float S, ImV
             {icons::kMoon, Frac(p, Torpidity), kTorpor, 1, 1},
         };
         const Presence* pres[] = {&g.food, &g.water, &g.weight, &g.oxygen, &g.torpor};
-        bool hurting[] = {p.In(SS::Starvation), p.In(SS::Dehydration), p.In(SS::Encumbered), p.In(SS::Suffocation), false};
+        bool hurting[] = {p.In(SS::Starvation), p.In(SS::Dehydration), false, p.In(SS::Suffocation), false};
         for (bool h : hurting) urgent |= h;
         const float r = 13 * S;
         for (int i = 0; i < 5; ++i) {
@@ -506,11 +511,7 @@ void DrawSingleRow(ImDrawList* dl, const state::Player& p, float A, float S, ImV
             items.push_back({1, 2 * r, pres[i]->alpha, [=](float x, float cy, float a) {
                                  float na = a * (0.6f + 0.4f * n.emphasis);
                                  Ring(dl, ImVec2(x + r, cy), r, n.frac, n.glyph, n.color, na, S * 0.7f);
-                                 if (hurt) {
-                                     float pulse = Pulse(6);
-                                     dl->AddCircle(ImVec2(x + r, cy), r + (2.5f + 1.5f * pulse) * S,
-                                                   Col(kDanger, a * (0.45f + 0.55f * pulse)), 32, 2.0f * S);
-                                 }
+                                 if (hurt) DangerMark(dl, ImVec2(x + r, cy), r, a, S);
                              }});
         }
     }
@@ -521,14 +522,19 @@ void DrawSingleRow(ImDrawList* dl, const state::Player& p, float A, float S, ImV
         bool high = p.In(state::VitaminState(v, 2)), highest = p.In(state::VitaminState(v, 3));
         g.vitaminFlag[v].Update(lowest || low || high || highest, dt);
         Rgb c = lowest || highest ? kDanger : Mix(kVitamin[v], kWarn, 0.7f);
-        float pulse = lowest || highest ? 0.75f + 0.25f * Pulse(5) : 1.0f;
         float frac = Frac(p, VitaminA + v);
         const char* letter = kVitaminLetters[v];
-        const float bw = 34 * S, bh = 5 * S, lw = 12 * S;
+        const float bw = 34 * S, bh = 5 * S, lr = 10 * S, lw = 2 * lr + 5 * S;
+        bool deadly = lowest || highest;
+        urgent |= deadly;
         items.push_back({2, lw + bw, g.vitaminFlag[v].alpha, [=, &f](float x, float cy, float a) {
-                             a *= pulse;
+                             ImVec2 lc(x + lr, cy);
+                             dl->AddCircleFilled(lc, lr, Col(kPanel, 0.6f * a), 24);
+                             dl->AddCircle(lc, lr - 1 * S, Col(c, 0.7f * a), 24, 1.5f * S);
                              ImVec2 ts = f.label->CalcTextSizeA(f.label->FontSize, FLT_MAX, 0, letter);
-                             ShadowText(dl, f.label, ImVec2(x, cy - ts.y / 2), Col(Mix(c, kWhite, 0.4f), a), a, letter);
+                             ShadowText(dl, f.label, ImVec2(lc.x - ts.x / 2, cy - ts.y / 2), Col(Mix(c, kWhite, 0.4f), a), a,
+                                        letter);
+                             if (deadly) DangerMark(dl, lc, lr, a, S);
                              ImVec2 b0(x + lw, std::round(cy - bh / 2)), b1(x + lw + bw, b0.y + bh);
                              dl->AddRectFilled(b0, b1, Col({0, 0, 0}, 0.45f * a), bh / 2);
                              if (frac > 0.002f)
@@ -563,14 +569,21 @@ void DrawSingleRow(ImDrawList* dl, const state::Player& p, float A, float S, ImV
         for (St& st : sts) {
             st.anim.Update(st.active, dt);
             ImVec2 ts = st.label.empty() ? ImVec2(0, 0) : f.label->CalcTextSizeA(f.label->FontSize, FLT_MAX, 0, st.label.c_str());
-            float w = iconS + (st.label.empty() ? 0 : 4 * S + ts.x);
+            const float sr = 13 * S;  // deadly statuses are drawn as a ring, like the needs
+            float w = st.severe ? 2 * sr : iconS + (st.label.empty() ? 0 : 4 * S + ts.x);
             const char* glyph = st.glyph;
             std::string label = st.label;
             Rgb c = st.color;
             bool severe = st.severe;
             items.push_back({3, w, st.anim.alpha, [=, &f](float x, float cy, float a) {
-                                 Rgb ic = severe ? Mix(c, kDanger, 0.5f * Pulse(5)) : c;
-                                 Icon(dl, glyph, ImVec2(x + iconS / 2, cy), iconS, Col(ic, a));
+                                 if (severe) {
+                                     ImVec2 rc(x + sr, cy);
+                                     dl->AddCircleFilled(rc, sr, Col({0.04f, 0.05f, 0.07f}, 0.55f * a), 32);
+                                     Icon(dl, glyph, rc, 14 * S, Col(Mix(c, kWhite, 0.3f), a));
+                                     DangerMark(dl, rc, sr, a, S);
+                                     return;
+                                 }
+                                 Icon(dl, glyph, ImVec2(x + iconS / 2, cy), iconS, Col(c, a));
                                  if (!label.empty())
                                      ShadowText(dl, f.label, ImVec2(x + iconS + 4 * S, cy - ts.y / 2),
                                                 Col(kWhite, 0.9f * a), a, label.c_str());
@@ -718,7 +731,6 @@ void Draw(const state::Snapshot& s) {
     needs[4].alpha = g.torpor.alpha;
     needs[0].hurting = p.In(SS::Starvation);
     needs[1].hurting = p.In(SS::Dehydration);
-    needs[2].hurting = p.In(SS::Encumbered);
     needs[3].hurting = p.In(SS::Suffocation);
 
     // Every chip takes its width times its fade, so the row re-centres smoothly.
@@ -734,38 +746,12 @@ void Draw(const state::Snapshot& s) {
         if (n.alpha < 0.01f) continue;
         float a = A * n.alpha * (0.55f + 0.45f * n.emphasis);
         Ring(dl, ImVec2(cx, cy), radius, n.frac, n.glyph, n.color, a, S);
-        if (n.hurting) {
-            // Pulsing red halo, plus a "!" badge on the top-right of the ring.
-            float pulse = Pulse(6);
-            float halo = A * n.alpha * (0.45f + 0.55f * pulse);
-            dl->AddCircle(ImVec2(cx, cy), radius + (3 + 2 * pulse) * S, Col(kDanger, halo), 40, 2.0f * S);
-            ImVec2 bc(cx + radius * 0.72f, cy - radius * 0.72f);
-            float br = 7 * S;
-            dl->AddCircleFilled(bc, br, Col(kDanger, A * n.alpha), 20);
-            ImFont* bf = f.label;
-            ImVec2 ts = bf->CalcTextSizeA(bf->FontSize, FLT_MAX, 0, "!");
-            dl->AddText(bf, bf->FontSize, ImVec2(std::round(bc.x - ts.x / 2), std::round(bc.y - ts.y / 2)),
-                        Col(kWhite, A * n.alpha), "!");
-        }
+        if (n.hurting) DangerMark(dl, ImVec2(cx, cy), radius, A * n.alpha, S);
         cx += (2 * radius + gap) * n.alpha;  // conditional chips slide in/out smoothly
     }
 
     // With nothing to show, the row folds away and the bars sit at the bottom.
     y -= (2 * radius + 14 * S) * rowA;
-
-    // --- XP: level number in the icon column, thin progress bar ---------------------------
-    {
-        float h = 4 * S;
-        g.xp.Update(std::clamp(p.xpFrac, 0.0f, 1.0f), dt);
-        char lv[16];
-        snprintf(lv, sizeof(lv), "%d", p.level);
-        ImVec2 ts = f.label->CalcTextSizeA(f.label->FontSize, FLT_MAX, 0, lv);
-        ImVec2 tp(std::round(iconX - ts.x / 2), std::round(y - h / 2 - ts.y / 2));
-        dl->AddText(f.label, f.label->FontSize, ImVec2(tp.x + 1, tp.y + 1), Col({0, 0, 0}, 0.6f * A), lv);
-        dl->AddText(f.label, f.label->FontSize, tp, Col(kXp, 0.95f * A), lv);
-        Bar(dl, ImVec2(barX, y - h), ImVec2(barW, h), g.xp, kXp, 0.85f * A);
-        y -= h + 14 * S;
-    }
 
     // --- Stamina -------------------------------------------------------------------------
     float stA = A * std::max(g.staminaFade.alpha, 0.0f);
@@ -818,6 +804,7 @@ void Draw(const state::Snapshot& s) {
             dl->AddRectFilled(b0, b1, Col(kWhite, 0.08f * a), h / 2);
             float frac = Frac(p, VitaminA + v);
             if (frac > 0.002f) dl->AddRectFilled(b0, ImVec2(b0.x + std::max(h, w * frac), b1.y), Col(c, a), h / 2);
+            if (lowest || highest) DangerMark(dl, ImVec2(x0 + padX + 4 * S, rowY), 7 * S, A, S);
         }
     }
 
@@ -879,6 +866,8 @@ void Draw(const state::Snapshot& s) {
         for (const Placed& pl : row) {
             Pill(dl, ImVec2(px, pillY), pillH, pl.def->glyph, pl.def->label, pl.def->color, pl.def->edge,
                  A * pl.def->anim.alpha, S);
+            if (pl.def->edge == Edge::Severe && !*pl.def->label)
+                DangerMark(dl, ImVec2(px + pillH / 2, pillY + pillH / 2), pillH / 2, A * pl.def->anim.alpha, S);
             px += (pl.w + pillGap) * pl.def->anim.alpha;
         }
         pillY -= pillH + 6 * S;
