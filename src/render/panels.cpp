@@ -191,6 +191,16 @@ void Draw(const state::Snapshot& s) {
             TextTab();
             ImGui::EndTabItem();
         }
+        if (ImGui::BeginTabItem("Inventory")) {
+            bool on = config::GetBool("inventory:enabled", false);
+            if (ImGui::Checkbox("Our inventory screen (preview)", &on)) config::SetBool("inventory:enabled", on);
+            ImGui::TextDisabled("Replaces the game's view of your own items while its inventory screen is\n"
+                                "open: items, worn gear and hotbar, with search, filters and sorting.\n"
+                                "Chests, creatures and crafting stay the game's.\n\n"
+                                "To hide the game's own item panel underneath, open the inventory, then\n"
+                                "tick its widgets under \"Inventory/\" in the HUD tab.");
+            ImGui::EndTabItem();
+        }
         if (ImGui::BeginTabItem("Gameplay")) {
             bool fixed = config::GetBool("gameplay:fixedWildLevels", true);
             if (ImGui::Checkbox("Wild creatures at typical strength", &fixed))

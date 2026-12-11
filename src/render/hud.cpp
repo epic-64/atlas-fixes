@@ -18,11 +18,12 @@
 #include "render/fonts.h"
 #include "render/game_textures.h"
 #include "render/icons.h"
+#include "render/ui_kit.h"
 
 namespace af::hud {
 namespace {
 
-constexpr float kPi = 3.14159265f;
+using namespace af::ui;
 
 // Status indices (EPrimalCharacterStatusValue::Type).
 enum Stat { Health = 0, Stamina = 1, Torpidity = 2, Oxygen = 3, Food = 4, Water = 5, Weight = 7, VitaminA = 12 };
@@ -30,38 +31,13 @@ enum Stat { Health = 0, Stamina = 1, Torpidity = 2, Oxygen = 3, Food = 4, Water 
 // ---------------------------------------------------------------------------------------
 // Palette
 
-struct Rgb {
-    float r, g, b;
-};
-constexpr Rgb kHealth{0.90f, 0.29f, 0.31f};
-constexpr Rgb kStamina{0.95f, 0.72f, 0.24f};
-constexpr Rgb kFood{0.93f, 0.56f, 0.30f};
-constexpr Rgb kWater{0.33f, 0.66f, 0.96f};
-constexpr Rgb kWeight{0.82f, 0.84f, 0.88f};
-constexpr Rgb kOxygen{0.45f, 0.85f, 0.90f};
-constexpr Rgb kTorpor{0.66f, 0.50f, 0.95f};
-constexpr Rgb kDanger{0.96f, 0.30f, 0.30f};
-constexpr Rgb kWarn{0.98f, 0.70f, 0.22f};
-constexpr Rgb kWhite{1, 1, 1};
-constexpr Rgb kCold{0.55f, 0.80f, 1.00f};
-constexpr Rgb kHot{1.00f, 0.60f, 0.25f};
-constexpr Rgb kXp{0.45f, 0.86f, 0.76f};
-constexpr Rgb kGold{1.00f, 0.82f, 0.35f};
-constexpr Rgb kCombat{0.96f, 0.45f, 0.40f};
-constexpr Rgb kGood{0.50f, 0.86f, 0.46f};
-constexpr Rgb kPanel{0.04f, 0.05f, 0.07f};
 constexpr Rgb kVitamin[4] = {{0.98f, 0.78f, 0.36f}, {0.56f, 0.86f, 0.46f}, {0.42f, 0.78f, 0.98f}, {0.84f, 0.58f, 0.96f}};
 constexpr const char* kVitaminLetters[4] = {"A", "B", "C", "D"};
 
-ImU32 Col(Rgb c, float a) { return ImGui::ColorConvertFloat4ToU32(ImVec4(c.r, c.g, c.b, std::clamp(a, 0.0f, 1.0f))); }
-Rgb Mix(Rgb a, Rgb b, float t) { return {a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t}; }
 
 // ---------------------------------------------------------------------------------------
 // Animation state (render thread only)
 
-float Approach(float cur, float target, float rate, float dt) {
-    return cur + (target - cur) * (1.0f - std::exp(-rate * dt));
-}
 
 // A bar's displayed fill: eases toward the real value, with a lingering "damage trail".
 struct BarAnim {
@@ -116,32 +92,10 @@ float Frac(const state::Player& p, int i) {
     return max > 0 ? std::clamp(p.current[i] / max, 0.0f, 1.0f) : 0.0f;
 }
 
-// 0..1 pulse used for warnings; faster when more urgent.
-float Pulse(float speed) { return 0.5f + 0.5f * std::sin(float(ImGui::GetTime()) * speed); }
 
 // ---------------------------------------------------------------------------------------
 // Drawing primitives
 
-void Icon(ImDrawList* dl, const char* glyph, ImVec2 center, float size, ImU32 color) {
-    // Place the glyph so its optical centre (ink centroid, see fonts::IconCentre) lands on
-    // `center`. The quad is drawn directly because AddText snaps to whole pixels, which
-    // costs up to a pixel of accuracy; the icons are downscaled anyway, so sub-pixel
-    // placement doesn't cost sharpness.
-    ImFont* f = fonts::Get().icons;
-    unsigned int cp = 0;
-    ImTextCharFromUtf8(&cp, glyph, nullptr);
-    const ImFontGlyph* gl = f->FindGlyph(static_cast<ImWchar>(cp));
-    if (!gl) return;
-    float k = size / f->FontSize;
-    ImVec2 c = fonts::IconCentre(cp);
-    ImVec2 origin(center.x - c.x * k, center.y - c.y * k);
-    dl->PushTextureID(f->ContainerAtlas->TexID);
-    dl->PrimReserve(6, 4);
-    dl->PrimRectUV(ImVec2(origin.x + gl->X0 * k, origin.y + gl->Y0 * k),
-                   ImVec2(origin.x + gl->X1 * k, origin.y + gl->Y1 * k), ImVec2(gl->U0, gl->V0),
-                   ImVec2(gl->U1, gl->V1), color);
-    dl->PopTextureID();
-}
 
 void Bar(ImDrawList* dl, ImVec2 pos, ImVec2 size, const BarAnim& anim, Rgb color, float alpha) {
     float r = size.y / 2;
@@ -319,31 +273,8 @@ Need WeightNeed(float frac) {
     return {icons::kWeight, frac, color, emphasis, 1};
 }
 
-// Text with a soft drop shadow, for labels drawn over icons.
-void ShadowText(ImDrawList* dl, ImFont* font, ImVec2 pos, ImU32 color, float alpha, const char* text) {
-    pos = ImVec2(std::round(pos.x), std::round(pos.y));
-    dl->AddText(font, font->FontSize, ImVec2(pos.x + 1, pos.y + 1), Col({0, 0, 0}, 0.75f * alpha), text);
-    dl->AddText(font, font->FontSize, pos, color, text);
-}
 
-// A game texture filling the box, or the name's first letter if the texture isn't available.
-void GameIcon(ImDrawList* dl, const void* utexture, const std::string& name, ImVec2 a, ImVec2 b, ImU32 tint,
-              float alpha) {
-    if (ImTextureID tex = game_textures::Get(utexture)) {
-        dl->AddImage(tex, a, b, ImVec2(0, 0), ImVec2(1, 1), tint);
-        return;
-    }
-    if (name.empty()) return;
-    char letter[2] = {char(std::toupper(static_cast<unsigned char>(name[0]))), 0};
-    ImFont* font = fonts::Get().text;
-    ImVec2 ts = font->CalcTextSizeA(font->FontSize, FLT_MAX, 0, letter);
-    ShadowText(dl, font, ImVec2((a.x + b.x - ts.x) / 2, (a.y + b.y - ts.y) / 2), Col(kWhite, 0.8f * alpha), alpha,
-               letter);
-}
 
-Rgb DurabilityColor(float d) {
-    return d > 0.5f ? Mix(kWarn, kGood, (d - 0.5f) / 0.5f) : Mix(kDanger, kWarn, std::max(0.0f, d - 0.1f) / 0.4f);
-}
 
 // --- Hotbar: ten slots across the top-left corner ------------------------------------------
 void DrawHotbar(ImDrawList* dl, const state::Player& p, float A, float S, float dt) {
@@ -397,12 +328,6 @@ void DrawHotbar(ImDrawList* dl, const state::Player& p, float A, float S, float 
     }
 }
 
-void FormatRemaining(char* out, size_t n, float seconds) {
-    int s = int(std::ceil(seconds));
-    if (s < 60) snprintf(out, n, "%ds", s);
-    else if (s < 3600) snprintf(out, n, "%dm", (s + 30) / 60);
-    else snprintf(out, n, "%dh", (s + 1800) / 3600);
-}
 
 // --- Buffs and debuffs: tiles in the bottom-left corner, timers on top, rows stacking up -
 void DrawBuffs(ImDrawList* dl, const state::Player& p, float A, float S, ImVec2 screen, float dt) {

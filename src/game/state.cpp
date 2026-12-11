@@ -7,6 +7,7 @@
 
 #include "core/log.h"
 #include "core/pdb.h"
+#include "game/inventory.h"
 #include "game/safe_read.h"
 #include "game/ue.h"
 
@@ -312,6 +313,7 @@ void Update(float) {
     s.controllerClass = ue::ClassName(ue::LocalPlayerController());
     ReadPlayer(s.player);
     s.showHud = s.player.valid && ReadShowHud();
+    inventory::Read(s.inventory);
 
     std::lock_guard lock(g_mutex);
     s.tick = g_snapshot.tick + 1;

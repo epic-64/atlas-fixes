@@ -10,6 +10,7 @@
 #include "game/state.h"
 #include "game/canvas_text.h"
 #include "game/free_camera.h"
+#include "game/inventory.h"
 #include "game/weapon_harvest.h"
 #include "game/wild_levels.h"
 #include "game/ue.h"
@@ -40,6 +41,7 @@ bool IsGameClient() {
 void OnGameTick(float delta) {
     af::state::Update(delta);
     af::free_camera::Update(delta);
+    af::inventory::Update();
     af::vanilla_hud::Update();
     af::canvas_text::EndFrame();
 }
@@ -72,6 +74,7 @@ DWORD WINAPI InitThread(LPVOID) {
     log::Info("GEngine is up");
 
     if (!hooks::Init()) return 1;
+    if (!inventory::Init()) log::Error("inventory screen unavailable");
     if (!ue::InstallTickHook(&OnGameTick)) return 1;
     if (!canvas_text::Init()) log::Error("canvas text restyling unavailable");
     if (!wild_levels::Init()) log::Error("fixed wild levels unavailable");

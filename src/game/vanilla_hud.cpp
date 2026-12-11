@@ -9,6 +9,7 @@
 #include "core/config.h"
 #include "core/log.h"
 #include "core/pdb.h"
+#include "game/inventory.h"
 #include "game/safe_read.h"
 #include "game/ue.h"
 
@@ -30,7 +31,11 @@ const char* const kDefaultHidden[] = {
     // The whole right-hand status column. Its own widget tick re-shows the individual
     // bars every frame, so hiding them one by one doesn't stick; the container does.
     "PlayerHUD/CanvasPanel_0/RightSideBottomAnchor",
-    // The item hotbar (ours replaces it) and the F1-F10 feat bar above it.
+    // The whole bar along the bottom: the item hotbar (ours replaces it), the F1-F10 feat
+    // bar, gamepad prompts, the reload-all icon and the "[LeftAlt] (cursor)" lock-on hint.
+    // The lock-on panel's own widget code re-shows it every frame, so hiding it alone
+    // doesn't stick; the container does. The paths below stay for anyone who unticks it.
+    "PlayerHUD/CanvasPanel_0/ItemSlotPanelChild",
     "PlayerHUD/CanvasPanel_0/ItemSlotPanelChild/ItemSlotDataList",
     "PlayerHUD/CanvasPanel_0/ItemSlotPanelChild/FeatIconWidget1",
     "PlayerHUD/CanvasPanel_0/ItemSlotPanelChild/FeatIconWidget2",
@@ -42,6 +47,15 @@ const char* const kDefaultHidden[] = {
     "PlayerHUD/CanvasPanel_0/ItemSlotPanelChild/FeatIconWidget8",
     "PlayerHUD/CanvasPanel_0/ItemSlotPanelChild/FeatIconWidget9",
     "PlayerHUD/CanvasPanel_0/ItemSlotPanelChild/FeatIconWidget10",
+    // The game's inventory screen, hidden only while ours replaces it (see kInventoryRoot):
+    // the item list on the left (the crafting list under it stays), the character view on
+    // the right (ours takes its place: only its content goes, so it keeps its layout and
+    // tells us where it is), and the hotbar along the bottom.
+    "Inventory/CanvasPanel_0/LeftPanelBorder/SizeBox_542/PanelContainerLeft/PlayerInventoryPanel/CanvasPanel_0/"
+    "Border_40/[SizeBox]/VerticalBox_0/InventoryPanelBox",
+    "Inventory/CanvasPanel_0/RightPanelBorder/SizeBox_630/PanelContainerRight/WidgetSwitcherRight/CharacterViewPanel/"
+    "SizeBox_14",
+    "Inventory/CanvasPanel_0/QuickActionSlotPanel",
     // "[LeftAlt] (cursor)": the lock-on hint, shown whenever a creature is in range.
     "PlayerHUD/CanvasPanel_0/ItemSlotPanelChild/LockOnPanel",
 };
@@ -57,7 +71,14 @@ Root g_roots[] = {
     {"MyOverlayHUD", "Overlay"},
     {"MyTopOverlayHUD", "TopOverlay"},
     {"TutorialUI", "Tutorial"},
+    // The game's inventory screen (a page of the hub). Paths under it are hidden only
+    // while our inventory screen replaces it (inventory::Replacing()).
+    {"CurrentOpenedInventory", "Inventory"},
 };
+constexpr std::string_view kInventoryRoot = "Inventory/";
+// Where our inventory screen goes: the game's character view (see inventory::SetAnchor).
+constexpr std::string_view kInventoryAnchor =
+    "Inventory/CanvasPanel_0/RightPanelBorder/SizeBox_630/PanelContainerRight/WidgetSwitcherRight/CharacterViewPanel";
 
 // UWidget::SetVisibility(TEnumAsByte<ESlateVisibility::Type>). TEnumAsByte has a
 // user-declared copy constructor, so MSVC x64 passes it by hidden reference: the
@@ -82,22 +103,25 @@ std::atomic<bool> g_inspecting{false};
 
 // Game-thread state: visibility each widget had before we collapsed it.
 std::unordered_map<void*, uint8_t> g_original;
-void* g_loggedTreeFor = nullptr;
+std::set<void*> g_loggedRoots;  // root widgets whose tree is in the log
 
 struct Walker {
     const std::set<std::string, std::less<>>& hidden;
     bool enabled;  // master switch: when off, everything we hid is restored
+    bool inventory;  // our inventory screen replaces the game's: its paths apply
     bool collect;
     std::vector<Node>* nodes;
     std::unordered_map<void*, uint8_t>* seen;  // widgets reached this tick
     size_t count = 0;
+    void* anchor = nullptr;  // the inventory anchor widget, if reached
 
     void Visit(void* widget, const std::string& path, int depth) {
         if (!widget || depth > kMaxDepth || ++count > kMaxNodes) return;
         uint8_t vis = 0;
         if (!SafeRead(widget, off.visibility, vis)) return;
 
-        bool hide = hidden.contains(path);
+        bool hide = hidden.contains(path) && (inventory || !path.starts_with(kInventoryRoot));
+        if (path == kInventoryAnchor) anchor = widget;
         (*seen)[widget] = 1;
         Apply(widget, vis, hide && enabled);
 
@@ -227,23 +251,28 @@ void Update() {
         std::lock_guard lock(g_mutex);
         hidden = g_hiddenPaths;
     }
-    bool logTree = g_loggedTreeFor != hud;
-    bool collect = g_inspecting || logTree;
     std::vector<Node> nodes;
     std::unordered_map<void*, uint8_t> seen;
-    Walker w{hidden, config::UiEnabled(), collect, &nodes, &seen};
+    Walker w{hidden, config::UiEnabled(), inventory::Replacing(), g_inspecting, &nodes, &seen};
     for (const Root& r : g_roots) {
         void* widget = nullptr;
-        if (SafeRead(hud, r.offset, widget)) w.Visit(widget, r.label, 0);
+        if (!SafeRead(hud, r.offset, widget)) continue;
+        // Each root's tree goes into the log once (new HUD, first time the inventory opens...).
+        bool logTree = !g_loggedRoots.contains(widget);
+        size_t first = nodes.size();
+        w.collect = g_inspecting || logTree;
+        w.Visit(widget, r.label, 0);
+        if (logTree && nodes.size() > first) {
+            LogTree(std::vector<Node>(nodes.begin() + first, nodes.end()));
+            g_loggedRoots.insert(widget);
+        }
+        if (!g_inspecting) nodes.resize(first);
     }
+    inventory::SetAnchor(w.anchor);
     UpdateTutorialHint(config::UiEnabled() && hidden.contains(kTutorialLabel));
     // Forget widgets that are gone (HUD rebuilt on respawn, level change...).
     std::erase_if(g_original, [&](const auto& kv) { return !seen.contains(kv.first); });
 
-    if (logTree && !nodes.empty()) {
-        LogTree(nodes);
-        g_loggedTreeFor = hud;
-    }
     if (g_inspecting) {
         std::lock_guard lock(g_mutex);
         g_tree = std::move(nodes);

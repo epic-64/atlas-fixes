@@ -3,6 +3,7 @@
 Usage:
   python tools/calls.py "AShooterHUD::DrawHUD"            # direct calls, in order
   python tools/calls.py "AShooterHUD::DrawHUD" --strings  # also referenced string literals
+  python tools/calls.py "AShooterHUD::DrawHUD" --asm      # the full disassembly
 
 Disassembles with MSVC's dumpbin and resolves call targets through AtlasGame.pdb.
 Indirect (virtual) calls show as `call qword ptr [reg+0xNN]`: 0xNN / 8 is the vtable slot.
@@ -124,6 +125,7 @@ def main():
         print(__doc__)
         return 1
     want_strings = "--strings" in sys.argv
+    want_asm = "--asm" in sys.argv
     base = P.init()
     funcs = find_function(base, sys.argv[1])
     if not funcs:
@@ -133,6 +135,9 @@ def main():
         print(f"== {sys.argv[1]} @ rva 0x{addr - base:X} ({size} bytes)")
         out = subprocess.run([DUMPBIN, "/nologo", "/disasm:nobytes", f"/range:0x{addr:X},0x{addr + size:X}", P.GAME_EXE],
                              capture_output=True, text=True).stdout
+        if want_asm:
+            print(out)
+            continue
         for line in out.splitlines():
             m = re.search(r"\bcall\s+(\S+)$", line)
             if m and not m.group(1).startswith("qword"):

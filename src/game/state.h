@@ -87,6 +87,54 @@ struct Player {
     bool In(int state) const { return (states >> state) & 1; }
 };
 
+// FItemNetID: identifies an item in its inventory, and is what the game's item calls take.
+struct ItemId {
+    uint32_t id1 = 0, id2 = 0;
+    bool operator==(const ItemId&) const = default;
+    bool Valid() const { return id1 || id2; }
+};
+
+// EPrimalItemType::Type and EPrimalEquipmentType::Type.
+enum class ItemType : int { Consumable, Equipment, Weapon, Ammo, Structure, Resource, Skin, Attachment, Artifact, Count };
+enum class EquipSlot : int { Hat, Shirt, Pants, Boots, Gloves, Saddle, Trophy, Costume, Shield, Fuel, None };
+
+// An item in the player's own inventory (or worn), for the inventory screen.
+struct InventoryItem {
+    ItemId id;
+    const void* icon = nullptr;  // UTexture2D*, as in HotbarSlot
+    std::string name;
+    std::string category;        // the game's own type line, e.g. "Consumable"
+    std::string description;
+    ItemType type = ItemType::Consumable;
+    EquipSlot equipSlot = EquipSlot::None;
+    int quantity = 1;
+    int maxQuantity = 1;
+    float weight = 0;            // the whole stack
+    float durability = -1;       // 0..1, or -1 if the item has none
+    float spoilLeft = -1;        // seconds until the next one spoils, or -1 if it doesn't
+    float spoilTime = 0;         // seconds one takes to spoil, for the bar
+    uint32_t qualityColor = 0;   // 0xAARRGGBB, 0 = none (plain items)
+    int hotbarSlot = -1;         // 0..9 if it's on the hotbar
+    bool equipped = false;       // worn (in the equipment slots)
+    bool inHand = false;         // the weapon being held
+    bool canEquip = false;
+    bool canUse = false;         // usable from the inventory (eat, drink, place...)
+    bool canSlot = false;        // can go on the hotbar
+    bool blueprint = false;
+};
+
+// The game's inventory screen, while it shows the player's own inventory.
+struct Inventory {
+    bool open = false;    // the game's inventory screen is up
+    bool remote = false;  // ... with another inventory (chest, creature): ours stays out
+    bool ours = false;    // our screen replaces the game's (inventory::Replacing); items only then
+    std::vector<InventoryItem> items;     // carried, not worn, in the game's order
+    std::vector<InventoryItem> equipped;  // worn
+    int maxItems = 0;  // slots; weight is the Weight status value
+    // Where the game laid out the panel ours replaces, in desktop pixels (w = 0: unknown).
+    float anchorX = 0, anchorY = 0, anchorW = 0, anchorH = 0;
+};
+
 struct Snapshot {
     uint64_t tick = 0;
     int32_t objectCount = 0;
@@ -94,6 +142,7 @@ struct Snapshot {
     Player player;
     // False while the game hides its HUD (toggled off, menus, inventory, map open...).
     bool showHud = false;
+    Inventory inventory;  // only filled while the game's inventory screen is open
 };
 
 bool Init();               // resolves offsets; call after ue::Resolve()

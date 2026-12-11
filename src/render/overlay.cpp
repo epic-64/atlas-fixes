@@ -24,6 +24,7 @@
 #include "render/fonts.h"
 #include "render/game_textures.h"
 #include "render/hud.h"
+#include "render/inventory_screen.h"
 #include "render/panels.h"
 #include "render/world_text.h"
 
@@ -135,6 +136,28 @@ LRESULT CALLBACK WndProcDetour(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     }
     if (msg == WM_KEYUP && wp == kMasterSwitchKey) return 0;
 
+    // Our inventory screen: the game shows its own cursor, so positions are real. Events
+    // over our panel are ours; the rest (hub tabs, crafting) stays the game's. Keys go to
+    // ImGui too, so it sees every release, but the game only loses the ones we use.
+    if (!g_visible && inventory_screen::Active()) {
+        if (IsMouseMsg(msg) && msg != WM_MOUSEMOVE) {
+            POINT pt;
+            GetCursorPos(&pt);
+            ScreenToClient(hwnd, &pt);
+            if (inventory_screen::WantsMouse(float(pt.x), float(pt.y))) {
+                std::lock_guard lock(g_inputMutex);
+                g_pending.push_back({msg, wp, lp});
+                return 0;
+            }
+        } else if (IsKeyMsg(msg)) {
+            {
+                std::lock_guard lock(g_inputMutex);
+                g_pending.push_back({msg, wp, lp});
+            }
+            if (inventory_screen::WantsKey(UINT(wp))) return 0;
+        }
+    }
+
     if (g_visible) {
         if (msg == WM_INPUT) {
             HandleRawInput(lp);
@@ -223,6 +246,9 @@ void RenderFrame() {
             cy = g_cursorY;
         }
         io.AddMousePosEvent(cx, cy);  // after the backend's own update, so ours wins
+    } else if (inventory_screen::Active()) {
+        POINT pt;  // the game's own cursor is free while its inventory screen is up
+        if (GetCursorPos(&pt) && ScreenToClient(g_hwnd, &pt)) io.AddMousePosEvent(float(pt.x), float(pt.y));
     } else {
         io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
     }
@@ -233,6 +259,10 @@ void RenderFrame() {
         world_text::Draw();
         hud::Draw(snapshot);
     }
+    POINT origin{0, 0};
+    ClientToScreen(g_hwnd, &origin);
+    // Only while it replaces the game's (snapshot.inventory.ours).
+    inventory_screen::Draw(snapshot, ImVec2(float(origin.x), float(origin.y)));
     if (visible) panels::Draw(snapshot);
     else vanilla_hud::SetInspecting(false);
     ImGui::Render();

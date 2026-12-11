@@ -74,6 +74,24 @@ build\Release\hud_preview.exe screenshot.png out.png [normal|danger]
 
 The icons are Lucide (ISC), embedded in the DLL. Text uses Windows' Segoe UI Semibold.
 
+## Inventory screen (preview)
+
+`src/render/inventory_screen.cpp` replaces the game's view of your own items. It's off by default: switch it on in the overlay's **Inventory** tab. It shows only while the game's inventory screen (a page of the hub) is open on your own inventory. With a chest or creature open, the game's screen stays as it is, and so does crafting.
+
+The panel takes the place of the game's character view, on the right:
+- **Header:** item count and a weight bar, amber near capacity and red when over.
+- **Worn:** head, body, hands, legs, feet and shield. Drop an item from the grid on its slot to wear it.
+- **Items:** a grid with filters (weapons, armour, use, resources, structures), search and sorting (newest, name, type, weight). Each slot shows the icon, stack count, hotbar key, durability bar, spoil bar and quality edge. The tooltip has the description, weight, durability and spoil time.
+- **Hotbar:** the ten slots. Drop an item on one to put it there.
+
+Mouse: double-click does the item's main action (wear, take off, use, place). Right-click opens the rest: split in half or one off, hotbar slot, drop. Drag something worn onto the grid to take it off. Keys 1 to 0 over an item put it on that hotbar slot, or take it off if it's already there.
+
+Actions run on the game thread through the calls the game's own screen makes (`src/game/inventory.cpp`): `UPrimalItem::LocalUse`, `ServerEquipPawnItem`, `ServerRemovePawnItem`, `ServerSplitItemStack`, `ServerAddItemToSlot` and `ServerRemoveItemFromSlot`. Clicks over our panel are ours, and the rest (hub tabs, crafting) go to the game. Keys go to the game unless you're typing in the search box or pressing 1 to 0 over an item.
+
+While ours is on, the matching pieces of the game's screen are hidden per widget, like the HUD (paths under `Inventory/` in the HUD tab): the item list on the left (crafting under it stays), the character view on the right, and the hotbar along the bottom. Ours takes the character view's place. Only that view's content is hidden, so the game keeps laying it out, and a hook on `UUserWidget::NativeTick`, which gets each widget's geometry, tells us where it is. F8 brings back the game's screen, as it does the HUD.
+
+Preview it offline: `build\Release\hud_preview.exe bg.png out.png inventory [mouse x] [mouse y]`.
+
 ## Roadmap
 
 1. **Pipeline (current milestone).** The DLL loads, the PDB resolves, the game-thread snapshot and the DX11 ImGui overlay work, and it shows live player stats.

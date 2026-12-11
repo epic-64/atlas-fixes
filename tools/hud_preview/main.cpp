@@ -2,14 +2,17 @@
 // offscreen with D3D11, and writes a PNG, so the design can be iterated without the game.
 //
 //   hud_preview.exe <background.png> <out.png> [normal|danger|hot|idle|calm|stamina|sides|lefty] [classic|row]
+//   hud_preview.exe <background.png> <out.png> inventory [<mouse x> <mouse y>]   (the inventory screen)
 
 #include <d3d11.h>
 #include <wincodec.h>
 #include <windows.h>
 
 #include <algorithm>
+#include <cfloat>
 #include <cstdio>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include <imgui.h>
@@ -18,6 +21,7 @@
 #include "game/state.h"
 #include "render/fonts.h"
 #include "render/hud.h"
+#include "render/inventory_screen.h"
 #include "render/world_text.h"
 
 namespace {
@@ -82,6 +86,79 @@ af::state::Snapshot MakeScenario(const std::string& name) {
         in.remaining = n.rem;
         in.started = started++;
         p.itemLog.push_back(in);
+    }
+    if (name == "inventory") {
+        auto& inv = s.inventory;
+        inv.open = inv.ours = true;
+        inv.maxItems = 300;
+        // Where the game's character view would be (a narrower panel on the right).
+        inv.anchorX = 1300;
+        inv.anchorY = 110;
+        inv.anchorW = 520;
+        inv.anchorH = 900;
+        s.showHud = false;
+        using T = af::state::ItemType;
+        using E = af::state::EquipSlot;
+        // {name, category, type, slot, qty, max, weight, durability, spoil left, spoil time, quality, hotbar}
+        struct I { const char* name; const char* cat; T type; E slot; int qty, max; float w, dur, spoil, spoilT; uint32_t q; int hot; };
+        uint32_t id = 1;
+        for (I i : {I{"Sword", "Weapon", T::Weapon, E::None, 1, 1, 6, 0.82f, -1, 0, 0xFF5DA9F0u, 0},
+                    I{"Pistol", "Weapon", T::Weapon, E::None, 1, 1, 4, 0.34f, -1, 0, 0, 1},
+                    I{"Bow", "Weapon", T::Weapon, E::None, 1, 1, 2, 0.0f, -1, 0, 0, 2},
+                    I{"Arrow", "Ammo", T::Ammo, E::None, 47, 100, 1.4f, -1, -1, 0, 0, 3},
+                    I{"Cooked Meat", "Consumable", T::Consumable, E::None, 12, 40, 1.2f, -1, 312, 600, 0, 4},
+                    I{"Berries", "Consumable", T::Consumable, E::None, 31, 100, 3.1f, -1, 41, 300, 0, -1},
+                    I{"Water Jar", "Consumable", T::Consumable, E::None, 1, 1, 1, 0.6f, -1, 0, 0, 6},
+                    I{"Wood", "Resource", T::Resource, E::None, 212, 300, 106, -1, -1, 0, 0, -1},
+                    I{"Stone", "Resource", T::Resource, E::None, 87, 100, 43.5f, -1, -1, 0, 0, -1},
+                    I{"Thatch", "Resource", T::Resource, E::None, 140, 200, 28, -1, -1, 0, 0, -1},
+                    I{"Fiber", "Resource", T::Resource, E::None, 300, 300, 6, -1, -1, 0, 0, -1},
+                    I{"Flint", "Resource", T::Resource, E::None, 22, 100, 2.2f, -1, -1, 0, 0, -1},
+                    I{"Metal Ingot", "Resource", T::Resource, E::None, 9, 100, 9, -1, -1, 0, 0, -1},
+                    I{"Hide", "Resource", T::Resource, E::None, 33, 200, 3.3f, -1, -1, 0, 0, -1},
+                    I{"Torch", "Weapon", T::Weapon, E::None, 1, 1, 1, 0.95f, -1, 0, 0, 8},
+                    I{"Wooden Foundation", "Structure", T::Structure, E::None, 4, 100, 16, -1, -1, 0, 0, -1},
+                    I{"Bed", "Structure", T::Structure, E::None, 1, 1, 8, -1, -1, 0, 0, -1},
+                    I{"Hide Boots", "Equipment", T::Equipment, E::Boots, 1, 1, 2, 0.7f, -1, 0, 0xFF6ED46Au, -1},
+                    I{"Cloth Hat", "Equipment", T::Equipment, E::Hat, 1, 1, 1, 0.9f, -1, 0, 0, -1},
+                    I{"Spyglass", "Tool", T::Consumable, E::None, 1, 1, 1, -1, -1, 0, 0, -1},
+                    I{"Raw Meat", "Consumable", T::Consumable, E::None, 5, 40, 0.5f, -1, 18, 120, 0, -1},
+                    I{"Sap", "Resource", T::Resource, E::None, 3, 100, 0.3f, -1, -1, 0, 0, -1}}) {
+            af::state::InventoryItem it;
+            it.id = {id++, 7};
+            it.name = i.name;
+            it.category = i.cat;
+            it.description = "A sample description, as the game writes it for the item: what it does and how to use it.";
+            it.type = i.type;
+            it.equipSlot = i.slot;
+            it.quantity = i.qty;
+            it.maxQuantity = i.max;
+            it.weight = i.w;
+            it.durability = i.dur;
+            it.spoilLeft = i.spoil;
+            it.spoilTime = i.spoilT;
+            it.qualityColor = i.q;
+            it.hotbarSlot = i.hot;
+            it.inHand = i.hot == 1;
+            it.canSlot = true;
+            it.canUse = i.type == T::Consumable || i.type == T::Structure || i.type == T::Weapon;
+            it.canEquip = i.type == T::Equipment;
+            inv.items.push_back(it);
+        }
+        for (auto [n, slot, q] : {std::tuple{"Cloth Shirt", E::Shirt, 0u}, std::tuple{"Hide Pants", E::Pants, 0xFFB57CF0u},
+                                  std::tuple{"Wooden Shield", E::Shield, 0u}}) {
+            af::state::InventoryItem it;
+            it.id = {id++, 7};
+            it.name = n;
+            it.category = "Equipment";
+            it.type = T::Equipment;
+            it.equipSlot = slot;
+            it.equipped = it.canEquip = true;
+            it.durability = 0.55f;
+            it.weight = 2;
+            it.qualityColor = q;
+            inv.equipped.push_back(it);
+        }
     }
     // Health, Stamina, Torpidity, Oxygen, Food, Water, Temperature, Weight
     auto set = [&](af::state::StatusState st) { p.states |= uint64_t(1) << int(st); };
@@ -203,12 +280,15 @@ int wmain(int argc, wchar_t** argv) {
 
     // 2.5 s: fade-in done, damage trail mid-drain. "idle" runs 8 s, so full bars have folded away.
     const int kFrames = scenario == "idle" || scenario == "calm" || scenario == "stamina" || scenario == "sides" || scenario == "lefty" ? 480 : 150;
+    float mouseX = argc > 5 ? float(_wtof(argv[4])) : -FLT_MAX, mouseY = argc > 5 ? float(_wtof(argv[5])) : -FLT_MAX;
     for (int i = 0; i < kFrames; ++i) {
+        io.AddMousePosEvent(mouseX, mouseY);
         ImGui_ImplDX11_NewFrame();
         ImGui::NewFrame();
         ImGui::GetBackgroundDrawList()->AddImage(reinterpret_cast<ImTextureID>(bgSrv), ImVec2(0, 0), io.DisplaySize);
         af::world_text::Draw();
         af::hud::Draw(i < 30 ? start : snap);
+        af::inventory_screen::Draw(snap);
         ImGui::Render();
         const float clear[4] = {0, 0, 0, 1};
         ctx->OMSetRenderTargets(1, &rtv, nullptr);
