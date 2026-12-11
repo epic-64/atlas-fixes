@@ -42,6 +42,8 @@ const char* const kDefaultHidden[] = {
     "PlayerHUD/CanvasPanel_0/ItemSlotPanelChild/FeatIconWidget8",
     "PlayerHUD/CanvasPanel_0/ItemSlotPanelChild/FeatIconWidget9",
     "PlayerHUD/CanvasPanel_0/ItemSlotPanelChild/FeatIconWidget10",
+    // "[LeftAlt] (cursor)": the lock-on hint, shown whenever a creature is in range.
+    "PlayerHUD/CanvasPanel_0/ItemSlotPanelChild/LockOnPanel",
 };
 
 // Top-level widgets owned by AShooterHUD that we walk, with the root name used in paths.

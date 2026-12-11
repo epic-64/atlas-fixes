@@ -1,7 +1,7 @@
 // Renders the replacement HUD (src/render/hud.cpp, unchanged) over a game screenshot,
 // offscreen with D3D11, and writes a PNG, so the design can be iterated without the game.
 //
-//   hud_preview.exe <background.png> <out.png> [normal|danger|hot|idle|calm] [classic|row]
+//   hud_preview.exe <background.png> <out.png> [normal|danger|hot|idle|calm|stamina] [classic|row]
 
 #include <d3d11.h>
 #include <wincodec.h>
@@ -106,6 +106,9 @@ af::state::Snapshot MakeScenario(const std::string& name) {
         set(SS::Hyperthermia);
         p.levelUpsAvailable = 2;
         p.xpFrac = 1.0f;
+    } else if (name == "stamina") {  // just sprinted: only stamina has something to say
+        float v[] = {100, 60, 0, 100, 90, 85, 50, 60};
+        for (int i = 0; i < 8; ++i) p.current[i] = v[i];
     } else if (name == "calm") {  // nothing to report: full bars, needs fine, no statuses
         float v[] = {100, 100, 0, 100, 90, 85, 50, 60};
         for (int i = 0; i < 8; ++i) p.current[i] = v[i];
@@ -192,7 +195,7 @@ int wmain(int argc, wchar_t** argv) {
     for (size_t i = 0; i < 2; ++i) start.player.current[i] = start.player.max[i];
 
     // 2.5 s: fade-in done, damage trail mid-drain. "idle" runs 8 s, so full bars have folded away.
-    const int kFrames = scenario == "idle" || scenario == "calm" ? 480 : 150;
+    const int kFrames = scenario == "idle" || scenario == "calm" || scenario == "stamina" ? 480 : 150;
     for (int i = 0; i < kFrames; ++i) {
         ImGui_ImplDX11_NewFrame();
         ImGui::NewFrame();

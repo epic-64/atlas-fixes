@@ -40,11 +40,11 @@ python tools/pdb_query.py types "*Inventory*"              # find type names
 `src/render/hud.cpp` draws the replacement HUD. It has two layouts, chosen in the overlay's **HUD** tab.
 
 **Single row** (the default) puts everything about you in one capsule at the bottom centre:
-- **Middle:** health as a row of 10 hearts (each worth 10% of max), pinned to the screen centre, with the stamina bar beside it. Partial hearts fill from the left, and the white damage trail drains across them.
+- **Middle:** health as a row of 10 hearts (each worth 10% of max) and the stamina bar beside it, centred on the screen together (or whichever of the two is showing). Partial hearts fill from the left, and the white damage trail drains across them.
 - **Left:** need rings, only when actionable, and flagged vitamins.
 - **Right:** status icons.
 
-Empty sections fold away, so the capsule grows outward from the hearts.
+Empty sections fold away; the capsule grows outward from the middle, and with the middle empty it centres itself.
 
 Anything with nothing to report fades out: full health and full stamina fold away after a few steady seconds, like needs and statuses that aren't active. With nothing left to show, the whole capsule fades away.
 

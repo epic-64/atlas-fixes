@@ -685,9 +685,11 @@ void DrawSingleRow(ImDrawList* dl, const state::Player& p, float A, float S, ImV
     // With the middle empty, one hairline between left and right is enough.
     float leftSep = sepW * presence(left), rightSep = sepW * presence(right) * presence(centre);
 
-    // The hearts' centre stays on the screen centre; hidden, they collapse there.
-    const float healthW = centre.empty() ? 0 : centre.front()->w * centre.front()->alpha;
-    const float centreX = std::round(screen.x / 2 - healthW / 2);
+    // The middle (hearts and stamina, whichever show) is centred on the screen; needs grow
+    // to its left, statuses to its right. With the middle empty, the whole capsule is centred.
+    const float centreX = presence(centre) > 0.01f
+                              ? std::round(screen.x / 2 - centreW / 2)
+                              : std::round(screen.x / 2 - (leftW + leftSep + rightSep + rightW) / 2 + leftW + leftSep);
     const float leftX = centreX - leftSep - leftW, rightX = centreX + centreW + rightSep;
 
     const float capH = 40 * S, padX = 16 * S;
