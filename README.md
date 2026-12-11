@@ -39,11 +39,12 @@ python tools/pdb_query.py types "*Inventory*"              # find type names
 
 `src/render/hud.cpp` draws the replacement HUD:
 
-- **Health and stamina bars** with a damage trail. Stamina hides when full.
-- **Need rings** for food, water and weight. Oxygen and torpor rings appear only when relevant.
+- **Bottom centre: vitals.** Health and stamina bars with a damage trail, and an XP bar with the level. Stamina hides when full. Status pills sit above the bars: needs that are doing damage, temperature, wet, combat, indoors and level-ups.
+- **Need rings** under the bars, shown only when there is something to do. Food and water appear below 50%, weight at 75% of capacity, oxygen when not full and torpor when above zero. Vitamins appear when the game flags one as low or too high. A ring that's doing damage gets a red halo and a "!" badge.
 - **A red edge vignette** at low health.
-- **A hotbar** along the bottom centre: the item icons, number keys, stack counts and durability. The item in hand is lifted and outlined.
-- **Buffs and debuffs** as tiles in the top-right corner, each with its icon, a time-left bar and timer, and a stack count. A tile pulses in its last 10 s.
+- **Top left: the hotbar.** It shows the item icons, number keys, stack counts and durability. The item in hand is outlined.
+- **Bottom left: buffs and debuffs**, each with its icon, a time-left bar and timer, and a stack count. A tile pulses in its last 10 s.
+- **Bottom right: the item log**, showing pickups and removals ("+12 Wood").
 
 Item and buff icons are the game's own textures. `src/render/game_textures.cpp` follows a `UTexture2D` to its D3D11 shader resource view on the render thread, which owns it. This is the one exception to the rule that render code never touches game objects.
 

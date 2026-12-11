@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 #include <imgui.h>
 #include <imgui_internal.h>  // ImTextCharFromUtf8
@@ -98,7 +99,8 @@ struct {
     float hudAlpha = 0;
     BarAnim health, stamina, xp;
     IdleFade staminaFade;
-    Presence oxygen, torpor;
+    Presence food, water, weight, oxygen, torpor;  // need rings show only when actionable
+    std::array<Presence, 4> vitamins;
     Presence cold, freezing, hot, overheating, levelUp, wet, combat, indoors;
     Presence starving, dehydrated, suffocating, encumbered;
     Presence hotbar;
@@ -280,8 +282,8 @@ Rgb DurabilityColor(float d) {
     return d > 0.5f ? Mix(kWarn, kGood, (d - 0.5f) / 0.5f) : Mix(kDanger, kWarn, std::max(0.0f, d - 0.1f) / 0.4f);
 }
 
-// --- Hotbar: ten slots along the bottom centre ------------------------------------------
-void DrawHotbar(ImDrawList* dl, const state::Player& p, float A, float S, ImVec2 screen, float dt) {
+// --- Hotbar: ten slots across the top-left corner ------------------------------------------
+void DrawHotbar(ImDrawList* dl, const state::Player& p, float A, float S, float dt) {
     bool any = false;
     for (const state::HotbarSlot& slot : p.hotbar) any |= slot.used;
     g.hotbar.Update(any, dt);
@@ -290,14 +292,13 @@ void DrawHotbar(ImDrawList* dl, const state::Player& p, float A, float S, ImVec2
 
     const fonts::Set& f = fonts::Get();
     const float size = 50 * S, gap = 6 * S, r = 8 * S;
-    const float total = state::kHotbarSlots * size + (state::kHotbarSlots - 1) * gap;
-    const float x0 = std::round((screen.x - total) / 2), y0 = std::round(screen.y - 24 * S - size);
+    const float x0 = std::round(24 * S), y0 = std::round(24 * S);  // top-left corner
 
     for (int i = 0; i < state::kHotbarSlots; ++i) {
         const state::HotbarSlot& slot = p.hotbar[i];
         g.equipped[i].Update(slot.used && slot.equipped, dt);
         float eq = g.equipped[i].alpha;
-        float x = x0 + i * (size + gap), y = y0 - 5 * S * eq;  // the item in hand lifts a little
+        float x = x0 + i * (size + gap), y = y0 + 4 * S * eq;  // the item in hand drops a little
         ImVec2 a(x, y), b(x + size, y + size);
 
         dl->AddRectFilled(a, b, Col(Mix(kPanel, kXp, 0.12f * eq), (slot.used ? 0.66f : 0.38f) * HA), r);
@@ -340,7 +341,7 @@ void FormatRemaining(char* out, size_t n, float seconds) {
     else snprintf(out, n, "%dh", (s + 1800) / 3600);
 }
 
-// --- Buffs and debuffs: tiles in the top-right corner, newest last ------------------------
+// --- Buffs and debuffs: tiles in the bottom-left corner, rows stacking upward ------------
 void DrawBuffs(ImDrawList* dl, const state::Player& p, float A, float S, ImVec2 screen, float dt) {
     // Fade-in per buff, keyed by name and icon; forget the ones that ended.
     std::unordered_map<std::string, float> ages;
@@ -354,8 +355,8 @@ void DrawBuffs(ImDrawList* dl, const state::Player& p, float A, float S, ImVec2 
 
     const fonts::Set& f = fonts::Get();
     const float size = 40 * S, gap = 8 * S, r = 7 * S, rowH = size + 26 * S;
-    const int perRow = 8;
-    const float right = screen.x - 24 * S, top = 24 * S;
+    const int perRow = 6;
+    const float left = 28 * S, bottom = screen.y - 24 * S;
 
     for (size_t i = 0; i < p.buffs.size(); ++i) {
         const state::Buff& b = p.buffs[i];
@@ -363,7 +364,7 @@ void DrawBuffs(ImDrawList* dl, const state::Player& p, float A, float S, ImVec2 
         float BA = A * appear;
         if (b.remaining >= 0 && b.remaining < 10) BA *= 0.55f + 0.45f * Pulse(6);  // about to run out
         int col = int(i) % perRow, row = int(i) / perRow;
-        float x = right - size - col * (size + gap), y = top + row * rowH;
+        float x = left + col * (size + gap), y = bottom - (row + 1) * rowH;
         ImVec2 a(x, y), c(x + size, y + size);
 
         Rgb tint = kWhite;
@@ -459,8 +460,17 @@ void Draw(const state::Snapshot& s) {
     g.health.Update(health, dt);
     g.stamina.Update(stamina, dt);
     g.staminaFade.Update(stamina, stamina >= 0.999f, dt);
+    // Need rings appear only when there's something to do about them.
+    using SS = state::StatusState;
+    g.food.Update(Frac(p, Food) < 0.5f || p.In(SS::Starvation), dt);
+    g.water.Update(Frac(p, Water) < 0.5f || p.In(SS::Dehydration), dt);
+    g.weight.Update(Frac(p, Weight) >= 0.75f || p.In(SS::Encumbered), dt);
     g.oxygen.Update(p.current[Oxygen] < p.max[Oxygen] - 0.5f, dt);
     g.torpor.Update(p.current[Torpidity] > 0.5f, dt);
+    for (int v = 0; v < 4; ++v)  // low, lowest, or highest (too much)
+        g.vitamins[v].Update(p.In(state::VitaminState(v, 0)) || p.In(state::VitaminState(v, 1)) ||
+                                 p.In(state::VitaminState(v, 3)),
+                             dt);
 
     float A = g.hudAlpha;
     if (A < 0.01f) return;
@@ -481,15 +491,23 @@ void Draw(const state::Snapshot& s) {
         dl->AddRectFilledMultiColor(ImVec2(screen.x - d, 0), screen, none, edge, edge, none);
     }
 
-    // Soft shade in the corner so the HUD reads on bright sand and snow.
-    dl->AddRectFilledMultiColor(ImVec2(0, screen.y - 230 * S), ImVec2(520 * S, screen.y), Col({0, 0, 0}, 0),
-                                Col({0, 0, 0}, 0), Col({0, 0, 0}, 0), Col({0, 0, 0}, 0.38f * A));
+    // Soft shade along the bottom edge so the HUD reads on bright sand and snow.
+    {
+        ImU32 clear = Col({0, 0, 0}, 0), dark = Col({0, 0, 0}, 0.34f * A);
+        dl->AddRectFilledMultiColor(ImVec2(0, screen.y - 190 * S), screen, clear, clear, dark, dark);
+    }
 
-    const float left = 30 * S;
-    float y = screen.y - 30 * S;  // we stack upward from the bottom edge
+    // Layout: hotbar top-left, vitals centred along the bottom, buffs bottom-left, item log
+    // bottom-right. The vitals stack upward from the bottom edge.
+    const float mid = std::round(screen.x / 2);
+    const float barW = 520 * S;
+    const float barX = std::round(mid - barW / 2);
+    const float iconX = barX - 20 * S;   // centre of the icon column left of the bars
+    const float barIcon = 22 * S;        // heart and zap share one size so the column reads evenly
+    float y = screen.y - 26 * S;
 
-    // --- Needs row: food, water, weight, [oxygen], [torpor], then vitamins A-D -----------
-    const float radius = 19 * S, gap = 10 * S;
+    // --- Needs row, centred: food, water, weight, [oxygen], [torpor], then vitamins A-D ----
+    const float radius = 19 * S, gap = 10 * S, vr = 13 * S, vgap = 6 * S;
     Need needs[] = {
         DepletingNeed(icons::kDrumstick, Frac(p, Food), kFood),
         DepletingNeed(icons::kDroplet, Frac(p, Water), kWater),
@@ -497,15 +515,28 @@ void Draw(const state::Snapshot& s) {
         DepletingNeed(icons::kWind, Frac(p, Oxygen), kOxygen),
         {icons::kMoon, Frac(p, Torpidity), kTorpor, 1, 1},
     };
+    needs[0].alpha = g.food.alpha;
+    needs[1].alpha = g.water.alpha;
+    needs[2].alpha = g.weight.alpha;
     needs[3].alpha = g.oxygen.alpha;
     needs[4].alpha = g.torpor.alpha;
-    using SS = state::StatusState;
     needs[0].hurting = p.In(SS::Starvation);
     needs[1].hurting = p.In(SS::Dehydration);
     needs[2].hurting = p.In(SS::Encumbered);
     needs[3].hurting = p.In(SS::Suffocation);
 
-    float cx = left + radius;
+    // Every chip takes its width times its fade, so the row re-centres smoothly.
+    float rowW = 0, rowA = 0;
+    for (const Need& n : needs) {
+        rowW += (2 * radius + gap) * n.alpha;
+        rowA = std::max(rowA, n.alpha);
+    }
+    for (const Presence& v : g.vitamins) {
+        rowW += (2 * vr + vgap) * v.alpha;
+        rowA = std::max(rowA, v.alpha);
+    }
+    rowW -= gap * std::min(rowA, 1.0f);
+    float cx = std::round(mid - rowW / 2) + radius;
     float cy = y - radius;
     for (const Need& n : needs) {
         if (n.alpha < 0.01f) continue;
@@ -527,23 +558,19 @@ void Draw(const state::Snapshot& s) {
         cx += (2 * radius + gap) * n.alpha;  // conditional chips slide in/out smoothly
     }
 
-    // Vitamins: smaller lettered rings, quiet unless the game flags one as low.
-    const float vr = 13 * S;
-    cx += vr - radius + 2 * S;
+    // Vitamins: smaller lettered rings, shown when the game flags one as low or too high.
+    cx += vr - radius;
     for (int v = 0; v < 4; ++v) {
+        float va = g.vitamins[v].alpha;
+        if (va < 0.01f) continue;
         bool lowest = p.In(state::VitaminState(v, 0)), low = p.In(state::VitaminState(v, 1));
-        Rgb c = lowest ? kDanger : low ? Mix(kVitamin[v], kWarn, 0.7f) : kVitamin[v];
-        float emphasis = lowest ? 0.75f + 0.25f * Pulse(5) : low ? 0.85f : 0.0f;
-        float a = A * (0.5f + 0.5f * emphasis);
-        MiniRing(dl, ImVec2(cx, cy), vr, Frac(p, VitaminA + v), kVitaminLetters[v], c, a, S);
-        cx += 2 * vr + 6 * S;
+        Rgb c = lowest ? kDanger : low ? Mix(kVitamin[v], kWarn, 0.7f) : Mix(kVitamin[v], kWarn, 0.5f);
+        float emphasis = lowest ? 0.75f + 0.25f * Pulse(5) : 0.85f;
+        MiniRing(dl, ImVec2(cx, cy), vr, Frac(p, VitaminA + v), kVitaminLetters[v], c, A * va * emphasis, S);
+        cx += (2 * vr + vgap) * va;
     }
-    y = cy - radius - 13 * S;
-
-    const float barIcon = 22 * S;  // heart and zap share one size so the column reads evenly
-    const float iconCol = 26 * S;  // icon column width
-    const float barX = left + iconCol + 8 * S;
-    const float barW = 250 * S;
+    // With nothing to show, the row folds away and the bars sit at the bottom.
+    y -= (2 * radius + 14 * S) * rowA;
 
     // --- XP: level number in the icon column, thin progress bar ---------------------------
     {
@@ -552,7 +579,7 @@ void Draw(const state::Snapshot& s) {
         char lv[16];
         snprintf(lv, sizeof(lv), "%d", p.level);
         ImVec2 ts = f.label->CalcTextSizeA(f.label->FontSize, FLT_MAX, 0, lv);
-        ImVec2 tp(std::round(left + iconCol / 2 - ts.x / 2), std::round(y - h / 2 - ts.y / 2));
+        ImVec2 tp(std::round(iconX - ts.x / 2), std::round(y - h / 2 - ts.y / 2));
         dl->AddText(f.label, f.label->FontSize, ImVec2(tp.x + 1, tp.y + 1), Col({0, 0, 0}, 0.6f * A), lv);
         dl->AddText(f.label, f.label->FontSize, tp, Col(kXp, 0.95f * A), lv);
         Bar(dl, ImVec2(barX, y - h), ImVec2(barW, h), g.xp, kXp, 0.85f * A);
@@ -562,20 +589,20 @@ void Draw(const state::Snapshot& s) {
     // --- Stamina -------------------------------------------------------------------------
     float stA = A * std::max(g.staminaFade.alpha, 0.0f);
     if (stA > 0.01f) {
-        float h = 7 * S;
+        float h = 8 * S;
         Rgb c = stamina < 0.2f ? Mix(kStamina, kDanger, Pulse(6)) : kStamina;
-        Icon(dl, icons::kZap, ImVec2(left + iconCol / 2, y - h / 2), barIcon, Col(Mix(c, kWhite, 0.3f), stA));
+        Icon(dl, icons::kZap, ImVec2(iconX, y - h / 2), barIcon, Col(Mix(c, kWhite, 0.3f), stA));
         Bar(dl, ImVec2(barX, y - h), ImVec2(barW, h), g.stamina, c, stA);
     }
-    y -= 7 * S + 16 * S;
+    y -= 8 * S + 16 * S;
 
     // --- Health --------------------------------------------------------------------------
     {
-        float h = 12 * S;
+        float h = 14 * S;
         Rgb c = kHealth;
         float iconA = A;
         if (health < 0.3f) iconA *= 0.6f + 0.4f * Pulse(health < 0.15f ? 9.0f : 5.0f);
-        Icon(dl, icons::kHeart, ImVec2(left + iconCol / 2, y - h / 2), barIcon, Col(Mix(c, kWhite, 0.25f), iconA));
+        Icon(dl, icons::kHeart, ImVec2(iconX, y - h / 2), barIcon, Col(Mix(c, kWhite, 0.25f), iconA));
         Bar(dl, ImVec2(barX, y - h), ImVec2(barW, h), g.health, c, A);
 
         char text[32];
@@ -587,11 +614,11 @@ void Draw(const state::Snapshot& s) {
         y -= h;
     }
 
-    DrawHotbar(dl, p, A, S, screen, dt);
+    DrawHotbar(dl, p, A, S, dt);
     DrawBuffs(dl, p, A, S, screen, dt);
     DrawItemLog(dl, p, A, S, screen, dt);
 
-    // --- Status pills ----------------------------------------------------------------------
+    // --- Status pills, centred above the health bar --------------------------------------
     // Severe temperature states replace the mild ones, so at most one pill per side shows.
     bool freezing = p.In(SS::Hypothermia), overheating = p.In(SS::Hyperthermia);
     char levelLabel[32], wetLabel[32];
@@ -620,19 +647,37 @@ void Draw(const state::Snapshot& s) {
         {g.combat, p.In(SS::CombatState), icons::kSwords, "Combat", kCombat, Edge::Normal},
         {g.indoors, p.indoors, icons::kHouse, "Indoors", kWeight, Edge::Normal},
     };
-    const float pillH = 26 * S, pillGap = 8 * S, maxRight = left + 420 * S;
-    float px = left;
-    float pillY = y - 14 * S - pillH;
+    // Lay the visible pills out in rows no wider than the bars (plus a little), each row
+    // centred; widths scale with each pill's fade so neighbours slide smoothly.
+    const float pillH = 26 * S, pillGap = 8 * S, maxRowW = barW + 120 * S;
+    struct Placed {
+        PillDef* def;
+        float w;
+    };
+    std::vector<std::vector<Placed>> rows(1);
+    float rowWidth = 0;
     for (PillDef& d : pills) {
         d.anim.Update(d.active, dt);
         if (d.anim.alpha < 0.01f) continue;
         float w = PillWidth(d.label, S);
-        if (px > left && px + w > maxRight) {  // wrap onto a new row above
-            px = left;
-            pillY -= pillH + 6 * S;
+        if (!rows.back().empty() && rowWidth + w > maxRowW) {
+            rows.emplace_back();
+            rowWidth = 0;
         }
-        Pill(dl, ImVec2(px, pillY), pillH, d.glyph, d.label, d.color, d.edge, A * d.anim.alpha, S);
-        px += (w + pillGap) * d.anim.alpha;
+        rows.back().push_back({&d, w});
+        rowWidth += (w + pillGap) * d.anim.alpha;
+    }
+    float pillY = y - 14 * S - pillH;
+    for (const auto& row : rows) {
+        float total = -pillGap;
+        for (const Placed& pl : row) total += (pl.w + pillGap) * pl.def->anim.alpha;
+        float px = std::round(mid - total / 2);
+        for (const Placed& pl : row) {
+            Pill(dl, ImVec2(px, pillY), pillH, pl.def->glyph, pl.def->label, pl.def->color, pl.def->edge,
+                 A * pl.def->anim.alpha, S);
+            px += (pl.w + pillGap) * pl.def->anim.alpha;
+        }
+        pillY -= pillH + 6 * S;
     }
 }
 
