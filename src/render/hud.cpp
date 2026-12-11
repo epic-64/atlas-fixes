@@ -682,12 +682,15 @@ void DrawSingleRow(ImDrawList* dl, const state::Player& p, float A, float S, ImV
     };
     auto none = [](auto&&...) {};
     float leftW = walk(left, 0, none, none), centreW = walk(centre, 0, none, none), rightW = walk(right, 0, none, none);
-    // With the middle empty, one hairline between left and right is enough.
-    float leftSep = sepW * presence(left), rightSep = sepW * presence(right) * presence(centre);
+    // One hairline between each pair of neighbouring sections that both show: left|middle and
+    // middle|right, or left|right when the middle is empty. A lone section gets none.
+    const float pl = presence(left), pc = presence(centre), pr = presence(right);
+    const float leftSepA = std::min(pl, std::max(pc, pr)), rightSepA = std::min(pr, pc);
+    float leftSep = sepW * leftSepA, rightSep = sepW * rightSepA;
 
     // The middle (hearts and stamina, whichever show) is centred on the screen; needs grow
     // to its left, statuses to its right. With the middle empty, the whole capsule is centred.
-    const float centreX = presence(centre) > 0.01f
+    const float centreX = pc > 0.01f
                               ? std::round(screen.x / 2 - centreW / 2)
                               : std::round(screen.x / 2 - (leftW + leftSep + rightSep + rightW) / 2 + leftW + leftSep);
     const float leftX = centreX - leftSep - leftW, rightX = centreX + centreW + rightSep;
@@ -709,9 +712,9 @@ void DrawSingleRow(ImDrawList* dl, const state::Player& p, float A, float S, ImV
     auto place = [&](const Item* it, float x) { it->draw(x, cy, A * it->alpha); };
     auto sep = [&](float x, float w) { hairline(x, w, 1); };
     walk(left, leftX, place, sep);
-    hairline(centreX - leftSep, leftSep, presence(left));
+    hairline(centreX - leftSep, leftSep, leftSepA);
     walk(centre, centreX, place, sep);
-    hairline(centreX + centreW, rightSep, presence(right));
+    hairline(centreX + centreW, rightSep, rightSepA);
     walk(right, rightX, place, sep);
 }
 
