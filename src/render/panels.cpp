@@ -52,7 +52,7 @@ bool ContainsNoCase(const std::string& hay, const char* needle) {
 }
 
 void HudTab() {
-    bool row = config::GetBool("hud:singleRow", false);
+    bool row = config::GetBool("hud:singleRow", true);
     if (ImGui::Checkbox("Single-row layout (vitals, needs and statuses in one capsule)", &row))
         config::SetBool("hud:singleRow", row);
     ImGui::Separator();

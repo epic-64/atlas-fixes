@@ -37,7 +37,17 @@ python tools/pdb_query.py types "*Inventory*"              # find type names
 
 ## HUD
 
-`src/render/hud.cpp` draws the replacement HUD:
+`src/render/hud.cpp` draws the replacement HUD. It has two layouts, chosen in the overlay's **HUD** tab.
+
+**Single row** (the default) puts everything about you in one capsule at the bottom centre:
+- your level, the health and stamina bars (no icons or numbers), and XP as a line along the bottom edge
+- need rings, only when actionable
+- vitamins, only the flagged ones
+- status icons
+
+After 4 s with nothing changing, the capsule dims to 25%. It lights up again on any change, and it stays lit while something is urgent: low health or stamina, a need doing damage, freezing or overheating.
+
+**Classic** stacks the vitals at the bottom centre and gives vitamins their own card. In both layouts the hotbar is top left, buffs bottom left and the item log bottom right. In the classic layout:
 
 - **Bottom centre: vitals.** Health and stamina bars with a damage trail, and an XP bar with the level. Stamina hides when full. Status chips sit above the bars. Negative states are icon-only: cold, hot, freezing, overheating and combat. A need doing damage has no chip, because its ring carries the warning. Wet, indoors and level-ups keep their labels.
 - **Need rings** under the bars, shown only when there is something to do. Food and water appear below 50%, weight at 75% of capacity, oxygen when not full and torpor when above zero. A ring that's doing damage gets a red halo and a "!" badge.

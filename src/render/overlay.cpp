@@ -229,7 +229,7 @@ void RenderFrame() {
     ImGui::NewFrame();
     state::Snapshot snapshot = state::Get();
     if (config::UiEnabled()) {
-        hud::SetLayout(config::GetBool("hud:singleRow", false) ? hud::Layout::SingleRow : hud::Layout::Classic);
+        hud::SetLayout(config::GetBool("hud:singleRow", true) ? hud::Layout::SingleRow : hud::Layout::Classic);
         world_text::Draw();
         hud::Draw(snapshot);
     }

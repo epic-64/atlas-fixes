@@ -1,7 +1,7 @@
 // Renders the replacement HUD (src/render/hud.cpp, unchanged) over a game screenshot,
 // offscreen with D3D11, and writes a PNG, so the design can be iterated without the game.
 //
-//   hud_preview.exe <background.png> <out.png> [normal|danger|hot] [classic|row]
+//   hud_preview.exe <background.png> <out.png> [normal|danger|hot|idle] [classic|row]
 
 #include <d3d11.h>
 #include <wincodec.h>
@@ -187,7 +187,8 @@ int wmain(int argc, wchar_t** argv) {
     af::state::Snapshot start = snap;
     for (size_t i = 0; i < 2; ++i) start.player.current[i] = start.player.max[i];
 
-    const int kFrames = 150;  // 2.5 s: fade-in done, damage trail mid-drain
+    // 2.5 s: fade-in done, damage trail mid-drain. "idle" runs 8 s so the idle fade shows.
+    const int kFrames = scenario == "idle" ? 480 : 150;
     for (int i = 0; i < kFrames; ++i) {
         ImGui_ImplDX11_NewFrame();
         ImGui::NewFrame();

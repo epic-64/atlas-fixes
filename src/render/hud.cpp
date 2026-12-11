@@ -440,10 +440,12 @@ void DrawItemLog(ImDrawList* dl, const state::Player& p, float A, float S, ImVec
 
 // --- Single-row layout: everything about you in one capsule along the bottom centre -----
 //
-//   23 | ♥ ━━━━━ 84  ⚡ ━━━ | (🍗) (💧) | B ━ | ❄ 💧64% ⚔
+//   23  ━━━━━━  ━━━━ | (🍗) (💧) | B ━ | ❄ 💧64% ⚔
 //
 // Groups appear only when they have something in them; every item's width follows its
 // fade so the row re-centres smoothly. XP is a hairline along the capsule's bottom edge.
+// After a few seconds of nothing changing the whole capsule dims; any change, or anything
+// urgent, brings it back.
 void DrawSingleRow(ImDrawList* dl, const state::Player& p, float A, float S, ImVec2 screen, float dt) {
     const fonts::Set& f = fonts::Get();
     using SS = state::StatusState;
@@ -454,6 +456,7 @@ void DrawSingleRow(ImDrawList* dl, const state::Player& p, float A, float S, ImV
     };
     std::vector<Item> items;
     const float iconS = 18 * S;
+    bool urgent = false;  // keeps the capsule lit
 
     // Group 0: level and vitals.
     {
@@ -465,28 +468,20 @@ void DrawSingleRow(ImDrawList* dl, const state::Player& p, float A, float S, ImV
                              ShadowText(dl, f.label, ImVec2(x, cy - ts.y / 2), Col(kXp, 0.95f * a), a, level.c_str());
                          }});
     }
+    // Health and stamina: bare bars, told apart by colour. Low health pulses the bar.
     float health = Frac(p, Health), stamina = Frac(p, Stamina);
     {
-        const float bw = 140 * S, bh = 8 * S;
-        char hp[16];
-        snprintf(hp, sizeof(hp), "%.0f", std::ceil(p.current[Health]));
-        std::string hpText = hp;
-        ImVec2 ts = f.text->CalcTextSizeA(f.text->FontSize, FLT_MAX, 0, hp);
-        items.push_back({0, iconS + 6 * S + bw + 6 * S + ts.x, 1, [=, &f](float x, float cy, float a) {
-                             float ia = a;
-                             if (health < 0.3f) ia *= 0.6f + 0.4f * Pulse(health < 0.15f ? 9.0f : 5.0f);
-                             Icon(dl, icons::kHeart, ImVec2(x + iconS / 2, cy), iconS, Col(Mix(kHealth, kWhite, 0.25f), ia));
-                             Bar(dl, ImVec2(x + iconS + 6 * S, cy - bh / 2), ImVec2(bw, bh), g.health, kHealth, a);
-                             ShadowText(dl, f.text, ImVec2(x + iconS + 6 * S + bw + 6 * S, cy - ts.y / 2),
-                                        Col(kWhite, 0.92f * a), a, hpText.c_str());
+        const float bw = 150 * S, bh = 8 * S;
+        float pulse = health < 0.3f ? 0.6f + 0.4f * Pulse(health < 0.15f ? 9.0f : 5.0f) : 1.0f;
+        items.push_back({0, bw, 1, [=](float x, float cy, float a) {
+                             Bar(dl, ImVec2(x, cy - bh / 2), ImVec2(bw, bh), g.health, kHealth, a * pulse);
                          }});
     }
     {
-        const float bw = 90 * S, bh = 6 * S;
+        const float bw = 100 * S, bh = 6 * S;
         Rgb c = stamina < 0.2f ? Mix(kStamina, kDanger, Pulse(6)) : kStamina;
-        items.push_back({0, iconS + 6 * S + bw, std::max(g.staminaFade.alpha, 0.0f), [=](float x, float cy, float a) {
-                             Icon(dl, icons::kZap, ImVec2(x + iconS / 2, cy), iconS, Col(Mix(c, kWhite, 0.3f), a));
-                             Bar(dl, ImVec2(x + iconS + 6 * S, cy - bh / 2), ImVec2(bw, bh), g.stamina, c, a);
+        items.push_back({0, bw, std::max(g.staminaFade.alpha, 0.0f), [=](float x, float cy, float a) {
+                             Bar(dl, ImVec2(x, cy - bh / 2), ImVec2(bw, bh), g.stamina, c, a);
                          }});
     }
 
@@ -501,6 +496,7 @@ void DrawSingleRow(ImDrawList* dl, const state::Player& p, float A, float S, ImV
         };
         const Presence* pres[] = {&g.food, &g.water, &g.weight, &g.oxygen, &g.torpor};
         bool hurting[] = {p.In(SS::Starvation), p.In(SS::Dehydration), p.In(SS::Encumbered), p.In(SS::Suffocation), false};
+        for (bool h : hurting) urgent |= h;
         const float r = 13 * S;
         for (int i = 0; i < 5; ++i) {
             Need n = needs[i];
@@ -541,6 +537,7 @@ void DrawSingleRow(ImDrawList* dl, const state::Player& p, float A, float S, ImV
     // Group 3: statuses, as bare icons (with a short label for wet and level-ups).
     {
         bool freezing = p.In(SS::Hypothermia), overheating = p.In(SS::Hyperthermia);
+        urgent |= freezing || overheating;
         char levelLabel[16] = "", wetLabel[16];
         if (p.levelUpsAvailable > 1) snprintf(levelLabel, sizeof(levelLabel), "\xC3\x97%d", p.levelUpsAvailable);
         snprintf(wetLabel, sizeof(wetLabel), "%.0f%%", std::clamp(p.wetness, 0.0f, 1.0f) * 100);
@@ -577,6 +574,25 @@ void DrawSingleRow(ImDrawList* dl, const state::Player& p, float A, float S, ImV
                                                 Col(kWhite, 0.9f * a), a, label.c_str());
                              }});
         }
+    }
+
+    // Idle fade. "Changed" = health or stamina moved, or an item came or went.
+    {
+        static float lastHealth = -1, lastStamina = -1, idle = 0, alpha = 1;
+        static uint64_t lastShown = 0;
+        uint64_t shown = 0;
+        for (size_t i = 0; i < items.size() && i < 64; ++i)
+            if (items[i].alpha > 0.5f) shown |= uint64_t(1) << i;
+        urgent |= health < 0.3f || stamina < 0.2f;
+        bool changed = std::fabs(health - lastHealth) > 0.002f || std::fabs(stamina - lastStamina) > 0.002f ||
+                       shown != lastShown;
+        lastHealth = health;
+        lastStamina = stamina;
+        lastShown = shown;
+        idle = (changed || urgent) ? 0 : idle + dt;
+        float target = idle > 4.0f ? 0.25f : 1.0f;
+        alpha = Approach(alpha, target, target > alpha ? 12.0f : 1.5f, dt);
+        A *= alpha;
     }
 
     // Measure: items (scaled by fade) with gaps, plus a separator between non-empty groups.
