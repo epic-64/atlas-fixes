@@ -3,6 +3,8 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <format>
+#include <string>
 #include <mutex>
 #include <set>
 #include <vector>
@@ -121,28 +123,62 @@ void* ParentOf(void* widget) {
     return parent;
 }
 
+bool IsWidget(void* object) { return object && ue::IsA(object, "Widget"); }
+
+std::string Describe(void* object) {
+    if (!object) return "null";
+    return std::format("{} [{}]", ue::ObjectName(object), ue::ClassName(object));
+}
+
 // The game's tab bar, without knowing its layout: from each button, climb to the highest
 // ancestor that doesn't also hold the page area (the sub-menu switcher). Hiding those hides
-// the bar and nothing else.
+// the bar and nothing else. Every step must be a real widget, or nothing is hidden (and
+// the game's bar stays): the result is logged once per hub.
 void FindBar(void* hub) {
+    static int searches = 0;
+    const bool say = ++searches <= 10;  // the first few, to see what it found
     g_barWidgets.clear();
     g_barFor = hub;
+    bool valid = ue::IsA(hub, "UI_Hub");
+    if (say) log::Info("hub: {}{}", Describe(hub), valid ? "" : ": not a UI_Hub, keeping the game's tab bar");
     void* switcher = nullptr;
     SafeRead(hub, off.switcher, switcher);
+    if (valid && !IsWidget(switcher)) {
+        if (say) log::Info("hub: page switcher {} is not a widget, keeping the game's tab bar", Describe(switcher));
+        valid = false;
+    }
     std::set<void*> pageAncestors;
-    for (void* w = switcher; w && pageAncestors.size() < 64; w = ParentOf(w)) pageAncestors.insert(w);
-    for (int i = 0; i <= kTabs; ++i) {
+    for (void* w = switcher; valid && w && pageAncestors.size() < 64; w = ParentOf(w)) pageAncestors.insert(w);
+    std::vector<void*> found;
+    for (int i = 0; valid && i <= kTabs; ++i) {
         void* button = nullptr;
-        if (!SafeRead(hub, off.buttons[i], button)) continue;
+        SafeRead(hub, off.buttons[i], button);
+        if (!button) continue;  // not on this hub (some builds lack a tab)
+        if (!IsWidget(button)) {
+            if (say) log::Info("hub: {} is {}, not a widget, keeping the game's tab bar", kButtonFields[i], Describe(button));
+            valid = false;
+            break;
+        }
         void* top = button;
+        std::string chain = Describe(button);
         for (int depth = 0; depth < 32; ++depth) {
             void* parent = ParentOf(top);
             if (!parent || pageAncestors.contains(parent)) break;
+            if (!IsWidget(parent)) {
+                if (say) log::Info("hub: parent {} of {} is not a widget, keeping the game's tab bar", Describe(parent),
+                          kButtonFields[i]);
+                valid = false;
+                break;
+            }
             top = parent;
+            chain += " < " + Describe(parent);
         }
-        if (std::find(g_barWidgets.begin(), g_barWidgets.end(), top) == g_barWidgets.end()) g_barWidgets.push_back(top);
+        if (say) log::Info("hub: {}: {}", kButtonFields[i], chain);
+        if (std::find(found.begin(), found.end(), top) == found.end()) found.push_back(top);
     }
-    for (void* w : g_barWidgets) log::Info("hub: tab bar widget {} [{}]", ue::ObjectName(w), ue::ClassName(w));
+    if (!valid || found.empty()) return;
+    g_barWidgets = std::move(found);
+    for (void* w : g_barWidgets) if (say) log::Info("hub: hiding {}", Describe(w));
 }
 
 }  // namespace
