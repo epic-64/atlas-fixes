@@ -46,7 +46,7 @@ python tools/pdb_query.py types "*Inventory*"              # find type names
 
 Empty sections fold away, so the capsule grows outward from the hearts.
 
-After 4 s with nothing changing, the capsule dims to 25%. It lights up again on any change, and it stays lit while something is urgent: low health or stamina, a need doing damage, freezing or overheating.
+Anything with nothing to report fades out: full health and full stamina fold away after a few steady seconds, like needs and statuses that aren't active. With nothing left to show, the whole capsule fades away.
 
 **Classic** stacks the vitals at the bottom centre and gives vitamins their own card. In both layouts the hotbar is top left, buffs bottom left and the item log next to the crosshair. In the classic layout:
 

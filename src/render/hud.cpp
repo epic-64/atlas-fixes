@@ -99,7 +99,7 @@ struct Presence {
 struct {
     float hudAlpha = 0;
     BarAnim health, stamina, xp;
-    IdleFade staminaFade;
+    IdleFade healthFade, staminaFade;
     Presence food, water, weight, oxygen, torpor;  // need rings show only when actionable
     Presence cold, freezing, hot, overheating, levelUp, wet, combat, indoors;
     Presence hotbar;
@@ -514,9 +514,8 @@ void DrawItemLog(ImDrawList* dl, const state::Player& p, float A, float S, ImVec
 //   B ━ | (🍗) (💧) |  ♥♥♥♥♥♥♥♡♡♡  ━━━━  | ❄ 💧64% ⚔      (hearts at the screen centre)
 //
 // Groups appear only when they have something in them; every item's width follows its
-// fade so the row re-centres smoothly.
-// After a few seconds of nothing changing the whole capsule dims; any change, or anything
-// urgent, brings it back.
+// fade so the row re-centres smoothly. Full health and full stamina fold away too, so with
+// nothing to report the whole capsule fades out.
 void DrawSingleRow(ImDrawList* dl, const state::Player& p, float A, float S, ImVec2 screen, float dt) {
     const fonts::Set& f = fonts::Get();
     using SS = state::StatusState;
@@ -527,7 +526,6 @@ void DrawSingleRow(ImDrawList* dl, const state::Player& p, float A, float S, ImV
     };
     std::vector<Item> items;
     const float iconS = 18 * S;
-    bool urgent = false;  // keeps the capsule lit
 
     // Group 0: vitals.
     // Health as a row of hearts, stamina as a bare bar. Low health pulses the hearts.
@@ -536,7 +534,7 @@ void DrawSingleRow(ImDrawList* dl, const state::Player& p, float A, float S, ImV
         const int count = 10;
         const float hs = 15 * S, hg = 3 * S;
         float pulse = health < 0.3f ? 0.6f + 0.4f * Pulse(health < 0.15f ? 9.0f : 5.0f) : 1.0f;
-        items.push_back({0, count * hs + (count - 1) * hg, 1, [=](float x, float cy, float a) {
+        items.push_back({0, count * hs + (count - 1) * hg, std::max(g.healthFade.alpha, 0.0f), [=](float x, float cy, float a) {
                              Hearts(dl, x, cy, count, hs, hg, g.health, a * pulse, S);
                          }});
     }
@@ -559,7 +557,6 @@ void DrawSingleRow(ImDrawList* dl, const state::Player& p, float A, float S, ImV
         };
         const Presence* pres[] = {&g.food, &g.water, &g.weight, &g.oxygen, &g.torpor};
         bool hurting[] = {p.In(SS::Starvation), p.In(SS::Dehydration), false, p.In(SS::Suffocation), false};
-        for (bool h : hurting) urgent |= h;
         const float r = 13 * S;
         for (int i = 0; i < 5; ++i) {
             Need n = needs[i];
@@ -582,7 +579,6 @@ void DrawSingleRow(ImDrawList* dl, const state::Player& p, float A, float S, ImV
         const char* letter = kVitaminLetters[v];
         const float bw = 34 * S, bh = 5 * S, lr = 10 * S, lw = 2 * lr + 5 * S;
         bool deadly = lowest || highest;
-        urgent |= deadly;
         items.push_back({2, lw + bw, g.vitaminFlag[v].alpha, [=, &f](float x, float cy, float a) {
                              ImVec2 lc(x + lr, cy);
                              dl->AddCircleFilled(lc, lr, Col(kPanel, 0.6f * a), 24);
@@ -601,7 +597,6 @@ void DrawSingleRow(ImDrawList* dl, const state::Player& p, float A, float S, ImV
     // Group 3: statuses, as bare icons (with a short label for wet and level-ups).
     {
         bool freezing = p.In(SS::Hypothermia), overheating = p.In(SS::Hyperthermia);
-        urgent |= freezing || overheating;
         char levelLabel[16] = "", wetLabel[16];
         if (p.levelUpsAvailable > 1) snprintf(levelLabel, sizeof(levelLabel), "\xC3\x97%d", p.levelUpsAvailable);
         snprintf(wetLabel, sizeof(wetLabel), "%.0f%%", std::clamp(p.wetness, 0.0f, 1.0f) * 100);
@@ -647,25 +642,6 @@ void DrawSingleRow(ImDrawList* dl, const state::Player& p, float A, float S, ImV
         }
     }
 
-    // Idle fade. "Changed" = health or stamina moved, or an item came or went.
-    {
-        static float lastHealth = -1, lastStamina = -1, idle = 0, alpha = 1;
-        static uint64_t lastShown = 0;
-        uint64_t shown = 0;
-        for (size_t i = 0; i < items.size() && i < 64; ++i)
-            if (items[i].alpha > 0.5f) shown |= uint64_t(1) << i;
-        urgent |= health < 0.3f || stamina < 0.2f;
-        bool changed = std::fabs(health - lastHealth) > 0.002f || std::fabs(stamina - lastStamina) > 0.002f ||
-                       shown != lastShown;
-        lastHealth = health;
-        lastStamina = stamina;
-        lastShown = shown;
-        idle = (changed || urgent) ? 0 : idle + dt;
-        float target = idle > 4.0f ? 0.25f : 1.0f;
-        alpha = Approach(alpha, target, target > alpha ? 12.0f : 1.5f, dt);
-        A *= alpha;
-    }
-
     // Three sections: needs and vitamins on the left, vitals in the middle with the health
     // bar pinned to the screen centre, statuses on the right. Sections and the sub-groups
     // inside them are split by hairlines; empty ones fold away.
@@ -705,17 +681,22 @@ void DrawSingleRow(ImDrawList* dl, const state::Player& p, float A, float S, ImV
     };
     auto none = [](auto&&...) {};
     float leftW = walk(left, 0, none, none), centreW = walk(centre, 0, none, none), rightW = walk(right, 0, none, none);
-    float leftSep = sepW * presence(left), rightSep = sepW * presence(right);
+    // With the middle empty, one hairline between left and right is enough.
+    float leftSep = sepW * presence(left), rightSep = sepW * presence(right) * presence(centre);
 
-    const float healthW = centre.empty() ? 0 : centre.front()->w;
+    // The hearts' centre stays on the screen centre; hidden, they collapse there.
+    const float healthW = centre.empty() ? 0 : centre.front()->w * centre.front()->alpha;
     const float centreX = std::round(screen.x / 2 - healthW / 2);
     const float leftX = centreX - leftSep - leftW, rightX = centreX + centreW + rightSep;
 
     const float capH = 40 * S, padX = 16 * S;
     const float cy = std::round(screen.y - 24 * S - capH / 2);
+    // The capsule itself is as present as its most present item: nothing to show, no capsule.
+    float capA = A * std::max({presence(left), presence(centre), presence(right)});
+    if (capA < 0.01f) return;
     ImVec2 c0(leftX - padX, cy - capH / 2), c1(rightX + rightW + padX, cy + capH / 2);
-    dl->AddRectFilled(c0, c1, Col(kPanel, 0.55f * A), capH / 2);
-    dl->AddRect(c0, c1, Col(kWhite, 0.07f * A), capH / 2, 0, 1.0f * S);
+    dl->AddRectFilled(c0, c1, Col(kPanel, 0.55f * capA), capH / 2);
+    dl->AddRect(c0, c1, Col(kWhite, 0.07f * capA), capH / 2, 0, 1.0f * S);
 
     auto hairline = [&](float x, float w, float alpha) {
         if (alpha < 0.01f) return;
@@ -748,6 +729,7 @@ void Draw(const state::Snapshot& s) {
     float health = Frac(p, Health), stamina = Frac(p, Stamina);
     g.health.Update(health, dt);
     g.stamina.Update(stamina, dt);
+    g.healthFade.Update(health, health >= 0.999f, dt);
     g.staminaFade.Update(stamina, stamina >= 0.999f, dt);
     // Need rings appear only when there's something to do about them.
     using SS = state::StatusState;
