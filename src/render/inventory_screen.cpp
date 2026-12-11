@@ -237,10 +237,10 @@ const InventoryItem* Find(const state::Inventory& inv, state::ItemId id) {
 }
 
 // A pill-shaped toggle; returns true when clicked.
-bool Chip(const char* label, bool on, float S) {
-    const fonts::Set& f = fonts::Get();
-    ImVec2 ts = f.label->CalcTextSizeA(f.label->FontSize, FLT_MAX, 0, label);
-    ImVec2 size(ts.x + 20 * S, 24 * S);
+bool Chip(const char* label, bool on, float S, ImFont* font = nullptr) {
+    if (!font) font = fonts::Get().label;
+    ImVec2 ts = font->CalcTextSizeA(font->FontSize, FLT_MAX, 0, label);
+    ImVec2 size(std::round(ts.x + font->FontSize * 1.5f), std::round(font->FontSize + 11 * S));
     ImVec2 a = ImGui::GetCursorScreenPos();
     bool clicked = ImGui::InvisibleButton(label, size);
     bool hovered = ImGui::IsItemHovered();
@@ -248,7 +248,7 @@ bool Chip(const char* label, bool on, float S) {
     ImVec2 b(a.x + size.x, a.y + size.y);
     dl->AddRectFilled(a, b, Col(on ? Mix(kPanel, kXp, 0.35f) : kPanel, on ? 0.95f : (hovered ? 0.9f : 0.6f)), size.y / 2);
     dl->AddRect(a, b, Col(on ? kXp : kWhite, on ? 0.8f : 0.12f), size.y / 2, 0, 1.0f * S);
-    dl->AddText(f.label, f.label->FontSize, ImVec2(std::round(a.x + 10 * S), std::round(a.y + (size.y - ts.y) / 2)),
+    dl->AddText(font, font->FontSize, ImVec2(std::round(a.x + (size.x - ts.x) / 2), std::round(a.y + (size.y - ts.y) / 2)),
                 Col(kWhite, on ? 1.0f : 0.75f), label);
     return clicked;
 }
@@ -295,13 +295,14 @@ void Details(const InventoryItem* it, ImVec2 a, ImVec2 b, float A, float S) {
     ImGui::PushTextWrapPos(b.x - pad - ImGui::GetWindowPos().x);  // window-local
     ImGui::SetCursorScreenPos(ImVec2(tx, y + 4 * S));
     Rgb nameColor = it->qualityColor ? Mix(FromArgb(it->qualityColor), kWhite, 0.25f) : kWhite;
+    ImGui::PushFont(f.heading);
     ImGui::TextColored(ImVec4(nameColor.r, nameColor.g, nameColor.b, 1), "%s", it->name.c_str());
-    ImGui::PushFont(f.label);
+    ImGui::PopFont();
     if (!it->category.empty()) {
-        ImGui::SetCursorScreenPos(ImVec2(tx, ImGui::GetCursorScreenPos().y));
+        ImGui::SetCursorScreenPos(ImVec2(tx, ImGui::GetCursorScreenPos().y + 2 * S));
         ImGui::TextDisabled("%s", it->category.c_str());
     }
-    y += icon + 14 * S;
+    y += icon + 16 * S;
 
     // Numbers.
     ImGui::SetCursorScreenPos(ImVec2(x, y));
@@ -324,10 +325,12 @@ void Details(const InventoryItem* it, ImVec2 a, ImVec2 b, float A, float S) {
         ImGui::TextColored(ImVec4(c.r, c.g, c.b, 1), it->quantity > 1 ? "Next spoils in %s" : "Spoils in %s", t);
     }
     if (!it->description.empty()) {
-        ImGui::SetCursorScreenPos(ImVec2(x, ImGui::GetCursorScreenPos().y + 8 * S));
+        ImGui::PushFont(f.label);
+        ImGui::SetCursorScreenPos(ImVec2(x, ImGui::GetCursorScreenPos().y + 10 * S));
         ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1, 1, 1, 0.68f));
         ImGui::TextUnformatted(it->description.c_str());  // wraps at the pushed position
         ImGui::PopStyleColor();
+        ImGui::PopFont();
     }
     ImGui::PopTextWrapPos();
 
@@ -366,7 +369,6 @@ void Details(const InventoryItem* it, ImVec2 a, ImVec2 b, float A, float S) {
         ImGui::EndPopup();
     }
     ImGui::PopStyleColor();
-    ImGui::PopFont();
     ImGui::PopID();
 }
 
@@ -446,15 +448,14 @@ void Draw(const state::Snapshot& s) {
 
     // --- Header: title, the inventory/crafting switch, item count and weight -------------
     {
-        dl->AddText(f.text, f.text->FontSize, ImVec2(x0, y + (24 * S - f.text->FontSize) / 2), Col(kWhite, A),
-                    "Inventory");
-        float tw = f.text->CalcTextSizeA(f.text->FontSize, FLT_MAX, 0, "Inventory").x;
-        ImGui::PushFont(f.label);
-        ImGui::SetCursorScreenPos(ImVec2(x0 + tw + 24 * S, y));
-        Chip("Items", true, S);
-        ImGui::SameLine(0, 6 * S);
-        if (Chip("Crafting", false, S)) inventory::ShowGameScreen(true);  // the game's, for now
-        ImGui::PopFont();
+        const float headH = 32 * S, chipH = std::round(f.text->FontSize + 11 * S);
+        dl->AddText(f.title, f.title->FontSize, ImVec2(x0, std::round(y + (headH - f.title->FontSize) / 2)),
+                    Col(kWhite, A), "Inventory");
+        float tw = f.title->CalcTextSizeA(f.title->FontSize, FLT_MAX, 0, "Inventory").x;
+        ImGui::SetCursorScreenPos(ImVec2(x0 + tw + 28 * S, std::round(y + (headH - chipH) / 2)));
+        Chip("Items", true, S, f.text);
+        ImGui::SameLine(0, 8 * S);
+        if (Chip("Crafting", false, S, f.text)) inventory::ShowGameScreen(true);  // the game's, for now
 
         float cur = s.player.current[kWeightStat], max = s.player.max[kWeightStat];
         float frac = max > 0 ? std::clamp(cur / max, 0.0f, 1.0f) : 0.0f;
@@ -464,17 +465,17 @@ void Draw(const state::Snapshot& s) {
         snprintf(w, sizeof(w), "%.0f / %.0f", cur, max);
         if (inv.maxItems > 0) snprintf(count, sizeof(count), "%d / %d items", int(inv.items.size()), inv.maxItems);
         else snprintf(count, sizeof(count), "%d items", int(inv.items.size()));
-        float cy = y + 12 * S;
-        ImVec2 wts = f.label->CalcTextSizeA(f.label->FontSize, FLT_MAX, 0, w);
+        float cy = y + headH / 2;
+        ImVec2 wts = f.text->CalcTextSizeA(f.text->FontSize, FLT_MAX, 0, w);
         ImVec2 cts = f.label->CalcTextSizeA(f.label->FontSize, FLT_MAX, 0, count);
         float wx = right - wts.x;
-        dl->AddText(f.label, f.label->FontSize, ImVec2(wx, cy - wts.y / 2), Col(over ? kDanger : kWhite, (over ? 1.0f : 0.8f) * A), w);
+        dl->AddText(f.text, f.text->FontSize, ImVec2(wx, std::round(cy - wts.y / 2)), Col(over ? kDanger : kWhite, (over ? 1.0f : 0.9f) * A), w);
         float bw = 180 * S, bh = 6 * S, bx = wx - 12 * S - bw, by = cy - bh / 2;
         dl->AddRectFilled(ImVec2(bx, by), ImVec2(bx + bw, by + bh), Col({0, 0, 0}, 0.5f * A), bh / 2);
         if (frac > 0.003f) dl->AddRectFilled(ImVec2(bx, by), ImVec2(bx + std::max(bh, bw * frac), by + bh), Col(color, A), bh / 2);
         Icon(dl, icons::kWeight, ImVec2(bx - 14 * S, cy), 16 * S, Col(color, A));
         dl->AddText(f.label, f.label->FontSize, ImVec2(bx - 34 * S - cts.x, cy - cts.y / 2), Col(kWhite, 0.55f * A), count);
-        y += 24 * S + 14 * S;
+        y += headH + 14 * S;
         dl->AddLine(ImVec2(x0, y), ImVec2(right, y), Col(kWhite, 0.07f * A), 1.0f * S);
         y += 16 * S;
     }
@@ -510,9 +511,9 @@ void Draw(const state::Snapshot& s) {
             if (worn) {
                 std::string name = worn->name;
                 float maxW = x0 + wornW - tx;
-                while (name.size() > 3 && f.label->CalcTextSizeA(f.label->FontSize, FLT_MAX, 0, name.c_str()).x > maxW)
+                while (name.size() > 3 && f.text->CalcTextSizeA(f.text->FontSize, FLT_MAX, 0, name.c_str()).x > maxW)
                     name = name.substr(0, name.size() - 4) + "...";
-                dl->AddText(f.label, f.label->FontSize, ImVec2(tx, a.y + 10 * S + f.label->FontSize), Col(kWhite, 0.9f * A),
+                dl->AddText(f.text, f.text->FontSize, ImVec2(tx, a.y + 9 * S + f.label->FontSize), Col(kWhite, 0.92f * A),
                             name.c_str());
             }
             ImGui::PopID();

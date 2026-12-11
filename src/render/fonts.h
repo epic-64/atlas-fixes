@@ -11,6 +11,8 @@ struct Set {
     ImFont* icons = nullptr;  // large HUD icons
     ImFont* prompt = nullptr;     // world prompts: the action ("Drag Body")
     ImFont* promptKey = nullptr;  // world prompts: the key on its cap ("E")
+    ImFont* title = nullptr;      // screen titles ("Inventory")
+    ImFont* heading = nullptr;    // the subject of a panel (the item in the details column)
     float scale = 1.0f;       // HUD scale the fonts were built for (screen height / 1080)
 };
 
