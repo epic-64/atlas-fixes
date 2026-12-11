@@ -445,7 +445,7 @@ void DrawItemLog(ImDrawList* dl, const state::Player& p, float A, float S, ImVec
 //   23  ━━━━━━  ━━━━ | (🍗) (💧) | B ━ | ❄ 💧64% ⚔
 //
 // Groups appear only when they have something in them; every item's width follows its
-// fade so the row re-centres smoothly. XP is a hairline along the capsule's bottom edge.
+// fade so the row re-centres smoothly.
 // After a few seconds of nothing changing the whole capsule dims; any change, or anything
 // urgent, brings it back.
 void DrawSingleRow(ImDrawList* dl, const state::Player& p, float A, float S, ImVec2 screen, float dt) {
@@ -617,14 +617,6 @@ void DrawSingleRow(ImDrawList* dl, const state::Player& p, float A, float S, ImV
     ImVec2 c0(x - padX, cy - capH / 2), c1(x + total + padX, cy + capH / 2);
     dl->AddRectFilled(c0, c1, Col(kPanel, 0.55f * A), capH / 2);
     dl->AddRect(c0, c1, Col(kWhite, 0.07f * A), capH / 2, 0, 1.0f * S);
-    // XP: a hairline along the bottom inside the capsule.
-    {
-        float xw = (c1.x - c0.x) - capH, xx = c0.x + capH / 2, xy = c1.y - 5 * S;
-        g.xp.Update(std::clamp(p.xpFrac, 0.0f, 1.0f), dt);
-        dl->AddRectFilled(ImVec2(xx, xy), ImVec2(xx + xw, xy + 2 * S), Col(kWhite, 0.08f * A));
-        dl->AddRectFilled(ImVec2(xx, xy), ImVec2(xx + xw * g.xp.shown, xy + 2 * S), Col(kXp, 0.8f * A));
-    }
-
     lastGroup = -1;
     for (const Item& it : items) {
         if (it.alpha < 0.01f) continue;

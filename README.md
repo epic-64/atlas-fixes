@@ -40,7 +40,7 @@ python tools/pdb_query.py types "*Inventory*"              # find type names
 `src/render/hud.cpp` draws the replacement HUD. It has two layouts, chosen in the overlay's **HUD** tab.
 
 **Single row** (the default) puts everything about you in one capsule at the bottom centre:
-- your level, the health and stamina bars (no icons or numbers), and XP as a line along the bottom edge
+- your level, then the health and stamina bars (no icons or numbers)
 - need rings, only when actionable
 - vitamins, only the flagged ones
 - status icons
