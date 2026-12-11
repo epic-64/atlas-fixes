@@ -91,11 +91,6 @@ af::state::Snapshot MakeScenario(const std::string& name) {
         auto& inv = s.inventory;
         inv.open = inv.ours = true;
         inv.maxItems = 300;
-        // Where the game's character view would be (a narrower panel on the right).
-        inv.anchorX = 1300;
-        inv.anchorY = 110;
-        inv.anchorW = 520;
-        inv.anchorH = 900;
         s.showHud = false;
         using T = af::state::ItemType;
         using E = af::state::EquipSlot;

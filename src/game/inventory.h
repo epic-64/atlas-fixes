@@ -8,18 +8,19 @@
 
 namespace af::inventory {
 
-bool Init();  // resolve offsets and functions, hook widget ticks; after hooks::Init()
+bool Init();  // resolve offsets and functions; after ue::Resolve()
 
 // Game thread, from state::Update: fills `out` while the game's inventory screen is open.
 void Read(state::Inventory& out);
 
-// Our screen replaces the game's right now: it's open on the player's own inventory, and
-// the replacement is switched on ("inventory:enabled" and the UI master switch). Any thread.
+// Our screen replaces the game's right now: it's open on the player's own inventory, the
+// replacement is switched on ("inventory:enabled" and the UI master switch), and the player
+// hasn't switched to the game's screen. Any thread.
 bool Replacing();
 
-// The game widget whose place our screen takes (vanilla_hud finds it in the widget tree),
-// or null. Game thread. Its on-screen rectangle goes into the snapshot.
-void SetAnchor(void* widget);
+// Switches from our screen to the game's while its inventory stays open (for crafting,
+// until we have our own), and back. Any thread. Resets to ours when the inventory closes.
+void ShowGameScreen(bool show);
 
 enum class Op {
     Use,          // eat, drink, place, read... (UPrimalItem::LocalUse)

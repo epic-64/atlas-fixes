@@ -66,6 +66,7 @@ DWORD WINAPI InitThread(LPVOID) {
         log::Error("engine symbols missing; mod disabled (game version changed?)");
         return 1;
     }
+    if (!inventory::Init()) log::Error("inventory screen unavailable");
     if (!vanilla_hud::Init()) log::Error("vanilla HUD hiding unavailable");
     game_textures::Init();
 
@@ -74,7 +75,6 @@ DWORD WINAPI InitThread(LPVOID) {
     log::Info("GEngine is up");
 
     if (!hooks::Init()) return 1;
-    if (!inventory::Init()) log::Error("inventory screen unavailable");
     if (!ue::InstallTickHook(&OnGameTick)) return 1;
     if (!canvas_text::Init()) log::Error("canvas text restyling unavailable");
     if (!wild_levels::Init()) log::Error("fixed wild levels unavailable");

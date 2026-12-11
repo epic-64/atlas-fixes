@@ -259,10 +259,7 @@ void RenderFrame() {
         world_text::Draw();
         hud::Draw(snapshot);
     }
-    POINT origin{0, 0};
-    ClientToScreen(g_hwnd, &origin);
-    // Only while it replaces the game's (snapshot.inventory.ours).
-    inventory_screen::Draw(snapshot, ImVec2(float(origin.x), float(origin.y)));
+    inventory_screen::Draw(snapshot);  // only while the game's inventory is open and ours is on
     if (visible) panels::Draw(snapshot);
     else vanilla_hud::SetInspecting(false);
     ImGui::Render();

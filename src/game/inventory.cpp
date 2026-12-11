@@ -8,7 +8,6 @@
 #include <vector>
 
 #include "core/config.h"
-#include "core/hooks.h"
 #include "core/log.h"
 #include "core/pdb.h"
 #include "game/safe_read.h"
@@ -70,32 +69,7 @@ std::mutex g_mutex;
 std::vector<Action> g_queue;  // guarded by g_mutex
 std::atomic<bool> g_replacing{false};
 
-// The anchor widget's geometry, from its own tick. UUserWidget::NativeTick(const FGeometry&,
-// float) runs for every UMG user widget each frame with its arranged geometry; we watch one.
-struct Geometry {  // the leading fields of FGeometry (checked against the PDB in Init)
-    float sizeX, sizeY, scale, absX, absY;
-};
-using NativeTickFn = void(__fastcall*)(void* widget, const Geometry* geometry, float delta);
-NativeTickFn origNativeTick = nullptr;
-std::atomic<void*> g_anchor{nullptr};
-std::mutex g_anchorMutex;
-Geometry g_anchorGeometry{};  // guarded by g_anchorMutex
-bool g_anchorSeen = false;    // guarded by g_anchorMutex
-
-void __fastcall NativeTickDetour(void* widget, const Geometry* geometry, float delta) {
-    if (widget && widget == g_anchor.load(std::memory_order_relaxed) && geometry) {
-        Geometry copy;
-        if (SafeCopy(&copy, geometry, sizeof(copy))) {
-            std::lock_guard lock(g_anchorMutex);
-            if (!g_anchorSeen)
-                log::Info("inventory: anchor at ({:.0f}, {:.0f}), {:.0f} x {:.0f} at scale {:.2f}", copy.absX,
-                          copy.absY, copy.sizeX * copy.scale, copy.sizeY * copy.scale, copy.scale);
-            g_anchorGeometry = copy;
-            g_anchorSeen = true;
-        }
-    }
-    origNativeTick(widget, geometry, delta);
-}
+std::atomic<bool> g_gameScreen{false};  // the player switched to the game's screen (crafting)
 
 int FindVirtualSlot(const void* object, uintptr_t function) {
     void** vtable = nullptr;
@@ -330,15 +304,6 @@ bool Init() {
     fnGetDurabilityPercentage =
         reinterpret_cast<GetDurabilityPercentageFn>(pdb::Address("UPrimalItem::GetDurabilityPercentage", 0));
 
-    // FGeometry: Size (FVector2D), Scale, AbsolutePosition, as Geometry above.
-    uintptr_t nativeTick = pdb::Address("UUserWidget::NativeTick", 2);
-    if (pdb::Offset("FGeometry", "Size") == 0 && pdb::Offset("FGeometry", "Scale") == 8 &&
-        pdb::Offset("FGeometry", "AbsolutePosition") == 12 && nativeTick) {
-        hooks::Install("UUserWidget::NativeTick", nativeTick, &NativeTickDetour, &origNativeTick);
-    } else {
-        log::Error("inventory: widget geometry unavailable; the screen uses its own place");
-    }
-
     if (!fnEquipPawnItem || !fnRemovePawnItem || !fnSplitItemStack || !fnAddItemToSlot || !fnRemoveItemFromSlot ||
         !addrLocalUse)
         log::Error("inventory: some item actions unresolved");
@@ -355,21 +320,17 @@ void Read(state::Inventory& out) {
     void* controller = ue::LocalPlayerController();
     void *hud = nullptr, *widget = nullptr;
     if (!SafeRead(controller, off.myHud, hud) || !SafeRead(hud, off.openInventory, widget)) return;
-    if (!CallIsViewingInventoryUI(controller)) return;
+    if (!CallIsViewingInventoryUI(controller)) {
+        g_gameScreen = false;  // the next time it opens, ours comes first
+        return;
+    }
     out.open = true;
     out.remote = Flag(widget, "bHasRemoteInventory");
     if (out.remote) return;  // the game's screen handles that one
-    g_replacing = true;
     out.ours = true;
-    {
-        std::lock_guard lock(g_anchorMutex);
-        if (g_anchorSeen && g_anchor.load()) {
-            out.anchorX = g_anchorGeometry.absX;
-            out.anchorY = g_anchorGeometry.absY;
-            out.anchorW = g_anchorGeometry.sizeX * g_anchorGeometry.scale;
-            out.anchorH = g_anchorGeometry.sizeY * g_anchorGeometry.scale;
-        }
-    }
+    out.gameScreen = g_gameScreen;
+    if (out.gameScreen) return;  // the game's screen is up instead (for crafting)
+    g_replacing = true;
 
     void* inventory = OwnInventory();
     if (!inventory) return;
@@ -406,11 +367,7 @@ void Read(state::Inventory& out) {
 
 bool Replacing() { return g_replacing; }
 
-void SetAnchor(void* widget) {
-    if (g_anchor.exchange(widget) == widget) return;
-    std::lock_guard lock(g_anchorMutex);
-    g_anchorSeen = false;  // a new widget: wait for its own geometry
-}
+void ShowGameScreen(bool show) { g_gameScreen = show; }
 
 void Request(const Action& action) {
     std::lock_guard lock(g_mutex);

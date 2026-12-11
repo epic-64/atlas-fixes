@@ -47,15 +47,9 @@ const char* const kDefaultHidden[] = {
     "PlayerHUD/CanvasPanel_0/ItemSlotPanelChild/FeatIconWidget8",
     "PlayerHUD/CanvasPanel_0/ItemSlotPanelChild/FeatIconWidget9",
     "PlayerHUD/CanvasPanel_0/ItemSlotPanelChild/FeatIconWidget10",
-    // The game's inventory screen, hidden only while ours replaces it (see kInventoryRoot):
-    // the item list on the left (the crafting list under it stays), the character view on
-    // the right (ours takes its place: only its content goes, so it keeps its layout and
-    // tells us where it is), and the hotbar along the bottom.
-    "Inventory/CanvasPanel_0/LeftPanelBorder/SizeBox_542/PanelContainerLeft/PlayerInventoryPanel/CanvasPanel_0/"
-    "Border_40/[SizeBox]/VerticalBox_0/InventoryPanelBox",
-    "Inventory/CanvasPanel_0/RightPanelBorder/SizeBox_630/PanelContainerRight/WidgetSwitcherRight/CharacterViewPanel/"
-    "SizeBox_14",
-    "Inventory/CanvasPanel_0/QuickActionSlotPanel",
+    // The game's inventory page, all of it, while ours replaces it (see kInventoryRoot). The
+    // page widget itself stays, so it keeps keyboard focus: its keys still close it.
+    "Inventory/CanvasPanel_0",
     // "[LeftAlt] (cursor)": the lock-on hint, shown whenever a creature is in range.
     "PlayerHUD/CanvasPanel_0/ItemSlotPanelChild/LockOnPanel",
 };
@@ -76,9 +70,6 @@ Root g_roots[] = {
     {"CurrentOpenedInventory", "Inventory"},
 };
 constexpr std::string_view kInventoryRoot = "Inventory/";
-// Where our inventory screen goes: the game's character view (see inventory::SetAnchor).
-constexpr std::string_view kInventoryAnchor =
-    "Inventory/CanvasPanel_0/RightPanelBorder/SizeBox_630/PanelContainerRight/WidgetSwitcherRight/CharacterViewPanel";
 
 // UWidget::SetVisibility(TEnumAsByte<ESlateVisibility::Type>). TEnumAsByte has a
 // user-declared copy constructor, so MSVC x64 passes it by hidden reference: the
@@ -113,7 +104,6 @@ struct Walker {
     std::vector<Node>* nodes;
     std::unordered_map<void*, uint8_t>* seen;  // widgets reached this tick
     size_t count = 0;
-    void* anchor = nullptr;  // the inventory anchor widget, if reached
 
     void Visit(void* widget, const std::string& path, int depth) {
         if (!widget || depth > kMaxDepth || ++count > kMaxNodes) return;
@@ -121,7 +111,6 @@ struct Walker {
         if (!SafeRead(widget, off.visibility, vis)) return;
 
         bool hide = hidden.contains(path) && (inventory || !path.starts_with(kInventoryRoot));
-        if (path == kInventoryAnchor) anchor = widget;
         (*seen)[widget] = 1;
         Apply(widget, vis, hide && enabled);
 
@@ -268,7 +257,6 @@ void Update() {
         }
         if (!g_inspecting) nodes.resize(first);
     }
-    inventory::SetAnchor(w.anchor);
     UpdateTutorialHint(config::UiEnabled() && hidden.contains(kTutorialLabel));
     // Forget widgets that are gone (HUD rebuilt on respawn, level change...).
     std::erase_if(g_original, [&](const auto& kv) { return !seen.contains(kv.first); });

@@ -127,12 +127,11 @@ struct InventoryItem {
 struct Inventory {
     bool open = false;    // the game's inventory screen is up
     bool remote = false;  // ... with another inventory (chest, creature): ours stays out
-    bool ours = false;    // our screen replaces the game's (inventory::Replacing); items only then
+    bool ours = false;    // our screen is switched on for it
+    bool gameScreen = false;  // ... but the player switched to the game's (crafting); no items then
     std::vector<InventoryItem> items;     // carried, not worn, in the game's order
     std::vector<InventoryItem> equipped;  // worn
     int maxItems = 0;  // slots; weight is the Weight status value
-    // Where the game laid out the panel ours replaces, in desktop pixels (w = 0: unknown).
-    float anchorX = 0, anchorY = 0, anchorW = 0, anchorH = 0;
 };
 
 struct Snapshot {

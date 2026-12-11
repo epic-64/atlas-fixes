@@ -4,17 +4,14 @@
 // game's inventory screen is open on the player's own inventory (its pieces we replace are
 // hidden through vanilla_hud). Actions go to the game thread through game/inventory.
 
-#include <imgui.h>
-
 namespace af::state {
 struct Snapshot;
 }
 
 namespace af::inventory_screen {
 
-// Render thread, every frame inside the ImGui frame. `clientOrigin` is the window's client
-// area in desktop pixels (the game reports widget positions on the desktop).
-void Draw(const state::Snapshot& s, ImVec2 clientOrigin = ImVec2(0, 0));
+// Render thread, every frame inside the ImGui frame.
+void Draw(const state::Snapshot& s);
 
 // For the window procedure (game thread), from what the last frame drew:
 bool Active();                         // the screen is up
