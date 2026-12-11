@@ -13,6 +13,12 @@ struct Set {
     ImFont* promptKey = nullptr;  // world prompts: the key on its cap ("E")
     ImFont* title = nullptr;      // screen titles ("Inventory")
     ImFont* heading = nullptr;    // the subject of a panel (the item in the details column)
+    // The full screens (inventory, character, crafting) are read up close, not glanced at
+    // like the HUD: they get larger type. Same roles as above.
+    ImFont* screenText = nullptr;
+    ImFont* screenLabel = nullptr;
+    ImFont* screenTitle = nullptr;
+    ImFont* screenHeading = nullptr;
     float scale = 1.0f;       // HUD scale the fonts were built for (screen height / 1080)
 };
 

@@ -63,6 +63,20 @@ struct WornSlot {
 constexpr WornSlot kWorn[] = {{EquipSlot::Hat, "Head"},     {EquipSlot::Shirt, "Body"}, {EquipSlot::Gloves, "Hands"},
                               {EquipSlot::Pants, "Legs"},   {EquipSlot::Boots, "Feet"}, {EquipSlot::Shield, "Shield"}};
 
+// The screens' fonts: the same roles as the HUD's, at the larger screen sizes.
+const fonts::Set& ScreenFonts() {
+    static fonts::Set set;
+    const fonts::Set& base = fonts::Get();
+    set = base;
+    if (base.screenText) {
+        set.text = base.screenText;
+        set.label = base.screenLabel;
+        set.title = base.screenTitle;
+        set.heading = base.screenHeading;
+    }
+    return set;
+}
+
 // --- State ---------------------------------------------------------------------------------
 
 struct Payload {
@@ -126,7 +140,7 @@ void SlotBar(ImDrawList* dl, ImVec2 a, ImVec2 b, float y, float frac, Rgb color,
 // One item slot: icon, quantity, hotbar key, durability and spoil bars, quality edge.
 void ItemSlot(ImDrawList* dl, ImVec2 a, ImVec2 b, const InventoryItem& it, bool hovered, bool selected, float A, float S,
               bool showHotkey = true) {
-    const fonts::Set& f = fonts::Get();
+    const fonts::Set& f = ScreenFonts();
     float r = 8 * S;
     Rgb quality = it.qualityColor ? FromArgb(it.qualityColor) : kWhite;
     dl->AddRectFilled(a, b, Col(Mix(kPanel, quality, it.qualityColor ? 0.16f : 0.05f), (hovered ? 0.95f : 0.8f) * A), r);
@@ -170,7 +184,7 @@ void EmptySlot(ImDrawList* dl, ImVec2 a, ImVec2 b, const char* label, bool targe
     dl->AddRectFilled(a, b, Col(kPanel, 0.45f * A), r);
     dl->AddRect(a, b, Col(target ? kXp : kWhite, (target ? 0.9f : 0.07f) * A), r, 0, (target ? 2.0f : 1.0f) * S);
     if (!label || !*label) return;
-    ImFont* font = fonts::Get().label;
+    ImFont* font = ScreenFonts().label;
     ImVec2 ts = font->CalcTextSizeA(font->FontSize, FLT_MAX, 0, label);
     dl->AddText(font, font->FontSize, ImVec2(std::round((a.x + b.x - ts.x) / 2), std::round((a.y + b.y - ts.y) / 2)),
                 Col(kWhite, 0.28f * A), label);
@@ -253,7 +267,7 @@ const InventoryItem* Find(const state::Inventory& inv, state::ItemId id) {
 
 // A pill-shaped toggle; returns true when clicked.
 bool Chip(const char* label, bool on, float S, ImFont* font = nullptr) {
-    if (!font) font = fonts::Get().label;
+    if (!font) font = ScreenFonts().label;
     ImVec2 ts = font->CalcTextSizeA(font->FontSize, FLT_MAX, 0, label);
     ImVec2 size(std::round(ts.x + font->FontSize * 1.5f), std::round(font->FontSize + 11 * S));
     ImVec2 a = ImGui::GetCursorScreenPos();
@@ -269,8 +283,8 @@ bool Chip(const char* label, bool on, float S, ImFont* font = nullptr) {
 }
 
 void SectionLabel(ImDrawList* dl, ImVec2 pos, const char* text, float A) {
-    ImFont* font = fonts::Get().label;
-    dl->AddText(font, font->FontSize, ImVec2(std::round(pos.x), std::round(pos.y)), Col(kWhite, 0.45f * A), text);
+    ImFont* font = ScreenFonts().label;
+    dl->AddText(font, font->FontSize, ImVec2(std::round(pos.x), std::round(pos.y)), Col(kWhite, 0.58f * A), text);
 }
 
 // A full-width button in the details column.
@@ -291,7 +305,7 @@ bool ActionButton(const char* label, bool primary, float width, float S) {
 
 // The details column: the item large, what it is, its numbers, and what you can do with it.
 void Details(const InventoryItem* it, ImVec2 a, ImVec2 b, float A, float S) {
-    const fonts::Set& f = fonts::Get();
+    const fonts::Set& f = ScreenFonts();
     ImDrawList* dl = ImGui::GetWindowDrawList();
     dl->AddRectFilled(a, b, Col({0, 0, 0}, 0.22f * A), 12 * S);
     const float pad = 16 * S, w = b.x - a.x - 2 * pad;
@@ -433,7 +447,7 @@ bool PlusButton(const char* id, ImVec2 c, float r, bool enabled, float A, float 
 }
 
 void DrawCharacter(const state::Snapshot& s, ImVec2 a, ImVec2 b, float A, float S) {
-    const fonts::Set& f = fonts::Get();
+    const fonts::Set& f = ScreenFonts();
     const state::Player& p = s.player;
     const state::Inventory& inv = s.inventory;
     ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -480,7 +494,7 @@ void DrawCharacter(const state::Snapshot& s, ImVec2 a, ImVec2 b, float A, float 
                         Col(kWhite, A), pts);
             y += 34 * S + 26 * S;
         } else {
-            dl->AddText(f.label, f.label->FontSize, ImVec2(x, y), Col(kWhite, 0.4f * A), "No points to spend");
+            dl->AddText(f.label, f.label->FontSize, ImVec2(x, y), Col(kWhite, 0.58f * A), "No points to spend");
             y += f.label->FontSize + 26 * S;
         }
 
@@ -618,7 +632,7 @@ void Craft(const Recipe& r, int count) {
 // One recipe cell: icon (dimmed when the resources aren't there), how many you can make,
 // a station mark for recipes that can't be made here, and how many are queued.
 void RecipeSlot(ImDrawList* dl, ImVec2 a, ImVec2 b, const Recipe& r, bool hovered, bool selected, float A, float S) {
-    const fonts::Set& f = fonts::Get();
+    const fonts::Set& f = ScreenFonts();
     float rad = 8 * S;
     bool can = r.canMake > 0 && !r.needsStation;
     dl->AddRectFilled(a, b, Col(Mix(kPanel, can ? kXp : kWhite, can ? 0.1f : 0.03f), (hovered ? 0.95f : 0.8f) * A), rad);
@@ -653,14 +667,14 @@ void FormatDuration(char* out, size_t n, float seconds) {
 
 // The recipe column: what it makes, what it needs against what you have, and craft buttons.
 void RecipeDetails(const Recipe* r, ImVec2 a, ImVec2 b, float A, float S) {
-    const fonts::Set& f = fonts::Get();
+    const fonts::Set& f = ScreenFonts();
     ImDrawList* dl = ImGui::GetWindowDrawList();
     dl->AddRectFilled(a, b, Col({0, 0, 0}, 0.22f * A), 12 * S);
     const float pad = 16 * S, w = b.x - a.x - 2 * pad;
     if (!r) {
         const char* msg = "Point at a recipe to see it here";
         ImVec2 ts = f.label->CalcTextSizeA(f.label->FontSize, FLT_MAX, 0, msg);
-        dl->AddText(f.label, f.label->FontSize, ImVec2(std::round((a.x + b.x - ts.x) / 2), a.y + 40 * S), Col(kWhite, 0.4f * A), msg);
+        dl->AddText(f.label, f.label->FontSize, ImVec2(std::round((a.x + b.x - ts.x) / 2), a.y + 40 * S), Col(kWhite, 0.58f * A), msg);
         return;
     }
     ImGui::PushID("recipe");
@@ -709,7 +723,7 @@ void RecipeDetails(const Recipe* r, ImVec2 a, ImVec2 b, float A, float S) {
         y += row;
     }
     if (r->ingredients.empty()) {
-        dl->AddText(f.label, f.label->FontSize, ImVec2(x, y), Col(kWhite, 0.4f * A), "Nothing");
+        dl->AddText(f.label, f.label->FontSize, ImVec2(x, y), Col(kWhite, 0.58f * A), "Nothing");
         y += row;
     }
 
@@ -758,7 +772,7 @@ void RecipeDetails(const Recipe* r, ImVec2 a, ImVec2 b, float A, float S) {
 }
 
 void DrawCrafting(const state::Snapshot& s, ImVec2 a, ImVec2 b, float detailsW, float colGap, float A, float S) {
-    const fonts::Set& f = fonts::Get();
+    const fonts::Set& f = ScreenFonts();
     const state::Inventory& inv = s.inventory;
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const float gap = 6 * S, cell = 62 * S, qCell = 56 * S;
@@ -774,13 +788,13 @@ void DrawCrafting(const state::Snapshot& s, ImVec2 a, ImVec2 b, float detailsW, 
         float w = f.label->CalcTextSizeA(f.label->FontSize, FLT_MAX, 0, kRFilterNames[i]).x + 20 * S;
         if (cx > gx0 && cx + w > gx1) {
             cx = gx0;
-            my += 24 * S + 6 * S;
+            my += std::round(f.label->FontSize + 11 * S) + 6 * S;
         }
         ImGui::SetCursorScreenPos(ImVec2(cx, my));
         if (Chip(kRFilterNames[i], g.recipeFilter == RFilter(i), S)) g.recipeFilter = RFilter(i);
         cx += w + 6 * S;
     }
-    my += 24 * S + 10 * S;
+    my += std::round(f.label->FontSize + 11 * S) + 10 * S;
     ImGui::SetCursorScreenPos(ImVec2(gx0, my));
     ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 12 * S);
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(10 * S, 5 * S));
@@ -873,7 +887,7 @@ void DrawCrafting(const state::Snapshot& s, ImVec2 a, ImVec2 b, float detailsW, 
         if (shown.empty()) {
             const char* msg = inv.recipes.empty() ? "No recipes learned" : "Nothing matches";
             ImVec2 ts = f.label->CalcTextSizeA(f.label->FontSize, FLT_MAX, 0, msg);
-            gdl->AddText(f.label, f.label->FontSize, ImVec2(g0.x + (gridW - ts.x) / 2, g0.y + 30 * S), Col(kWhite, 0.4f * A), msg);
+            gdl->AddText(f.label, f.label->FontSize, ImVec2(g0.x + (gridW - ts.x) / 2, g0.y + 30 * S), Col(kWhite, 0.58f * A), msg);
         }
         ImGui::SetCursorScreenPos(g0);
         ImGui::Dummy(ImVec2(gridW, std::max(1.0f, rows * (c + gap))));
@@ -897,7 +911,7 @@ void DrawCrafting(const state::Snapshot& s, ImVec2 a, ImVec2 b, float detailsW, 
         SectionLabel(dl, ImVec2(a.x, ly), "Crafting", A);
         if (inv.craftQueue.empty()) {
             const char* msg = "Nothing in the queue. Double-click a recipe to craft one.";
-            dl->AddText(f.label, f.label->FontSize, ImVec2(a.x, qY + (qCell - f.label->FontSize) / 2), Col(kWhite, 0.35f * A), msg);
+            dl->AddText(f.label, f.label->FontSize, ImVec2(a.x, qY + (qCell - f.label->FontSize) / 2), Col(kWhite, 0.58f * A), msg);
         }
         float qx = a.x;
         for (size_t i = 0; i < inv.craftQueue.size() && i < 14; ++i) {
@@ -956,7 +970,7 @@ void Draw(const state::Snapshot& s) {
     inventory::SetCraftingVisible(open && !inv.gameScreen && g.tab == Tab::Crafting);
     if (!open) return;
     const float S = fonts::Get().scale;
-    const fonts::Set& f = fonts::Get();
+    const fonts::Set& f = ScreenFonts();
     const ImVec2 screen = ImGui::GetIO().DisplaySize;
     const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
                                    ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBringToFrontOnFocus |
@@ -1012,6 +1026,7 @@ void Draw(const state::Snapshot& s) {
         ImGui::PopStyleVar(3);
         return;
     }
+    ImGui::PushFont(f.text);  // buttons, search boxes and menus too
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const ImVec2 p0 = ImGui::GetWindowPos(), p1(p0.x + size.x, p0.y + size.y);
     dl->AddRectFilled(p0, p1, Col(kPanel, 0.9f * A), 16 * S);
@@ -1094,7 +1109,7 @@ void Draw(const state::Snapshot& s) {
                 if (worn && fits) dl->AddRect(a, b, Col(kXp, 0.9f * A), 8 * S, 0, 2.0f * S);
                 // Its name beside it, under the body part.
                 float tx = b.x + 12 * S;
-                dl->AddText(f.label, f.label->FontSize, ImVec2(tx, a.y + 8 * S), Col(kWhite, 0.4f * A), kWorn[i].label);
+                dl->AddText(f.label, f.label->FontSize, ImVec2(tx, a.y + 8 * S), Col(kWhite, 0.58f * A), kWorn[i].label);
                 if (worn) {
                     std::string name = worn->name;
                     float maxW = x0 + wornW - tx;
@@ -1117,13 +1132,13 @@ void Draw(const state::Snapshot& s) {
                 float w = f.label->CalcTextSizeA(f.label->FontSize, FLT_MAX, 0, kFilterNames[i]).x + 20 * S;
                 if (cx > gx0 && cx + w > gx1) {  // wrap
                     cx = gx0;
-                    my += 24 * S + 6 * S;
+                    my += std::round(f.label->FontSize + 11 * S) + 6 * S;
                 }
                 ImGui::SetCursorScreenPos(ImVec2(cx, my));
                 if (Chip(kFilterNames[i], g.filter == Filter(i), S)) g.filter = Filter(i);
                 cx += w + 6 * S;
             }
-            my += 24 * S + 10 * S;
+            my += std::round(f.label->FontSize + 11 * S) + 10 * S;
             ImGui::SetCursorScreenPos(ImVec2(gx0, my));
             ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 12 * S);
             ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(10 * S, 5 * S));
@@ -1200,7 +1215,7 @@ void Draw(const state::Snapshot& s) {
             if (shown.empty()) {
                 const char* msg = inv.items.empty() ? "Nothing carried" : "Nothing matches";
                 ImVec2 ts = f.label->CalcTextSizeA(f.label->FontSize, FLT_MAX, 0, msg);
-                gdl->AddText(f.label, f.label->FontSize, ImVec2(g0.x + (gridW - ts.x) / 2, g0.y + 30 * S), Col(kWhite, 0.4f * A), msg);
+                gdl->AddText(f.label, f.label->FontSize, ImVec2(g0.x + (gridW - ts.x) / 2, g0.y + 30 * S), Col(kWhite, 0.58f * A), msg);
             }
             ImGui::SetCursorScreenPos(g0);
             ImGui::Dummy(ImVec2(gridW, std::max(1.0f, rows * (c + gap))));
@@ -1267,6 +1282,7 @@ void Draw(const state::Snapshot& s) {
     g_captureAll = ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId) || ImGui::IsAnyItemActive() ||
                    ImGui::GetDragDropPayload() != nullptr;
 
+    ImGui::PopFont();
     ImGui::End();
     ImGui::PopStyleVar(3);
 }
