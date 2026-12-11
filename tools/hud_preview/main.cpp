@@ -25,6 +25,7 @@
 #include "game/state.h"
 #include "render/fonts.h"
 #include "render/hud.h"
+#include "render/hub_bar.h"
 #include "render/inventory_screen.h"
 #include "render/world_text.h"
 
@@ -92,6 +93,9 @@ af::state::Snapshot MakeScenario(const std::string& name) {
         p.itemLog.push_back(in);
     }
     if (name == "inventory" || name == "character" || name == "character-nopoints" || name == "crafting") {
+        s.hub.open = s.hub.ours = true;
+        s.hub.active = 0;
+        s.hub.skillPoints = 4;
         auto& inv = s.inventory;
         // Recipes: {name, category, type, seconds, can make, station, queued, {ingredient, need, have}...}
         using RT = af::state::ItemType;
@@ -360,6 +364,7 @@ int wmain(int argc, wchar_t** argv) {
         af::world_text::Draw();
         af::hud::Draw(i < 30 ? start : snap);
         af::inventory_screen::Draw(snap);
+        af::hub_bar::Draw(snap);
         ImGui::Render();
         const float clear[4] = {0, 0, 0, 1};
         ctx->OMSetRenderTargets(1, &rtv, nullptr);

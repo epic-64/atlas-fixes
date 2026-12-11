@@ -7,6 +7,7 @@
 
 #include "core/log.h"
 #include "core/pdb.h"
+#include "game/hub.h"
 #include "game/inventory.h"
 #include "game/safe_read.h"
 #include "game/ue.h"
@@ -314,6 +315,7 @@ void Update(float) {
     ReadPlayer(s.player);
     s.showHud = s.player.valid && ReadShowHud();
     inventory::Read(s.inventory);
+    hub::Read(s.hub);
 
     std::lock_guard lock(g_mutex);
     s.tick = g_snapshot.tick + 1;

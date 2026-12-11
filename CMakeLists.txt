@@ -67,6 +67,7 @@ add_library(atlas_fixes SHARED
     src/game/ue.cpp
     src/game/state.cpp
     src/game/vanilla_hud.cpp
+    src/game/hub.cpp
     src/game/inventory.cpp
     src/game/canvas_text.cpp
     src/game/wild_levels.cpp
@@ -75,6 +76,7 @@ add_library(atlas_fixes SHARED
     src/render/fonts.cpp
     src/render/game_textures.cpp
     src/render/hud.cpp
+    src/render/hub_bar.cpp
     src/render/inventory_screen.cpp
     src/render/overlay.cpp
     src/render/panels.cpp
@@ -93,12 +95,14 @@ add_executable(hud_preview
     src/core/log.cpp
     src/render/fonts.cpp
     src/render/hud.cpp
+    src/render/hub_bar.cpp
     src/render/inventory_screen.cpp
     src/render/world_text.cpp
     src/render/ui_kit.cpp
     tools/hud_preview/canvas_text_stub.cpp
     tools/hud_preview/game_textures_stub.cpp
     tools/hud_preview/inventory_stub.cpp
+    tools/hud_preview/hub_stub.cpp
     "${CMAKE_CURRENT_BINARY_DIR}/resources.rc")
 target_include_directories(hud_preview PRIVATE src)
 target_compile_definitions(hud_preview PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)

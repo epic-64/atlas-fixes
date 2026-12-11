@@ -155,6 +155,15 @@ struct CraftJob {
     float progress = 0;  // 0..1, of the one being made
 };
 
+// The game's hub: the full-screen menu with the Inventory / Skills / ... tabs.
+enum class HubTab : int { Inventory, Skills, Company, TameGroups, Discoveries, Tutorials, Atlas, Count };
+struct Hub {
+    bool open = false;  // the hub is up
+    bool ours = false;  // ... and our tab bar replaces the game's
+    int active = -1;    // HubTab
+    int skillPoints = 0;  // unspent (the Skills tab shows them)
+};
+
 // What levelling up a stat looks like (for the character screen).
 struct StatLevel {
     bool shown = false;     // the game shows this stat for players (not hidden or unused)
@@ -190,6 +199,7 @@ struct Snapshot {
     // False while the game hides its HUD (toggled off, menus, inventory, map open...).
     bool showHud = false;
     Inventory inventory;  // only filled while the game's inventory screen is open
+    Hub hub;
 };
 
 bool Init();               // resolves offsets; call after ue::Resolve()

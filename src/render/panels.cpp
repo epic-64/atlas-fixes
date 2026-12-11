@@ -193,12 +193,14 @@ void Draw(const state::Snapshot& s) {
         }
         if (ImGui::BeginTabItem("Inventory")) {
             bool on = config::GetBool("inventory:enabled", false);
-            if (ImGui::Checkbox("Our inventory screen (preview)", &on)) config::SetBool("inventory:enabled", on);
-            ImGui::TextDisabled("Replaces the game's view of your own items while its inventory screen is\n"
-                                "open: items, worn gear and hotbar, with search, filters and sorting.\n"
-                                "Chests, creatures and crafting stay the game's.\n\n"
-                                "To hide the game's own item panel underneath, open the inventory, then\n"
-                                "tick its widgets under \"Inventory/\" in the HUD tab.");
+            if (ImGui::Checkbox("Our inventory screen", &on)) config::SetBool("inventory:enabled", on);
+            ImGui::TextDisabled("Replaces the game's inventory page with ours: Items (worn gear, grid,\n"
+                                "hotbar), Character (stats and level-ups) and Crafting.\n"
+                                "Chests and creatures stay the game's.");
+            ImGui::Spacing();
+            bool bar = config::GetBool("hub:enabled", true);
+            if (ImGui::Checkbox("Our tab bar (Inventory, Skills, Company...)", &bar)) config::SetBool("hub:enabled", bar);
+            ImGui::TextDisabled("Replaces the game's row of tabs at the top of its menu screens.");
             ImGui::EndTabItem();
         }
         if (ImGui::BeginTabItem("Gameplay")) {
