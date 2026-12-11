@@ -2,7 +2,8 @@
 // offscreen with D3D11, and writes a PNG, so the design can be iterated without the game.
 //
 //   hud_preview.exe <background.png> <out.png> [normal|danger|hot|idle|calm|stamina|sides|lefty] [classic|row]
-//   hud_preview.exe <background.png> <out.png> inventory [<mouse x> <mouse y>]   (the inventory screen)
+//   hud_preview.exe <background.png> <out.png> inventory [<mouse x> <mouse y> [<drag to x> <drag to y>]]
+//                                                                               (the inventory screen)
 //   hud_preview.exe <background.png> <out.png> character [<mouse x> <mouse y>]   (its Character tab)
 
 #include <d3d11.h>
@@ -297,8 +298,15 @@ int wmain(int argc, wchar_t** argv) {
     // 2.5 s: fade-in done, damage trail mid-drain. "idle" runs 8 s, so full bars have folded away.
     const int kFrames = scenario == "idle" || scenario == "calm" || scenario == "stamina" || scenario == "sides" || scenario == "lefty" ? 480 : 150;
     float mouseX = argc > 5 ? float(_wtof(argv[4])) : -FLT_MAX, mouseY = argc > 5 ? float(_wtof(argv[5])) : -FLT_MAX;
+    // Optional drag: press at the mouse position on frame 60, move to <x2> <y2> over 30
+    // frames, release on frame 100 (to test drag and drop; actions are printed).
+    bool drag = argc > 7;
+    float dragX = drag ? float(_wtof(argv[6])) : 0, dragY = drag ? float(_wtof(argv[7])) : 0;
     for (int i = 0; i < kFrames; ++i) {
-        io.AddMousePosEvent(mouseX, mouseY);
+        float t = drag ? std::clamp((i - 65) / 30.0f, 0.0f, 1.0f) : 0.0f;
+        io.AddMousePosEvent(mouseX + (dragX - mouseX) * t, mouseY + (dragY - mouseY) * t);
+        if (drag && i == 60) io.AddMouseButtonEvent(0, true);
+        if (drag && i == 100) io.AddMouseButtonEvent(0, false);
         ImGui_ImplDX11_NewFrame();
         ImGui::NewFrame();
         ImGui::GetBackgroundDrawList()->AddImage(reinterpret_cast<ImTextureID>(bgSrv), ImVec2(0, 0), io.DisplaySize);

@@ -224,13 +224,17 @@ bool SlotInput(const char* id, ImVec2 a, ImVec2 b, const InventoryItem* it, floa
     return hovered;
 }
 
+// The dropped payload, copied: EndDragDropTarget clears ImGui's copy right after delivery.
 const Payload* AcceptPayload(bool& hovering) {
+    static Payload dropped;
     hovering = false;
     if (!ImGui::BeginDragDropTarget()) return nullptr;
     hovering = true;
     const ImGuiPayload* p = ImGui::AcceptDragDropPayload(kPayload, ImGuiDragDropFlags_AcceptNoDrawDefaultRect);
+    bool delivered = p && p->Data && p->DataSize == sizeof(Payload);
+    if (delivered) dropped = *static_cast<const Payload*>(p->Data);
     ImGui::EndDragDropTarget();
-    return p ? static_cast<const Payload*>(p->Data) : nullptr;
+    return delivered ? &dropped : nullptr;
 }
 
 const InventoryItem* Find(const state::Inventory& inv, state::ItemId id) {
