@@ -485,7 +485,7 @@ void DrawSingleRow(ImDrawList* dl, const state::Player& p, float A, float S, ImV
                          }});
     }
     {
-        const float bw = 100 * S, bh = 6 * S;
+        const float bw = 100 * S, bh = 8 * S;  // same height as health
         Rgb c = stamina < 0.2f ? Mix(kStamina, kDanger, Pulse(6)) : kStamina;
         items.push_back({0, bw, std::max(g.staminaFade.alpha, 0.0f), [=](float x, float cy, float a) {
                              Bar(dl, ImVec2(x, cy - bh / 2), ImVec2(bw, bh), g.stamina, c, a);
