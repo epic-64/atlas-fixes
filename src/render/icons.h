@@ -21,5 +21,10 @@ inline constexpr char kFlame[] = "\xEE\x83\x92";        // U+E0D2 flame
 inline constexpr char kDroplets[] = "\xEE\x82\xB5";     // U+E0B5 droplets
 inline constexpr char kHouse[] = "\xEE\x83\xB5";        // U+E0F5 house
 inline constexpr char kBone[] = "\xEE\x8D\x98";         // U+E358 bone
+inline constexpr char kFootprints[] = "\xEE\x8E\xB9";   // U+E3B9 footprints
+inline constexpr char kShield[] = "\xEE\x85\x98";       // U+E158 shield
+inline constexpr char kHammer[] = "\xEE\x83\xAC";       // U+E0EC hammer
+inline constexpr char kPlus[] = "\xEE\x84\xBD";         // U+E13D plus
+inline constexpr char kStar[] = "\xEE\x85\xB6";         // U+E176 star
 
 }  // namespace af::icons

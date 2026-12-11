@@ -79,11 +79,15 @@ The icons are Lucide (ISC), embedded in the DLL. Text uses Windows' Segoe UI Sem
 `src/render/inventory_screen.cpp` is our own inventory screen; it doesn't follow the game's layout. It's off by default: switch it on in the overlay's **Inventory** tab. It shows while the game's inventory (a page of the hub) is open on your own items, and the whole game page is hidden meanwhile (the hub's tabs stay). With a chest or creature open, the game's screen shows as usual. F8 brings back the game's screen, as it does for the HUD.
 
 One centred panel:
-- **Header:** an Items / Crafting switch, item count and a weight bar, amber near capacity and red when over. Crafting will get its own screen; until then, **Crafting** shows the game's page, with a switch back in the bottom right. Closing the inventory goes back to ours.
+- **Header:** Items / Character / Crafting tabs, item count and a weight bar, amber near capacity and red when over. Crafting will get its own screen; until then, **Crafting** shows the game's page, with a switch back in the bottom right. Closing the inventory goes back to ours.
 - **Left, worn:** head, body, hands, legs, feet and shield, each with the item's name. Drop an item from the grid on its slot to wear it.
 - **Middle, items:** a grid with filters (weapons, armour, use, resources, structures), search and sorting (newest, name, type, weight). Each slot shows the icon, stack count, hotbar key, durability bar, spoil bar and quality edge.
 - **Right, details:** the item under the cursor, or the selected one: large icon, type, weight, durability, spoil time and description, with buttons for what you can do with it (use, wear, split, hotbar, drop).
 - **Bottom, hotbar:** the ten slots. Drop an item on one to put it there.
+
+**Character tab** (a gold dot on it while you have points to spend):
+- **Left:** your level in a ring of XP progress, XP to the next level, points to spend, and your condition: vitamins A to D (flagged when low or high) and temperature.
+- **Right:** every stat players level (health, stamina, oxygen, food, water, weight, melee, speed, fortitude, crafting speed) with its value, points spent, what the next point adds, and a **+** button while you have points. The gain is computed the way `UPrimalCharacterStatusComponent::ServerApplyLevelUp` does it: the per-level amount (a fraction of the base for percent stats) times the game's `PerLevelStatsMultiplier_Player`. A point goes in through `AShooterPlayerController::ServerRequestLevelUp_Implementation` (its RPC thunk is inlined in this build).
 
 Mouse: double-click does the item's main action (wear, take off, use, place). Right-click opens the rest. Drag something worn onto the grid to take it off. Keys 1 to 0 over an item put it on that hotbar slot, or take it off if it's already there.
 

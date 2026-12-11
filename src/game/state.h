@@ -123,6 +123,14 @@ struct InventoryItem {
     bool blueprint = false;
 };
 
+// What levelling up a stat looks like (for the character screen).
+struct StatLevel {
+    bool shown = false;     // the game shows this stat for players (not hidden or unused)
+    bool canLevel = false;  // a point can go into it right now (CanLevelUp)
+    int points = 0;         // points spent on it
+    float gain = 0;         // what the next point adds to its max
+};
+
 // The game's inventory screen, while it shows the player's own inventory.
 struct Inventory {
     bool open = false;    // the game's inventory screen is up
@@ -132,6 +140,10 @@ struct Inventory {
     std::vector<InventoryItem> items;     // carried, not worn, in the game's order
     std::vector<InventoryItem> equipped;  // worn
     int maxItems = 0;  // slots; weight is the Weight status value
+    // Character screen: levelling per stat, and experience (level, progress and points to
+    // spend are in Player).
+    std::array<StatLevel, kStatusNames.size()> stats{};
+    float xp = 0, xpNext = 0;  // experience points, and what the next level needs
 };
 
 struct Snapshot {

@@ -3,6 +3,7 @@
 //
 //   hud_preview.exe <background.png> <out.png> [normal|danger|hot|idle|calm|stamina|sides|lefty] [classic|row]
 //   hud_preview.exe <background.png> <out.png> inventory [<mouse x> <mouse y>]   (the inventory screen)
+//   hud_preview.exe <background.png> <out.png> character [<mouse x> <mouse y>]   (its Character tab)
 
 #include <d3d11.h>
 #include <wincodec.h>
@@ -87,7 +88,7 @@ af::state::Snapshot MakeScenario(const std::string& name) {
         in.started = started++;
         p.itemLog.push_back(in);
     }
-    if (name == "inventory") {
+    if (name == "inventory" || name == "character") {
         auto& inv = s.inventory;
         inv.open = inv.ours = true;
         inv.maxItems = 300;
@@ -140,6 +141,25 @@ af::state::Snapshot MakeScenario(const std::string& name) {
             it.canEquip = i.type == T::Equipment;
             inv.items.push_back(it);
         }
+        // Levelling: {stat, points, gain}; the "percent" stats gain a fraction.
+        for (auto [st, pts, gain] : {std::tuple{0, 6, 10.0f}, std::tuple{1, 4, 10.0f}, std::tuple{3, 0, 20.0f},
+                                     std::tuple{4, 2, 10.0f}, std::tuple{5, 1, 10.0f}, std::tuple{7, 9, 10.0f},
+                                     std::tuple{8, 3, 0.05f}, std::tuple{9, 0, 0.02f}, std::tuple{10, 1, 2.0f},
+                                     std::tuple{11, 0, 0.1f}}) {
+            inv.stats[st].shown = inv.stats[st].canLevel = true;
+            inv.stats[st].points = pts;
+            inv.stats[st].gain = gain;
+        }
+        p.max[8] = 0.15f;  // melee +15%
+        p.max[9] = 0;
+        p.max[10] = 2;
+        p.max[11] = 0.2f;
+        p.current[6] = 18;
+        p.levelUpsAvailable = 3;
+        inv.xp = 1840;
+        inv.xpNext = 2600;
+        p.xpFrac = 0.62f;
+        p.states |= uint64_t(1) << af::state::VitaminState(2, 1);  // vitamin C low
         for (auto [n, slot, q] : {std::tuple{"Cloth Shirt", E::Shirt, 0u}, std::tuple{"Hide Pants", E::Pants, 0xFFB57CF0u},
                                   std::tuple{"Wooden Shield", E::Shield, 0u}}) {
             af::state::InventoryItem it;
@@ -269,6 +289,7 @@ int wmain(int argc, wchar_t** argv) {
     af::fonts::Build(GetModuleHandleW(nullptr), std::clamp(h / 1080.0f, 0.75f, 3.0f));
 
     af::state::Snapshot snap = MakeScenario(scenario);
+    if (scenario == "character") af::inventory_screen::ShowCharacter();
     // Start from full values so the bars animate down like real damage, then settle.
     af::state::Snapshot start = snap;
     for (size_t i = 0; i < 2; ++i) start.player.current[i] = start.player.max[i];

@@ -22,6 +22,10 @@ struct {
     int32_t currentWeapon = -1, weaponItem = -1;
     int32_t itemId = -1, itemIcon = -1, quantity = -1, maxQuantity = -1, name = -1, customName = -1;
     int32_t description = -1, category = -1, itemType = -1, equipType = -1, qualityIndex = -1, nextSpoil = -1;
+    // Levelling (UPrimalCharacterStatusComponent arrays, one entry per status value)
+    int32_t status = -1, pointsApplied = -1, gainPerPoint = -1, gainIsPercent = -1, baseMax = -1;
+    int32_t canLevelValue = -1, dontUseValue = -1, hideValue = -1, experience = -1;
+    int32_t authorityGameMode = -1, statMultiplier = -1;  // UWorld, AShooterGameMode
 } off;
 
 // FItemNetID (two uint32) is passed by value in one register: checked in the disassembly
@@ -46,6 +50,15 @@ struct LinearColor {
 using GetItemQualityColorFn = LinearColor*(__fastcall*)(void* item, LinearColor* out);  // returned via rdx
 using GetItemIconFn = void*(__fastcall*)(void* item, void* controller);
 using GetDurabilityPercentageFn = float(__fastcall*)(void* item);
+
+// Levelling. The request's RPC thunk is inlined in this build, so we call its handler; it
+// checks that the status component is the caller's own, then applies the point.
+using RequestLevelUpFn = void(__fastcall*)(void* controller, void* status, int stat);
+using CanLevelUpFn = bool(__fastcall*)(void* status, int stat);
+using ExperienceForNextFn = float(__fastcall*)(void* status);
+RequestLevelUpFn fnRequestLevelUp = nullptr;
+CanLevelUpFn fnCanLevelUp = nullptr;
+ExperienceForNextFn fnExperienceForNext = nullptr;
 
 EquipPawnItemFn fnEquipPawnItem = nullptr;
 RemovePawnItemFn fnRemovePawnItem = nullptr;
@@ -139,6 +152,31 @@ bool CallVirtual(void* object, int slot, void* arg) {
     __try {
         void** vtable = *static_cast<void***>(object);
         reinterpret_cast<void(__fastcall*)(void*, void*)>(vtable[slot])(object, arg);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+bool CallCanLevelUp(void* status, int stat) {
+    __try {
+        return fnCanLevelUp(status, stat);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+float CallExperienceForNext(void* status) {
+    __try {
+        return fnExperienceForNext(status);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return 0;
+    }
+}
+
+bool CallLevelUp(void* controller, void* status, int stat) {
+    __try {
+        fnRequestLevelUp(controller, status, stat);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
@@ -257,6 +295,46 @@ bool ReadItem(void* item, void* controller, double now, state::InventoryItem& it
     return true;
 }
 
+constexpr int kStats = int(state::kStatusNames.size());
+
+// What a point adds, as ServerApplyLevelUp computes it for a player: the per-level amount
+// (a fraction of the base value for "percent" stats), times the game's per-stat multiplier.
+void ReadLevelling(void* pawn, state::Inventory& out) {
+    void* status = nullptr;
+    if (!SafeRead(pawn, off.status, status)) return;
+    uint8_t points[kStats] = {}, isPercent[kStats] = {}, canValue[kStats] = {}, dontUse[kStats] = {}, hide[kStats] = {};
+    float gain[kStats] = {}, base[kStats] = {}, mult[kStats] = {};
+    if (!SafeRead(status, off.pointsApplied, points) || !SafeRead(status, off.gainPerPoint, gain)) return;
+    SafeRead(status, off.gainIsPercent, isPercent);
+    SafeRead(status, off.baseMax, base);
+    SafeRead(status, off.canLevelValue, canValue);
+    SafeRead(status, off.dontUseValue, dontUse);
+    SafeRead(status, off.hideValue, hide);
+    void* mode = nullptr;
+    bool haveMult = SafeRead(ue::World(), off.authorityGameMode, mode) && ue::IsA(mode, "ShooterGameMode") &&
+                    SafeRead(mode, off.statMultiplier, mult);
+    for (int i = 0; i < kStats; ++i) {
+        state::StatLevel& st = out.stats[i];
+        st.shown = !dontUse[i] && !hide[i];
+        st.points = points[i];
+        float m = haveMult && mult[i] != 0 ? mult[i] : 1.0f;
+        float per = isPercent[i] ? gain[i] * std::max(base[i], 1.0f) : gain[i];
+        st.gain = per * m;
+        st.canLevel = canValue[i] && fnCanLevelUp && CallCanLevelUp(status, i);
+    }
+    SafeRead(status, off.experience, out.xp);
+    if (fnExperienceForNext) out.xpNext = CallExperienceForNext(status);
+
+    static bool logged = false;  // the raw numbers once, to check the "+X" against the game
+    if (!logged) {
+        logged = true;
+        for (int i = 0; i < kStats; ++i)
+            log::Info("level stat {} {}: points {} amount {} percent {} base {} mult {} -> +{} can {}", i,
+                      state::kStatusNames[i], points[i], gain[i], isPercent[i], base[i], haveMult ? mult[i] : -1.0f,
+                      out.stats[i].gain, int(out.stats[i].canLevel));
+    }
+}
+
 }  // namespace
 
 bool Init() {
@@ -282,6 +360,24 @@ bool Init() {
     off.equipType = pdb::Offset("UPrimalItem", "MyEquipmentType");
     off.qualityIndex = pdb::Offset("UPrimalItem", "ItemQualityIndex");
     off.nextSpoil = pdb::Offset("UPrimalItem", "NextSpoilingTime");
+
+    off.status = pdb::Offset("APrimalCharacter", "MyCharacterStatusComponent");
+    off.pointsApplied = pdb::Offset("UPrimalCharacterStatusComponent", "NumberOfLevelUpPointsApplied");
+    off.gainPerPoint = pdb::Offset("UPrimalCharacterStatusComponent", "AmountMaxGainedPerLevelUpValue");
+    off.gainIsPercent = pdb::Offset("UPrimalCharacterStatusComponent", "MaxGainedPerLevelUpValueIsPercent");
+    off.baseMax = pdb::Offset("UPrimalCharacterStatusComponent", "BaseLevelMaxStatusValues");
+    off.canLevelValue = pdb::Offset("UPrimalCharacterStatusComponent", "CanLevelUpValue");
+    off.dontUseValue = pdb::Offset("UPrimalCharacterStatusComponent", "DontUseValue");
+    off.hideValue = pdb::Offset("UPrimalCharacterStatusComponent", "HideValue");
+    off.experience = pdb::Offset("UPrimalCharacterStatusComponent", "ExperiencePoints");
+    off.authorityGameMode = pdb::Offset("UWorld", "AuthorityGameMode");
+    off.statMultiplier = pdb::Offset("AShooterGameMode", "PerLevelStatsMultiplier_Player");
+    fnRequestLevelUp = reinterpret_cast<RequestLevelUpFn>(
+        pdb::Address("AShooterPlayerController::ServerRequestLevelUp_Implementation", 2));
+    fnCanLevelUp = reinterpret_cast<CanLevelUpFn>(pdb::Address("UPrimalCharacterStatusComponent::CanLevelUp", 1));
+    fnExperienceForNext = reinterpret_cast<ExperienceForNextFn>(
+        pdb::Address("UPrimalCharacterStatusComponent::GetExperienceRequiredForNextLevelUp", 0));
+    if (!fnRequestLevelUp || off.pointsApplied < 0 || off.gainPerPoint < 0) log::Error("inventory: levelling unresolved");
 
     fnEquipPawnItem = reinterpret_cast<EquipPawnItemFn>(pdb::Address("AShooterPlayerController::ServerEquipPawnItem", 1));
     fnRemovePawnItem =
@@ -332,6 +428,7 @@ void Read(state::Inventory& out) {
     if (out.gameScreen) return;  // the game's screen is up instead (for crafting)
     g_replacing = true;
 
+    ReadLevelling(ue::LocalPawn(), out);
     void* inventory = OwnInventory();
     if (!inventory) return;
     SafeRead(inventory, off.maxItems, out.maxItems);
@@ -386,6 +483,13 @@ void Update() {
     if (!controller || !inventory) return;
 
     for (const Action& a : queue) {
+        if (a.op == Op::LevelUp) {
+            void* status = nullptr;
+            if (!fnRequestLevelUp || a.slot < 0 || a.slot >= kStats || !SafeRead(ue::LocalPawn(), off.status, status) ||
+                !CallLevelUp(controller, status, a.slot))
+                log::Error("inventory: level-up of stat {} failed", a.slot);
+            continue;
+        }
         // Find the item again: it may have gone since the screen drew it.
         void* item = nullptr;
         for (int32_t list : {off.inventoryItems, off.equippedItems}) {

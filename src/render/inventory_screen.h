@@ -13,6 +13,9 @@ namespace af::inventory_screen {
 // Render thread, every frame inside the ImGui frame.
 void Draw(const state::Snapshot& s);
 
+// Opens the screen's Character tab (the next time it shows). Render thread.
+void ShowCharacter();
+
 // For the window procedure (game thread), from what the last frame drew:
 bool Active();                         // the screen is up
 bool WantsMouse(float x, float y);     // a mouse event at client (x, y) is ours, not the game's

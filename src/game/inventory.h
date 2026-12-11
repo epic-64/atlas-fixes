@@ -31,11 +31,12 @@ enum class Op {
     SplitOne,     // a new stack of one
     SetHotbar,    // put it on hotbar slot `slot` (0..9)
     ClearHotbar,  // take it off the hotbar
+    LevelUp,      // spend a level-up point on stat `slot` (EPrimalCharacterStatusValue)
 };
 
 struct Action {
     Op op;
-    state::ItemId item;
+    state::ItemId item;  // unused for LevelUp
     int slot = -1;
 };
 
