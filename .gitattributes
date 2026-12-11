@@ -1,0 +1,15 @@
+# Text files are stored with LF in the repo and checked out with CRLF (a Windows/MSVC
+# project), whatever each machine's core.autocrlf says.
+* text=auto eol=crlf
+
+# Shell scripts must keep LF to run under Git Bash.
+*.sh text eol=lf
+
+# Binary assets.
+*.png binary
+*.jpg binary
+*.ttf binary
+*.ico binary
+*.dll binary
+*.exe binary
+*.pdb binary
