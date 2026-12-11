@@ -19,6 +19,7 @@ Set g_set;
 // Only the Lucide glyphs we use (see icons.h); pairs of [first, last], zero-terminated.
 const ImWchar kIconRanges[] = {
     0xE0B4, 0xE0B5,  // droplet, droplets
+    0xE087, 0xE087,  // clock
     0xE0D2, 0xE0D2,  // flame
     0xE0EC, 0xE0EC,  // hammer
     0xE0F2, 0xE0F2,  // heart
@@ -37,6 +38,7 @@ const ImWchar kIconRanges[] = {
     0xE3B9, 0xE3B9,  // footprints
     0xE412, 0xE412,  // sparkles
     0xE530, 0xE530,  // weight
+    0xE580, 0xE580,  // anvil
     0,
 };
 

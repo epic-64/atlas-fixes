@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <atomic>
 #include <mutex>
+#include <unordered_map>
 #include <vector>
 
 #include "core/config.h"
@@ -26,6 +27,8 @@ struct {
     int32_t status = -1, pointsApplied = -1, gainPerPoint = -1, gainIsPercent = -1, baseMax = -1;
     int32_t canLevelValue = -1, dontUseValue = -1, hideValue = -1, experience = -1;
     int32_t authorityGameMode = -1, statMultiplier = -1;  // UWorld, AShooterGameMode
+    // Crafting
+    int32_t craftRequirements = -1, itemCraftQueue = -1, craftingItems = -1;
     // The game's own stats panel: UUI_Inventory -> UInventoryStatsPanel -> character panel,
     // which has one UStatWidget per stat it offers (null or collapsed for the others).
     int32_t uiStatsPanel = -1, playerStatsPanel = -1, statWidgets = -1, widgetVisibility = -1;
@@ -62,6 +65,20 @@ using ExperienceForNextFn = float(__fastcall*)(void* status);
 RequestLevelUpFn fnRequestLevelUp = nullptr;
 CanLevelUpFn fnCanLevelUp = nullptr;
 ExperienceForNextFn fnExperienceForNext = nullptr;
+
+// Crafting. ServerCraftItem is the controller's RPC (one craft per call); the queue clear's
+// thunk is inlined, so we call its handler.
+using CraftItemFn = void(__fastcall*)(void* controller, void* inventory, uint64_t id);
+using ClearCraftQueueFn = void(__fastcall*)(void* controller, void* inventory);
+using MaxCraftsFn = int(__fastcall*)(void* item, void* inventory, void* controller);
+using CraftInInventoryFn = bool(__fastcall*)(void* item, void* inventory);
+using ItemFloatFn = float(__fastcall*)(void* item);
+CraftItemFn fnCraftItem = nullptr;
+ClearCraftQueueFn fnClearCraftQueue = nullptr;
+MaxCraftsFn fnMaxCrafts = nullptr;
+CraftInInventoryFn fnCraftInInventory = nullptr;
+ItemFloatFn fnTimeToCraft = nullptr, fnCraftingPercent = nullptr;
+std::atomic<bool> g_craftVisible{false};
 
 EquipPawnItemFn fnEquipPawnItem = nullptr;
 RemovePawnItemFn fnRemovePawnItem = nullptr;
@@ -186,6 +203,48 @@ bool CallLevelUp(void* controller, void* status, int stat) {
     }
 }
 
+bool CallCraft(void* controller, void* inventory, uint64_t id) {
+    __try {
+        fnCraftItem(controller, inventory, id);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+bool CallClearCraftQueue(void* controller, void* inventory) {
+    __try {
+        fnClearCraftQueue(controller, inventory);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+int CallMaxCrafts(void* item, void* inventory, void* controller) {
+    __try {
+        return fnMaxCrafts(item, inventory, controller);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return 0;
+    }
+}
+
+bool CallCraftInInventory(void* item, void* inventory) {
+    __try {
+        return fnCraftInInventory(item, inventory);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return true;
+    }
+}
+
+float CallItemFloat(ItemFloatFn fn, void* item) {
+    __try {
+        return fn(item);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return 0;
+    }
+}
+
 bool CallEquip(void* controller, uint64_t id) {
     __try {
         fnEquipPawnItem(controller, id);
@@ -255,7 +314,7 @@ std::vector<void*> ReadItemArray(const void* inventory, int32_t offset, int limi
 
 bool ReadItem(void* item, void* controller, double now, state::InventoryItem& it) {
     if (!SafeRead(item, off.itemId, it.id) || !it.id.Valid()) return false;
-    if (Flag(item, "bIsEngram") || Flag(item, "bHideFromInventoryDisplay")) return false;
+    if (Flag(item, "bIsEngram") || Flag(item, "bHideFromInventoryDisplay")) return false;  // recipes: ReadRecipes
 
     // GetItemIcon handles broken and skinned icons; the raw field is the fallback.
     if (fnGetItemIcon) it.icon = CallGetItemIcon(item, controller);
@@ -389,6 +448,18 @@ bool Init() {
     off.playerStatsPanel = pdb::Offset("UInventoryStatsPanel", "PlayerStatsPanel");
     off.statWidgets = pdb::Offset("UStatsPanelWidget_Character", "Stats");
     off.widgetVisibility = pdb::Offset("UWidget", "Visiblity");  // sic, the engine's spelling
+    off.craftRequirements = pdb::Offset("UPrimalItem", "BaseCraftingResourceRequirements");
+    off.itemCraftQueue = pdb::Offset("UPrimalItem", "CraftQueue");
+    off.craftingItems = pdb::Offset("UPrimalInventoryComponent", "CraftingItems");
+    fnCraftItem = reinterpret_cast<CraftItemFn>(pdb::Address("AShooterPlayerController::ServerCraftItem", 2));
+    fnClearCraftQueue = reinterpret_cast<ClearCraftQueueFn>(
+        pdb::Address("AShooterPlayerController::ServerInventoryClearCraftQueue_Implementation", 1));
+    fnMaxCrafts = reinterpret_cast<MaxCraftsFn>(pdb::Address("UPrimalItem::GetMaximumAdditionalCrafting", 2));
+    fnCraftInInventory = reinterpret_cast<CraftInInventoryFn>(pdb::Address("UPrimalItem::CanCraftInInventory", 1));
+    fnTimeToCraft = reinterpret_cast<ItemFloatFn>(pdb::Address("UPrimalItem::GetTimeToCraftBlueprint", 0));
+    fnCraftingPercent = reinterpret_cast<ItemFloatFn>(pdb::Address("UPrimalItem::GetCraftingPercent", 0));
+    if (!fnCraftItem || !fnMaxCrafts || off.craftRequirements < 0) log::Error("inventory: crafting unresolved");
+
     off.status = pdb::Offset("APrimalCharacter", "MyCharacterStatusComponent");
     off.pointsApplied = pdb::Offset("UPrimalCharacterStatusComponent", "NumberOfLevelUpPointsApplied");
     off.gainPerPoint = pdb::Offset("UPrimalCharacterStatusComponent", "AmountMaxGainedPerLevelUpValue");
@@ -437,6 +508,170 @@ bool Init() {
     return ok;
 }
 
+// --- Crafting ------------------------------------------------------------------------------
+
+struct CraftRequirement {  // FCraftingResourceRequirement
+    float amount;
+    int32_t pad0;
+    void* type;  // TSubclassOf<UPrimalItem>
+    uint8_t exact;
+    uint8_t pad1[3];
+    int32_t forceMultiple, groupId, visible;
+};
+static_assert(sizeof(CraftRequirement) == 0x20);
+
+// Name and icon of an item type, from its class defaults. Cached: types don't change.
+struct TypeInfo {
+    std::string name;
+    const void* icon = nullptr;
+};
+const TypeInfo& InfoOf(void* cls) {
+    static std::unordered_map<void*, TypeInfo> cache;
+    if (auto it = cache.find(cls); it != cache.end()) return it->second;
+    TypeInfo info;
+    if (void* cdo = ue::DefaultObject(cls)) {
+        info.name = ue::ReadFString(cdo, off.name, 64);
+        SafeRead(cdo, off.itemIcon, info.icon);
+    }
+    if (info.name.empty()) info.name = ue::ObjectName(cls);
+    return cache.emplace(cls, std::move(info)).first->second;
+}
+
+// Reading recipes costs a few game calls each, so it only happens when something changed:
+// - what a recipe is (name, icon, ingredients, time, station-only) when the set of learned
+//   recipes changes;
+// - what it can make and the "have" counts when the inventory's contents change (a cheap
+//   fingerprint of its items and quantities, taken every tick);
+// - everything every few seconds anyway, for whatever the fingerprints miss.
+// The craft queue is read every tick: it's short and its progress bar moves.
+struct CachedRecipe {
+    void* item = nullptr;  // the engram
+    state::Recipe recipe;
+    std::vector<std::pair<void*, bool>> ingredientTypes;  // class, exact type only
+};
+
+uint64_t Mix64(uint64_t h, uint64_t v) {  // FNV-1a over the value's bytes
+    for (int i = 0; i < 8; ++i) h = (h ^ ((v >> (i * 8)) & 0xFF)) * 0x100000001B3ull;
+    return h;
+}
+
+void ReadCrafting(void* inventory, void* controller, state::Inventory& out) {
+    static std::vector<CachedRecipe> cache;
+    static uint64_t engramSig = 0, stockSig = 0;
+    static double lastFull = -1;
+    constexpr double kFullRefresh = 5.0;
+
+    // The queue first: the recipes' queued counts come from it.
+    for (void* item : ReadItemArray(inventory, off.craftingItems, 64)) {
+        state::CraftJob job;
+        if (!SafeRead(item, off.itemId, job.id)) continue;
+        uint16_t n = 0;
+        SafeRead(item, off.itemCraftQueue, n);
+        job.count = n;
+        if (job.count <= 0) continue;
+        if (fnGetItemIcon) job.icon = CallGetItemIcon(item, controller);
+        if (!job.icon) SafeRead(item, off.itemIcon, job.icon);
+        job.name = ue::ReadFString(item, off.name, 64);
+        if (out.craftQueue.empty() && fnCraftingPercent) {
+            float p = CallItemFloat(fnCraftingPercent, item);
+            job.progress = std::clamp(p > 1.0f ? p / 100.0f : p, 0.0f, 1.0f);
+        }
+        out.craftQueue.push_back(std::move(job));
+    }
+
+    // Fingerprints: the learned recipes, and what the inventory holds.
+    std::vector<void*> engrams;
+    std::vector<std::pair<void*, int>> stock;  // class, quantity
+    uint64_t newEngramSig = 0xCBF29CE484222325ull, newStockSig = 0xCBF29CE484222325ull;
+    for (void* item : ReadItemArray(inventory, off.inventoryItems, 4000)) {
+        if (Flag(item, "bIsEngram")) {
+            if (Flag(item, "bHideFromInventoryDisplay")) continue;
+            engrams.push_back(item);
+            newEngramSig = Mix64(newEngramSig, uint64_t(uintptr_t(item)));
+            continue;
+        }
+        int q = 0;
+        SafeRead(item, off.quantity, q);
+        stock.emplace_back(ue::ClassOf(item), std::max(q, 1));
+        newStockSig = Mix64(Mix64(newStockSig, uint64_t(uintptr_t(item))), uint64_t(uint32_t(q)));
+    }
+
+    double now = ue::WorldTime();
+    bool full = lastFull < 0 || now < lastFull || now - lastFull > kFullRefresh;
+    bool rebuild = full || newEngramSig != engramSig;
+    bool refresh = rebuild || newStockSig != stockSig;
+    LARGE_INTEGER t0, t1, freq;
+    QueryPerformanceCounter(&t0);
+
+    if (rebuild) {  // what each recipe is
+        if (full) lastFull = now;
+        engramSig = newEngramSig;
+        cache.clear();
+        for (void* item : engrams) {
+            CachedRecipe c;
+            c.item = item;
+            state::Recipe& r = c.recipe;
+            if (!SafeRead(item, off.itemId, r.id) || !r.id.Valid()) continue;
+            if (fnGetItemIcon) r.icon = CallGetItemIcon(item, controller);
+            if (!r.icon) SafeRead(item, off.itemIcon, r.icon);
+            r.name = ue::ReadFString(item, off.name, 64);
+            r.category = ue::ReadFString(item, off.category, 48);
+            r.description = ue::ReadFString(item, off.description, 400);
+            uint8_t type = 0;
+            if (SafeRead(item, off.itemType, type) && type < uint8_t(state::ItemType::Count)) r.type = state::ItemType(type);
+            if (fnTimeToCraft) r.craftTime = CallItemFloat(fnTimeToCraft, item);
+            if (fnCraftInInventory) r.needsStation = !CallCraftInInventory(item, inventory);
+            ue::TArray<CraftRequirement> reqs{};
+            if (SafeRead(item, off.craftRequirements, reqs) && reqs.num > 0 && reqs.num < 32) {
+                for (int i = 0; i < reqs.num; ++i) {
+                    CraftRequirement req{};
+                    if (!SafeRead(reqs.data, i * int32_t(sizeof(CraftRequirement)), req) || !req.type) continue;
+                    if (!req.visible && req.groupId != 0) continue;  // a hidden alternative
+                    state::Ingredient ing;
+                    const TypeInfo& info = InfoOf(req.type);
+                    ing.name = info.name;
+                    ing.icon = info.icon;
+                    ing.need = std::max(1, int(req.amount + 0.5f));
+                    r.ingredients.push_back(std::move(ing));
+                    c.ingredientTypes.emplace_back(req.type, req.exact != 0);
+                }
+            }
+            cache.push_back(std::move(c));
+        }
+    }
+    if (refresh) {  // what the inventory allows
+        stockSig = newStockSig;
+        for (CachedRecipe& c : cache) {
+            if (fnMaxCrafts) c.recipe.canMake = std::max(0, CallMaxCrafts(c.item, inventory, controller));
+            for (size_t i = 0; i < c.ingredientTypes.size(); ++i) {
+                auto [type, exact] = c.ingredientTypes[i];
+                int have = 0;
+                for (auto& [cls, q] : stock)
+                    if (exact ? cls == type : ue::IsChildOf(cls, type)) have += q;
+                c.recipe.ingredients[i].have = have;
+            }
+        }
+    }
+    if (refresh) {
+        QueryPerformanceCounter(&t1);
+        QueryPerformanceFrequency(&freq);
+        static int logged = 0;  // the first few, to see what they cost
+        if (logged < 6) {
+            ++logged;
+            log::Info("crafting: {} of {} recipes in {:.2f} ms", rebuild ? "read" : "refreshed counts", cache.size(),
+                      double(t1.QuadPart - t0.QuadPart) * 1000.0 / double(freq.QuadPart));
+        }
+    }
+
+    out.recipes.reserve(cache.size());
+    for (const CachedRecipe& c : cache) {
+        out.recipes.push_back(c.recipe);
+        state::Recipe& r = out.recipes.back();
+        for (const state::CraftJob& job : out.craftQueue)
+            if (job.id == r.id) r.queued += job.count;
+    }
+}
+
 void Read(state::Inventory& out) {
     g_replacing = false;
     if (!fnIsViewingInventoryUI || off.inventoryItems < 0) return;
@@ -477,7 +712,7 @@ void Read(state::Inventory& out) {
     };
 
     auto readList = [&](int32_t offset, bool equipped, std::vector<state::InventoryItem>& list) {
-        for (void* item : ReadItemArray(inventory, offset, 1000)) {
+        for (void* item : ReadItemArray(inventory, offset, 4000)) {
             state::InventoryItem it;
             if (!ReadItem(item, controller, now, it)) continue;
             it.equipped = equipped;
@@ -487,12 +722,15 @@ void Read(state::Inventory& out) {
         }
     };
     readList(off.inventoryItems, false, out.items);
+    if (g_craftVisible) ReadCrafting(inventory, controller, out);
     if (off.equippedItems >= 0) readList(off.equippedItems, true, out.equipped);
 }
 
 bool Replacing() { return g_replacing; }
 
 void ShowGameScreen(bool show) { g_gameScreen = show; }
+
+void SetCraftingVisible(bool visible) { g_craftVisible = visible; }
 
 void Request(const Action& action) {
     std::lock_guard lock(g_mutex);
@@ -511,6 +749,16 @@ void Update() {
     if (!controller || !inventory) return;
 
     for (const Action& a : queue) {
+        if (a.op == Op::ClearQueue) {
+            if (!fnClearCraftQueue || !CallClearCraftQueue(controller, inventory)) log::Error("inventory: clearing the craft queue failed");
+            continue;
+        }
+        if (a.op == Op::Craft) {  // the recipe is an engram: not among the items looked up below
+            bool ok = fnCraftItem != nullptr;
+            for (int i = 0; ok && i < std::clamp(a.slot, 1, 100); ++i) ok = CallCraft(controller, inventory, Pack(a.item));
+            if (!ok) log::Error("inventory: crafting {}/{} failed", a.item.id1, a.item.id2);
+            continue;
+        }
         if (a.op == Op::LevelUp) {
             void* status = nullptr;
             if (!fnRequestLevelUp || a.slot < 0 || a.slot >= kStats || !SafeRead(ue::LocalPawn(), off.status, status) ||
@@ -521,7 +769,7 @@ void Update() {
         // Find the item again: it may have gone since the screen drew it.
         void* item = nullptr;
         for (int32_t list : {off.inventoryItems, off.equippedItems}) {
-            for (void* candidate : ReadItemArray(inventory, list, 1000)) {
+            for (void* candidate : ReadItemArray(inventory, list, 4000)) {
                 state::ItemId id;
                 if (SafeRead(candidate, off.itemId, id) && id == a.item) item = candidate;
             }
@@ -560,6 +808,7 @@ void Update() {
             ok = fnAddItemToSlot && a.slot >= 0 && a.slot < state::kHotbarSlots && CallSlot(inventory, id, a.slot);
             break;
         case Op::ClearHotbar: ok = fnRemoveItemFromSlot && CallSlot(inventory, id, -1); break;
+        default: break;
         }
         if (!ok) log::Error("inventory: action {} on item {}/{} failed", int(a.op), a.item.id1, a.item.id2);
     }

@@ -21,7 +21,7 @@ struct {
 
 struct {
     int32_t objClass, objName, structSuper, structChildren, fieldNext, propOffset, boolByteOffset,
-        boolFieldMask, worldTime;
+        boolFieldMask, worldTime, classDefaultObject;
     int32_t engineGameViewport, viewportWorld, worldGameInstance, gameInstanceLocalPlayers,
         playerController, controllerPawn;
     int32_t objectArrayNum;  // FUObjectArray::ObjObjects + FChunkedFixedUObjectArray::NumElements
@@ -89,6 +89,7 @@ bool Resolve() {
     off.boolByteOffset = Field("UBoolProperty", "ByteOffset", ok);
     off.boolFieldMask = Field("UBoolProperty", "FieldMask", ok);
     off.worldTime = Field("UWorld", "TimeSeconds", ok);
+    off.classDefaultObject = Field("UClass", "ClassDefaultObject", ok);
     off.engineGameViewport = Field("UEngine", "GameViewport", ok);
     off.viewportWorld = Field("UGameViewportClient", "World", ok);
     off.worldGameInstance = Field("UWorld", "OwningGameInstance", ok);
@@ -148,6 +149,29 @@ bool IsA(const void* object, std::string_view className) {
     }
     if (cache.size() < 50000) cache.emplace(std::move(key), result);
     return result;
+}
+
+void* ClassOf(const void* object) {
+    void* cls = nullptr;
+    SafeRead(object, off.objClass, cls);
+    return cls;
+}
+
+bool IsChildOf(const void* cls, const void* base) {
+    if (!cls || !base) return false;
+    for (int depth = 0; cls && depth < 64; ++depth) {
+        if (cls == base) return true;
+        void* super = nullptr;
+        SafeRead(cls, off.structSuper, super);
+        cls = super;
+    }
+    return false;
+}
+
+void* DefaultObject(const void* cls) {
+    void* cdo = nullptr;
+    SafeRead(cls, off.classDefaultObject, cdo);
+    return cdo;
 }
 
 int32_t ObjectCount() {

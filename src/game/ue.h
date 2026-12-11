@@ -39,6 +39,12 @@ std::string ClassName(const void* object);    // name of the object's UClass
 // or derives from it.
 bool IsA(const void* object, std::string_view className);
 
+// The object's UClass; whether a class is `base` or derives from it; a class's default
+// object (holds the defaults of its properties, e.g. an item type's name and icon).
+void* ClassOf(const void* object);
+bool IsChildOf(const void* cls, const void* base);
+void* DefaultObject(const void* cls);
+
 int32_t ObjectCount();
 
 // Reads the FString at `base + offset` as UTF-8 (at most `maxChars` characters).

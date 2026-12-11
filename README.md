@@ -79,11 +79,17 @@ The icons are Lucide (ISC), embedded in the DLL. Text uses Windows' Segoe UI Sem
 `src/render/inventory_screen.cpp` is our own inventory screen; it doesn't follow the game's layout. It's off by default: switch it on in the overlay's **Inventory** tab. It shows while the game's inventory (a page of the hub) is open on your own items, and the whole game page is hidden meanwhile (the hub's tabs stay). With a chest or creature open, the game's screen shows as usual. F8 brings back the game's screen, as it does for the HUD.
 
 One centred panel:
-- **Header:** Items / Character / Crafting tabs, item count and a weight bar, amber near capacity and red when over. Crafting will get its own screen; until then, **Crafting** shows the game's page, with a switch back in the bottom right. Closing the inventory goes back to ours.
+- **Header:** Items / Character / Crafting tabs, item count and a weight bar, amber near capacity and red when over. Closing the inventory goes back to ours.
 - **Left, worn:** head, body, hands, legs, feet and shield, each with the item's name. Drop an item from the grid on its slot to wear it.
 - **Middle, items:** a grid with filters (weapons, armour, use, resources, structures), search and sorting (newest, name, type, weight). Each slot shows the icon, stack count, hotbar key, durability bar, spoil bar and quality edge.
 - **Right, details:** the item under the cursor, or the selected one: large icon, type, weight, durability, spoil time and description, with buttons for what you can do with it (use, wear, split, hotbar, drop).
 - **Bottom, hotbar:** the ten slots. Drop an item on one to put it there.
+
+**Crafting tab** (recipes are the engrams you've learned; read only while the tab is showing, and only what changed: what each recipe is when you learn one, what you can make when the inventory's contents change, plus a full refresh every 5 s):
+- **Recipes:** a grid with filters (All, Can make, Weapons, Armour, Use, Structures, Other), search, and sorting (makeable first, name, type). A green number is how many your resources make (the game's `GetMaximumAdditionalCrafting`); an anvil marks recipes made at a crafting station (`CanCraftInInventory`); a gold badge counts queued ones. Double-click crafts one; right-click offers 1, 5 or all.
+- **Details:** what it makes, the craft time, each ingredient with what you have against what it needs (red when short; inventory items of the type or, unless the recipe wants that exact type, of its subtypes), and Craft / Craft 5 / Craft all.
+- **Queue:** what's being crafted, with progress and time left on the first, **Cancel all**, and **Game's screen** to switch to the game's own crafting page (with a switch back).
+- Crafting goes through `AShooterPlayerController::ServerCraftItem`, once per item; cancelling through `ServerInventoryClearCraftQueue_Implementation`.
 
 **Character tab** (a gold dot on it while you have points to spend):
 - **Left:** your level in a ring of XP progress, XP to the next level, points to spend, and your condition: vitamins A to D (flagged when low or high) and temperature.

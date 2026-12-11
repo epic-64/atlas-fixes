@@ -22,6 +22,9 @@ bool Replacing();
 // until we have our own), and back. Any thread. Resets to ours when the inventory closes.
 void ShowGameScreen(bool show);
 
+// Whether the crafting tab is showing, so recipes are read only then. Render thread.
+void SetCraftingVisible(bool visible);
+
 enum class Op {
     Use,          // eat, drink, place, read... (UPrimalItem::LocalUse)
     Equip,        // wear it
@@ -32,6 +35,8 @@ enum class Op {
     SetHotbar,    // put it on hotbar slot `slot` (0..9)
     ClearHotbar,  // take it off the hotbar
     LevelUp,      // spend a level-up point on stat `slot` (EPrimalCharacterStatusValue)
+    Craft,        // craft recipe `item`, `slot` times
+    ClearQueue,   // cancel everything in the craft queue
 };
 
 struct Action {

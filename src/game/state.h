@@ -123,6 +123,38 @@ struct InventoryItem {
     bool blueprint = false;
 };
 
+// One ingredient of a recipe.
+struct Ingredient {
+    const void* icon = nullptr;  // UTexture2D*, as in HotbarSlot
+    std::string name;
+    int need = 0;  // for one craft
+    int have = 0;  // in the inventory (any accepted type)
+};
+
+// A recipe the player has learned (an engram in their inventory), for the crafting tab.
+struct Recipe {
+    ItemId id;                   // the engram item: what ServerCraftItem takes
+    const void* icon = nullptr;  // UTexture2D*, as in HotbarSlot
+    std::string name;
+    std::string category;
+    std::string description;
+    ItemType type = ItemType::Consumable;
+    float craftTime = 0;         // seconds for one
+    int canMake = 0;             // crafts the inventory's resources allow (the game's count)
+    bool needsStation = false;   // can't be crafted in the player's own inventory
+    int queued = 0;              // in the craft queue
+    std::vector<Ingredient> ingredients;
+};
+
+// What the inventory is crafting, in queue order; the first one is in progress.
+struct CraftJob {
+    ItemId id;
+    const void* icon = nullptr;
+    std::string name;
+    int count = 0;
+    float progress = 0;  // 0..1, of the one being made
+};
+
 // What levelling up a stat looks like (for the character screen).
 struct StatLevel {
     bool shown = false;     // the game shows this stat for players (not hidden or unused)
@@ -145,6 +177,9 @@ struct Inventory {
     // spend are in Player).
     std::array<StatLevel, kStatusNames.size()> stats{};
     float xp = 0, xpNext = 0;  // experience points, and what the next level needs
+    // Crafting tab (read only while it's visible).
+    std::vector<Recipe> recipes;
+    std::vector<CraftJob> craftQueue;
 };
 
 struct Snapshot {

@@ -71,10 +71,17 @@ struct Payload {
     EquipSlot slot;
 };
 
-enum class Tab { Items, Character };
+enum class Tab { Items, Character, Crafting };
+enum class RFilter;
+enum class RSort;
 
 struct {
     Tab tab = Tab::Items;
+    // Crafting tab
+    char recipeSearch[64] = "";
+    RFilter recipeFilter{};
+    RSort recipeSort{};
+    state::ItemId selectedRecipe, hoveredRecipe;
     std::array<float, state::kStatusNames.size()> levelFlash{};  // 1 right after a level-up, fades
     char search[64] = "";
     Filter filter = Filter::All;
@@ -575,6 +582,368 @@ void DrawCharacter(const state::Snapshot& s, ImVec2 a, ImVec2 b, float A, float 
     }
 }
 
+// --- Crafting page -------------------------------------------------------------------------
+
+using state::Recipe;
+
+enum class RFilter { All, CanMake, Weapons, Armor, Consumables, Structures, Other, Count };
+constexpr const char* kRFilterNames[] = {"All", "Can make", "Weapons", "Armour", "Use", "Structures", "Other"};
+
+bool Matches(const Recipe& r, RFilter f) {
+    switch (f) {
+    case RFilter::All: return true;
+    case RFilter::CanMake: return r.canMake > 0 && !r.needsStation;
+    case RFilter::Weapons: return r.type == ItemType::Weapon || r.type == ItemType::Ammo || r.type == ItemType::Attachment;
+    case RFilter::Armor: return r.type == ItemType::Equipment;
+    case RFilter::Consumables: return r.type == ItemType::Consumable;
+    case RFilter::Structures: return r.type == ItemType::Structure;
+    default:
+        return r.type == ItemType::Resource || r.type == ItemType::Skin || r.type == ItemType::Artifact;
+    }
+}
+
+enum class RSort { CanMake, Name, Type, Count };
+constexpr const char* kRSortNames[] = {"Can make", "Name", "Type"};
+
+const Recipe* FindRecipe(const state::Inventory& inv, state::ItemId id) {
+    for (const Recipe& r : inv.recipes)
+        if (r.id == id) return &r;
+    return nullptr;
+}
+
+void Craft(const Recipe& r, int count) {
+    if (count > 0) inventory::Request({inventory::Op::Craft, r.id, count});
+}
+
+// One recipe cell: icon (dimmed when the resources aren't there), how many you can make,
+// a station mark for recipes that can't be made here, and how many are queued.
+void RecipeSlot(ImDrawList* dl, ImVec2 a, ImVec2 b, const Recipe& r, bool hovered, bool selected, float A, float S) {
+    const fonts::Set& f = fonts::Get();
+    float rad = 8 * S;
+    bool can = r.canMake > 0 && !r.needsStation;
+    dl->AddRectFilled(a, b, Col(Mix(kPanel, can ? kXp : kWhite, can ? 0.1f : 0.03f), (hovered ? 0.95f : 0.8f) * A), rad);
+    if (hovered) dl->AddRectFilled(a, b, Col(kWhite, 0.06f * A), rad);
+    dl->AddRect(a, b, Col(can ? kXp : kWhite, (can ? (hovered ? 0.6f : 0.35f) : (hovered ? 0.2f : 0.07f)) * A), rad, 0, 1.0f * S);
+    if (selected) dl->AddRect(a, b, Col(kWhite, 0.85f * A), rad, 0, 2.0f * S);
+    float pad = (b.x - a.x) * 0.14f;
+    GameIcon(dl, r.icon, r.name, ImVec2(a.x + pad, a.y + pad * 0.8f), ImVec2(b.x - pad, b.y - pad * 1.2f),
+             Col(kWhite, (can ? 1.0f : 0.35f) * A), A);
+    if (r.needsStation)
+        Icon(dl, icons::kAnvil, ImVec2(b.x - 11 * S, a.y + 11 * S), 13 * S, Col(kWhite, 0.55f * A));
+    else if (r.canMake > 0) {
+        char q[16];
+        snprintf(q, sizeof(q), r.canMake >= 100 ? "99+" : "%d", r.canMake);
+        ImVec2 ts = f.label->CalcTextSizeA(f.label->FontSize, FLT_MAX, 0, q);
+        ShadowText(dl, f.label, ImVec2(b.x - 5 * S - ts.x, b.y - 4 * S - ts.y), Col(kGood, A), A, q);
+    }
+    if (r.queued > 0) {
+        char q[16];
+        snprintf(q, sizeof(q), "%d", r.queued);
+        ImVec2 c(a.x + 10 * S, a.y + 10 * S);
+        dl->AddCircleFilled(c, 7.5f * S, Col(kGold, 0.9f * A), 16);
+        ImVec2 ts = f.label->CalcTextSizeA(f.label->FontSize, FLT_MAX, 0, q);
+        dl->AddText(f.label, f.label->FontSize, ImVec2(std::round(c.x - ts.x / 2), std::round(c.y - ts.y / 2)), Col(kPanel, A), q);
+    }
+}
+
+void FormatDuration(char* out, size_t n, float seconds) {
+    if (seconds < 60) snprintf(out, n, "%.0fs", std::max(seconds, 0.0f));
+    else snprintf(out, n, "%dm %02ds", int(seconds) / 60, int(seconds) % 60);
+}
+
+// The recipe column: what it makes, what it needs against what you have, and craft buttons.
+void RecipeDetails(const Recipe* r, ImVec2 a, ImVec2 b, float A, float S) {
+    const fonts::Set& f = fonts::Get();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    dl->AddRectFilled(a, b, Col({0, 0, 0}, 0.22f * A), 12 * S);
+    const float pad = 16 * S, w = b.x - a.x - 2 * pad;
+    if (!r) {
+        const char* msg = "Point at a recipe to see it here";
+        ImVec2 ts = f.label->CalcTextSizeA(f.label->FontSize, FLT_MAX, 0, msg);
+        dl->AddText(f.label, f.label->FontSize, ImVec2(std::round((a.x + b.x - ts.x) / 2), a.y + 40 * S), Col(kWhite, 0.4f * A), msg);
+        return;
+    }
+    ImGui::PushID("recipe");
+    float x = a.x + pad, y = a.y + pad;
+    const float icon = 88 * S;
+    RecipeSlot(dl, ImVec2(x, y), ImVec2(x + icon, y + icon), *r, false, false, A, S);
+    float tx = x + icon + 14 * S;
+    ImGui::PushTextWrapPos(b.x - pad - ImGui::GetWindowPos().x);
+    ImGui::SetCursorScreenPos(ImVec2(tx, y + 4 * S));
+    ImGui::PushFont(f.heading);
+    ImGui::TextUnformatted(r->name.c_str());
+    ImGui::PopFont();
+    if (!r->category.empty()) {
+        ImGui::SetCursorScreenPos(ImVec2(tx, ImGui::GetCursorScreenPos().y + 2 * S));
+        ImGui::TextDisabled("%s", r->category.c_str());
+    }
+    ImGui::PopTextWrapPos();
+    if (r->craftTime > 0) {
+        char t[24];
+        FormatDuration(t, sizeof(t), r->craftTime);
+        float cy = ImGui::GetCursorScreenPos().y + 4 * S;
+        Icon(dl, icons::kClock, ImVec2(tx + 7 * S, cy + f.label->FontSize / 2), 13 * S, Col(kWhite, 0.55f * A));
+        dl->AddText(f.label, f.label->FontSize, ImVec2(tx + 20 * S, cy), Col(kWhite, 0.6f * A), t);
+    }
+    y += icon + 18 * S;
+
+    // Ingredients.
+    SectionLabel(dl, ImVec2(x, y), "Needs", A);
+    y += f.label->FontSize + 8 * S;
+    const float row = 34 * S;
+    for (const state::Ingredient& ing : r->ingredients) {
+        bool enough = ing.have >= ing.need;
+        ImVec2 ia(x, y), ib(x + 28 * S, y + 28 * S);
+        dl->AddRectFilled(ia, ib, Col(kPanel, 0.8f * A), 6 * S);
+        GameIcon(dl, ing.icon, ing.name, ImVec2(ia.x + 3 * S, ia.y + 3 * S), ImVec2(ib.x - 3 * S, ib.y - 3 * S), Col(kWhite, A), A);
+        char cnt[32];
+        snprintf(cnt, sizeof(cnt), "%d / %d", ing.have, ing.need);
+        ImVec2 cs = f.text->CalcTextSizeA(f.text->FontSize, FLT_MAX, 0, cnt);
+        float cy = y + 14 * S;
+        dl->AddText(f.text, f.text->FontSize, ImVec2(x + w - cs.x, cy - cs.y / 2), Col(enough ? kWhite : kDanger, (enough ? 0.85f : 1.0f) * A), cnt);
+        std::string name = ing.name;
+        float maxW = w - 40 * S - cs.x - 10 * S;
+        while (name.size() > 3 && f.text->CalcTextSizeA(f.text->FontSize, FLT_MAX, 0, name.c_str()).x > maxW)
+            name = name.substr(0, name.size() - 4) + "...";
+        dl->AddText(f.text, f.text->FontSize, ImVec2(x + 40 * S, cy - f.text->FontSize / 2), Col(kWhite, 0.9f * A), name.c_str());
+        y += row;
+    }
+    if (r->ingredients.empty()) {
+        dl->AddText(f.label, f.label->FontSize, ImVec2(x, y), Col(kWhite, 0.4f * A), "Nothing");
+        y += row;
+    }
+
+    if (!r->description.empty()) {
+        ImGui::PushTextWrapPos(b.x - pad - ImGui::GetWindowPos().x);
+        ImGui::PushFont(f.label);
+        ImGui::SetCursorScreenPos(ImVec2(x, y + 8 * S));
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1, 1, 1, 0.6f));
+        ImGui::TextUnformatted(r->description.c_str());
+        ImGui::PopStyleColor();
+        ImGui::PopFont();
+        ImGui::PopTextWrapPos();
+    }
+
+    // Craft buttons, from the bottom up.
+    float bh = ImGui::GetFontSize() + 14 * S;
+    if (r->needsStation) {
+        const char* msg = "Made at a crafting station";
+        ImVec2 ts = f.label->CalcTextSizeA(f.label->FontSize, FLT_MAX, 0, msg);
+        float my = b.y - pad - ts.y;
+        Icon(dl, icons::kAnvil, ImVec2(x + 8 * S, my + ts.y / 2), 15 * S, Col(kWhite, 0.6f * A));
+        dl->AddText(f.label, f.label->FontSize, ImVec2(x + 24 * S, my), Col(kWhite, 0.6f * A), msg);
+    } else {
+        bool can = r->canMake > 0;
+        char all[32];
+        snprintf(all, sizeof(all), "Craft all (%d)", std::min(r->canMake, 100));
+        float by = b.y - pad - 2 * bh - 6 * S;
+        ImGui::BeginDisabled(!can);
+        ImGui::SetCursorScreenPos(ImVec2(x, by));
+        if (ActionButton("Craft", true, w, S)) Craft(*r, 1);
+        float half = (w - 6 * S) / 2;
+        ImGui::SetCursorScreenPos(ImVec2(x, by + bh + 6 * S));
+        ImGui::BeginDisabled(r->canMake < 5);
+        if (ActionButton("Craft 5", false, half, S)) Craft(*r, 5);
+        ImGui::EndDisabled();
+        ImGui::SameLine(0, 6 * S);
+        if (ActionButton(all, false, half, S)) Craft(*r, std::min(r->canMake, 100));
+        ImGui::EndDisabled();
+        if (!can) {
+            const char* msg = "Not enough resources";
+            ImVec2 ts = f.label->CalcTextSizeA(f.label->FontSize, FLT_MAX, 0, msg);
+            dl->AddText(f.label, f.label->FontSize, ImVec2(x, by - ts.y - 8 * S), Col(kDanger, 0.9f * A), msg);
+        }
+    }
+    ImGui::PopID();
+}
+
+void DrawCrafting(const state::Snapshot& s, ImVec2 a, ImVec2 b, float detailsW, float colGap, float A, float S) {
+    const fonts::Set& f = fonts::Get();
+    const state::Inventory& inv = s.inventory;
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const float gap = 6 * S, cell = 62 * S, qCell = 56 * S;
+    const float qY = b.y - qCell, bodyBottom = qY - 22 * S - f.label->FontSize;
+    const float gx0 = a.x, gx1 = b.x - detailsW - colGap;
+    g.hoveredRecipe = {};
+
+    // --- Filters, search, sort --------------------------------------------------------------
+    float my = a.y;
+    ImGui::PushFont(f.label);
+    float cx = gx0;
+    for (int i = 0; i < int(RFilter::Count); ++i) {
+        float w = f.label->CalcTextSizeA(f.label->FontSize, FLT_MAX, 0, kRFilterNames[i]).x + 20 * S;
+        if (cx > gx0 && cx + w > gx1) {
+            cx = gx0;
+            my += 24 * S + 6 * S;
+        }
+        ImGui::SetCursorScreenPos(ImVec2(cx, my));
+        if (Chip(kRFilterNames[i], g.recipeFilter == RFilter(i), S)) g.recipeFilter = RFilter(i);
+        cx += w + 6 * S;
+    }
+    my += 24 * S + 10 * S;
+    ImGui::SetCursorScreenPos(ImVec2(gx0, my));
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 12 * S);
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(10 * S, 5 * S));
+    ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(0, 0, 0, 0.45f));
+    ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, ImVec4(0, 0, 0, 0.55f));
+    ImGui::PushStyleColor(ImGuiCol_FrameBgActive, ImVec4(0, 0, 0, 0.65f));
+    ImGui::PushStyleColor(ImGuiCol_PopupBg, ImVec4(kPanel.r, kPanel.g, kPanel.b, 0.97f));
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0.45f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0, 0, 0, 0.6f));
+    ImGui::PushStyleColor(ImGuiCol_Header, ImVec4(kXp.r, kXp.g, kXp.b, 0.3f));
+    ImGui::PushStyleColor(ImGuiCol_HeaderHovered, ImVec4(kXp.r, kXp.g, kXp.b, 0.45f));
+    float sortW = 120 * S;
+    ImGui::SetNextItemWidth(gx1 - gx0 - sortW - 8 * S);
+    ImGui::InputTextWithHint("##rsearch", "Search recipes", g.recipeSearch, sizeof(g.recipeSearch));
+    g_typing = ImGui::IsItemActive();
+    ImGui::SameLine(0, 8 * S);
+    ImGui::SetNextItemWidth(sortW);
+    if (ImGui::BeginCombo("##rsort", kRSortNames[int(g.recipeSort)])) {
+        for (int i = 0; i < int(RSort::Count); ++i)
+            if (ImGui::Selectable(kRSortNames[i], g.recipeSort == RSort(i))) g.recipeSort = RSort(i);
+        ImGui::EndCombo();
+    }
+    ImGui::PopStyleColor(8);
+    ImGui::PopStyleVar(2);
+    ImGui::PopFont();
+    my += ImGui::GetFrameHeight() + 12 * S;
+
+    std::vector<const Recipe*> shown;
+    std::string needle = Lower(g.recipeSearch);
+    for (const Recipe& r : inv.recipes) {
+        if (!Matches(r, g.recipeFilter)) continue;
+        if (!needle.empty() && Lower(r.name).find(needle) == std::string::npos && Lower(r.category).find(needle) == std::string::npos)
+            continue;
+        shown.push_back(&r);
+    }
+    auto byName = [](const Recipe* x, const Recipe* y) { return Lower(x->name) < Lower(y->name); };
+    switch (g.recipeSort) {
+    case RSort::CanMake:  // makeable here first, then the ones for a station, each by name
+        std::stable_sort(shown.begin(), shown.end(), [&](auto* x, auto* y) {
+            auto rank = [](const Recipe* r) { return r->needsStation ? 2 : r->canMake > 0 ? 0 : 1; };
+            return rank(x) != rank(y) ? rank(x) < rank(y) : byName(x, y);
+        });
+        break;
+    case RSort::Name: std::stable_sort(shown.begin(), shown.end(), byName); break;
+    case RSort::Type:
+        std::stable_sort(shown.begin(), shown.end(), [&](auto* x, auto* y) { return x->type != y->type ? x->type < y->type : byName(x, y); });
+        break;
+    default: break;
+    }
+
+    // --- The recipe grid ----------------------------------------------------------------------
+    {
+        const float gridW = gx1 - gx0 - 10 * S;
+        const int cols = std::max(3, int((gridW + gap) / (cell + gap)));
+        const float c = std::floor((gridW - (cols - 1) * gap) / cols);
+        ImGui::SetCursorScreenPos(ImVec2(gx0, my));
+        ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, 6 * S);
+        ImGui::PushStyleColor(ImGuiCol_ScrollbarBg, ImVec4(0, 0, 0, 0));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+        ImGui::BeginChild("##recipes", ImVec2(gx1 - gx0, std::max(c, bodyBottom - my)), ImGuiChildFlags_None, ImGuiWindowFlags_NoBackground);
+        ImDrawList* gdl = ImGui::GetWindowDrawList();
+        ImVec2 g0 = ImGui::GetCursorScreenPos();
+        int rows = (int(shown.size()) + cols - 1) / cols;
+        for (size_t i = 0; i < shown.size(); ++i) {
+            const Recipe& r = *shown[i];
+            int col = int(i) % cols, rowI = int(i) / cols;
+            ImVec2 ca(g0.x + col * (c + gap), g0.y + rowI * (c + gap)), cb(ca.x + c, ca.y + c);
+            ImGui::PushID(int(i));
+            ImGui::SetCursorScreenPos(ca);
+            ImGui::InvisibleButton("recipe", ImVec2(c, c), ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
+            bool hovered = ImGui::IsItemHovered();
+            if (hovered) g.hoveredRecipe = r.id;
+            if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) g.selectedRecipe = r.id;
+            bool can = r.canMake > 0 && !r.needsStation;
+            if (hovered && can && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) Craft(r, 1);
+            ImGui::PushStyleColor(ImGuiCol_PopupBg, ImVec4(kPanel.r, kPanel.g, kPanel.b, 0.97f));
+            if (ImGui::BeginPopupContextItem("ctx")) {
+                g.selectedRecipe = r.id;
+                if (ImGui::MenuItem("Craft", nullptr, false, can)) Craft(r, 1);
+                if (ImGui::MenuItem("Craft 5", nullptr, false, can && r.canMake >= 5)) Craft(r, 5);
+                char all[32];
+                snprintf(all, sizeof(all), "Craft all (%d)", std::min(r.canMake, 100));
+                if (ImGui::MenuItem(all, nullptr, false, can)) Craft(r, std::min(r.canMake, 100));
+                ImGui::EndPopup();
+            }
+            ImGui::PopStyleColor();
+            RecipeSlot(gdl, ca, cb, r, hovered, g.selectedRecipe == r.id, A, S);
+            ImGui::PopID();
+        }
+        if (shown.empty()) {
+            const char* msg = inv.recipes.empty() ? "No recipes learned" : "Nothing matches";
+            ImVec2 ts = f.label->CalcTextSizeA(f.label->FontSize, FLT_MAX, 0, msg);
+            gdl->AddText(f.label, f.label->FontSize, ImVec2(g0.x + (gridW - ts.x) / 2, g0.y + 30 * S), Col(kWhite, 0.4f * A), msg);
+        }
+        ImGui::SetCursorScreenPos(g0);
+        ImGui::Dummy(ImVec2(gridW, std::max(1.0f, rows * (c + gap))));
+        ImGui::EndChild();
+        ImGui::PopStyleVar(2);
+        ImGui::PopStyleColor();
+    }
+
+    // --- Right: the recipe under the cursor, else the selected one ---------------------------
+    {
+        const Recipe* r = FindRecipe(inv, g.hoveredRecipe);
+        if (!r) r = FindRecipe(inv, g.selectedRecipe);
+        RecipeDetails(r, ImVec2(b.x - detailsW, a.y), ImVec2(b.x, bodyBottom), A, S);
+    }
+
+    // --- Bottom: the craft queue --------------------------------------------------------------
+    {
+        float lineY = qY - 14 * S - f.label->FontSize;
+        dl->AddLine(ImVec2(a.x, lineY), ImVec2(b.x, lineY), Col(kWhite, 0.07f * A), 1.0f * S);
+        float ly = qY - f.label->FontSize - 6 * S;
+        SectionLabel(dl, ImVec2(a.x, ly), "Crafting", A);
+        if (inv.craftQueue.empty()) {
+            const char* msg = "Nothing in the queue. Double-click a recipe to craft one.";
+            dl->AddText(f.label, f.label->FontSize, ImVec2(a.x, qY + (qCell - f.label->FontSize) / 2), Col(kWhite, 0.35f * A), msg);
+        }
+        float qx = a.x;
+        for (size_t i = 0; i < inv.craftQueue.size() && i < 14; ++i) {
+            const state::CraftJob& job = inv.craftQueue[i];
+            ImVec2 ja(qx, qY), jb(qx + qCell, qY + qCell);
+            dl->AddRectFilled(ja, jb, Col(Mix(kPanel, kXp, i == 0 ? 0.14f : 0.04f), 0.85f * A), 8 * S);
+            dl->AddRect(ja, jb, Col(i == 0 ? kXp : kWhite, (i == 0 ? 0.6f : 0.08f) * A), 8 * S, 0, 1.0f * S);
+            float p = qCell * 0.14f;
+            GameIcon(dl, job.icon, job.name, ImVec2(ja.x + p, ja.y + p * 0.8f), ImVec2(jb.x - p, jb.y - p * 1.2f), Col(kWhite, A), A);
+            char q[16];
+            snprintf(q, sizeof(q), "%d", job.count);
+            ImVec2 ts = f.label->CalcTextSizeA(f.label->FontSize, FLT_MAX, 0, q);
+            ShadowText(dl, f.label, ImVec2(jb.x - 5 * S - ts.x, jb.y - 4 * S - ts.y), Col(kWhite, 0.95f * A), A, q);
+            if (i == 0) SlotBar(dl, ja, jb, jb.y - 7 * S, job.progress, kXp, A, S);
+            qx += qCell + 8 * S;
+        }
+        if (!inv.craftQueue.empty()) {  // what's being made, and how long it has left
+            const state::CraftJob& job = inv.craftQueue.front();
+            char line[160];
+            const Recipe* r = FindRecipe(inv, job.id);
+            if (r && r->craftTime > 0) {
+                char t[24];
+                FormatDuration(t, sizeof(t), r->craftTime * (1 - job.progress));
+                snprintf(line, sizeof(line), "%s  \xC2\xB7  %.0f%%  \xC2\xB7  %s left", job.name.c_str(), job.progress * 100, t);
+            } else {
+                snprintf(line, sizeof(line), "%s  \xC2\xB7  %.0f%%", job.name.c_str(), job.progress * 100);
+            }
+            float lx = a.x + f.label->CalcTextSizeA(f.label->FontSize, FLT_MAX, 0, "Crafting").x + 14 * S;
+            dl->AddText(f.label, f.label->FontSize, ImVec2(lx, ly), Col(kWhite, 0.75f * A), line);
+        }
+
+        // Right end: cancel everything, and the game's own screen as a fallback.
+        ImGui::PushFont(f.label);
+        float bw1 = f.label->CalcTextSizeA(f.label->FontSize, FLT_MAX, 0, "Game's screen").x + f.label->FontSize * 1.5f;
+        float chipH = std::round(f.label->FontSize + 11 * S), cy = qY + (qCell - chipH) / 2;
+        ImGui::SetCursorScreenPos(ImVec2(b.x - bw1, cy));
+        if (Chip("Game's screen", false, S)) inventory::ShowGameScreen(true);
+        if (!inv.craftQueue.empty()) {
+            float bw2 = f.label->CalcTextSizeA(f.label->FontSize, FLT_MAX, 0, "Cancel all").x + f.label->FontSize * 1.5f;
+            ImGui::SetCursorScreenPos(ImVec2(b.x - bw1 - 8 * S - bw2, cy));
+            if (Chip("Cancel all", false, S)) inventory::Request({inventory::Op::ClearQueue, {}, -1});
+        }
+        ImGui::PopFont();
+    }
+}
+
 }  // namespace
 
 void Draw(const state::Snapshot& s) {
@@ -584,6 +953,7 @@ void Draw(const state::Snapshot& s) {
     g.alpha = open && !inv.gameScreen ? Approach(g.alpha, 1.0f, 14.0f, dt) : 0.0f;
     g_active = open;
     g_typing = g_overItem = g_captureAll = false;
+    inventory::SetCraftingVisible(open && !inv.gameScreen && g.tab == Tab::Crafting);
     if (!open) return;
     const float S = fonts::Get().scale;
     const fonts::Set& f = fonts::Get();
@@ -596,7 +966,7 @@ void Draw(const state::Snapshot& s) {
     if (inv.gameScreen) {
         ImGui::PushFont(f.label);
         float w = f.label->CalcTextSizeA(f.label->FontSize, FLT_MAX, 0, "Inventory").x +
-                  f.label->CalcTextSizeA(f.label->FontSize, FLT_MAX, 0, "Crafting").x + 40 * S + 6 * S;
+                  f.label->CalcTextSizeA(f.label->FontSize, FLT_MAX, 0, "Game's").x + 40 * S + 6 * S;
         ImVec2 size(w + 16 * S, 24 * S + 16 * S), pos(screen.x - size.x - 30 * S, screen.y - size.y - 30 * S);
         ImGui::SetNextWindowPos(pos);
         ImGui::SetNextWindowSize(size);
@@ -608,7 +978,7 @@ void Draw(const state::Snapshot& s) {
             dl->AddRectFilled(pos, ImVec2(pos.x + size.x, pos.y + size.y), Col(kPanel, 0.9f), size.y / 2);
             if (Chip("Inventory", false, S)) inventory::ShowGameScreen(false);
             ImGui::SameLine(0, 6 * S);
-            Chip("Crafting", true, S);
+            Chip("Game's", true, S);
         }
         ImGui::End();
         ImGui::PopStyleVar(2);
@@ -652,7 +1022,7 @@ void Draw(const state::Snapshot& s) {
     // --- Header: title, the inventory/crafting switch, item count and weight -------------
     {
         const float headH = 32 * S, chipH = std::round(f.text->FontSize + 11 * S);
-        const char* title = g.tab == Tab::Character ? "Character" : "Inventory";
+        const char* title = g.tab == Tab::Character ? "Character" : g.tab == Tab::Crafting ? "Crafting" : "Inventory";
         dl->AddText(f.title, f.title->FontSize, ImVec2(x0, std::round(y + (headH - f.title->FontSize) / 2)),
                     Col(kWhite, A), title);
         // Tabs start at a fixed place, so they don't move when the title changes.
@@ -667,7 +1037,7 @@ void Draw(const state::Snapshot& s) {
             dl->AddCircleFilled(tr, 4.5f * S, Col(kGold, (0.7f + 0.3f * Pulse(3)) * A), 16);
         }
         ImGui::SameLine(0, 8 * S);
-        if (Chip("Crafting", false, S, f.text)) inventory::ShowGameScreen(true);  // the game's, for now
+        if (Chip("Crafting", g.tab == Tab::Crafting, S, f.text)) g.tab = Tab::Crafting;
 
         float cur = s.player.current[kWeightStat], max = s.player.max[kWeightStat];
         float frac = max > 0 ? std::clamp(cur / max, 0.0f, 1.0f) : 0.0f;
@@ -694,6 +1064,8 @@ void Draw(const state::Snapshot& s) {
     const float bodyTop = y;
     if (g.tab == Tab::Character) {
         DrawCharacter(s, ImVec2(x0, bodyTop), ImVec2(right, p1.y - pad), A, S);
+    } else if (g.tab == Tab::Crafting) {
+        DrawCrafting(s, ImVec2(x0, bodyTop), ImVec2(right, p1.y - pad), 340 * S, colGap, A, S);
     } else {
         const float hotY = p1.y - pad - hotCell;
         const float bodyBottom = hotY - 22 * S - f.label->FontSize;
@@ -902,6 +1274,8 @@ void Draw(const state::Snapshot& s) {
 bool Active() { return g_active; }
 
 void ShowCharacter() { g.tab = Tab::Character; }
+
+void ShowCrafting() { g.tab = Tab::Crafting; }
 
 bool WantsMouse(float x, float y) {
     if (!g_active) return false;

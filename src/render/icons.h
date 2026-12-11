@@ -24,6 +24,8 @@ inline constexpr char kBone[] = "\xEE\x8D\x98";         // U+E358 bone
 inline constexpr char kFootprints[] = "\xEE\x8E\xB9";   // U+E3B9 footprints
 inline constexpr char kShield[] = "\xEE\x85\x98";       // U+E158 shield
 inline constexpr char kHammer[] = "\xEE\x83\xAC";       // U+E0EC hammer
+inline constexpr char kClock[] = "\xEE\x82\x87";        // U+E087 clock
+inline constexpr char kAnvil[] = "\xEE\x96\x80";        // U+E580 anvil
 inline constexpr char kPlus[] = "\xEE\x84\xBD";         // U+E13D plus
 inline constexpr char kStar[] = "\xEE\x85\xB6";         // U+E176 star
 

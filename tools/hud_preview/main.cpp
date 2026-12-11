@@ -5,6 +5,7 @@
 //   hud_preview.exe <background.png> <out.png> inventory [<mouse x> <mouse y> [<drag to x> <drag to y>]]
 //                                                                               (the inventory screen)
 //   hud_preview.exe <background.png> <out.png> character [<mouse x> <mouse y>]   (its Character tab)
+//   hud_preview.exe <background.png> <out.png> crafting [<mouse x> <mouse y>]    (its Crafting tab)
 
 #include <d3d11.h>
 #include <wincodec.h>
@@ -89,8 +90,48 @@ af::state::Snapshot MakeScenario(const std::string& name) {
         in.started = started++;
         p.itemLog.push_back(in);
     }
-    if (name == "inventory" || name == "character") {
+    if (name == "inventory" || name == "character" || name == "crafting") {
         auto& inv = s.inventory;
+        // Recipes: {name, category, type, seconds, can make, station, queued, {ingredient, need, have}...}
+        using RT = af::state::ItemType;
+        struct R {
+            const char* name; const char* cat; RT type; float t; int make; bool station; int queued;
+            std::vector<std::tuple<const char*, int, int>> ing;
+        };
+        std::vector<R> recipes = {
+            {"Wooden Club", "Weapon", RT::Weapon, 6, 4, false, 2, {{"Wood", 8, 34}, {"Fiber", 4, 61}}},
+            {"Stone Pick", "Tool", RT::Weapon, 8, 2, false, 0, {{"Wood", 1, 34}, {"Stone", 1, 2}, {"Thatch", 10, 26}}},
+            {"Torch", "Tool", RT::Weapon, 4, 3, false, 0, {{"Stone", 1, 2}, {"Fiber", 3, 61}, {"Wood", 3, 34}}},
+            {"Cloth Shirt", "Armour", RT::Equipment, 12, 1, false, 0, {{"Fiber", 40, 61}}},
+            {"Cloth Pants", "Armour", RT::Equipment, 12, 0, false, 0, {{"Fiber", 50, 61}, {"Hide", 5, 0}}},
+            {"Hide Boots", "Armour", RT::Equipment, 15, 0, false, 0, {{"Hide", 12, 0}, {"Fiber", 6, 61}}},
+            {"Bandage", "Consumable", RT::Consumable, 3, 6, false, 0, {{"Fiber", 10, 61}}},
+            {"Waterskin", "Consumable", RT::Consumable, 10, 0, false, 0, {{"Hide", 4, 0}, {"Fiber", 12, 61}}},
+            {"Campfire", "Structure", RT::Structure, 5, 1, false, 0, {{"Thatch", 12, 26}, {"Flint", 1, 9}, {"Stone", 16, 2}}},
+            {"Storage Box", "Structure", RT::Structure, 20, 0, false, 0, {{"Wood", 25, 34}, {"Thatch", 20, 26}, {"Fiber", 10, 61}}},
+            {"Wooden Wall", "Structure", RT::Structure, 15, 1, false, 0, {{"Wood", 30, 34}, {"Thatch", 5, 26}}},
+            {"Smithy", "Structure", RT::Structure, 30, 0, false, 0, {{"Stone", 50, 2}, {"Wood", 40, 34}, {"Hide", 20, 0}}},
+            {"Iron Ingot", "Resource", RT::Resource, 20, 0, true, 0, {{"Metal", 2, 0}}},
+            {"Pistol", "Weapon", RT::Weapon, 40, 0, true, 0, {{"Iron Ingot", 30, 0}, {"Wood", 6, 34}, {"Hide", 10, 0}}},
+            {"Spyglass", "Tool", RT::Weapon, 10, 1, false, 0, {{"Wood", 5, 34}, {"Stone", 1, 2}, {"Fiber", 5, 61}}},
+        };
+        uint32_t rid = 500;
+        for (const R& r : recipes) {
+            af::state::Recipe rec;
+            rec.id = {rid++, 7};
+            rec.name = r.name;
+            rec.category = r.cat;
+            rec.type = r.type;
+            rec.craftTime = r.t;
+            rec.canMake = r.make;
+            rec.needsStation = r.station;
+            rec.queued = r.queued;
+            rec.description = "A sample recipe for the preview, with a line of description that wraps.";
+            for (auto [n, need, have] : r.ing) rec.ingredients.push_back({nullptr, n, need, have});
+            inv.recipes.push_back(rec);
+        }
+        inv.craftQueue.push_back({{500, 7}, nullptr, "Wooden Club", 2, 0.62f});
+        inv.craftQueue.push_back({{506, 7}, nullptr, "Bandage", 3, 0});
         inv.open = inv.ours = true;
         inv.maxItems = 300;
         s.showHud = false;
@@ -291,6 +332,7 @@ int wmain(int argc, wchar_t** argv) {
 
     af::state::Snapshot snap = MakeScenario(scenario);
     if (scenario == "character") af::inventory_screen::ShowCharacter();
+    if (scenario == "crafting") af::inventory_screen::ShowCrafting();
     // Start from full values so the bars animate down like real damage, then settle.
     af::state::Snapshot start = snap;
     for (size_t i = 0; i < 2; ++i) start.player.current[i] = start.player.max[i];
