@@ -137,6 +137,17 @@ void SlotBar(ImDrawList* dl, ImVec2 a, ImVec2 b, float y, float frac, Rgb color,
     if (frac > 0.005f) dl->AddRectFilled(p, ImVec2(p.x + std::max(bh, bw * frac), p.y + bh), Col(color, 0.95f * A), bh / 2);
 }
 
+// A round number badge in a slot's top-left corner, sized to its text.
+void Badge(ImDrawList* dl, ImVec2 corner, const char* text, Rgb color, float alpha, float A, float S) {
+    ImFont* font = ScreenFonts().label;
+    float size = font->FontSize * 0.85f;  // a touch smaller than labels: it sits on the icon
+    ImVec2 ts = font->CalcTextSizeA(size, FLT_MAX, 0, text);
+    float r = std::max(ts.x, ts.y * 0.8f) / 2 + 3 * S;
+    ImVec2 c(corner.x + r + 2 * S, corner.y + r + 2 * S);
+    dl->AddCircleFilled(c, r, Col(color, alpha), 20);
+    dl->AddText(font, size, ImVec2(std::round(c.x - ts.x / 2), std::round(c.y - ts.y / 2)), Col(kPanel, A), text);
+}
+
 // One item slot: icon, quantity, hotbar key, durability and spoil bars, quality edge.
 void ItemSlot(ImDrawList* dl, ImVec2 a, ImVec2 b, const InventoryItem& it, bool hovered, bool selected, float A, float S,
               bool showHotkey = true) {
@@ -165,11 +176,7 @@ void ItemSlot(ImDrawList* dl, ImVec2 a, ImVec2 b, const InventoryItem& it, bool 
     if (showHotkey && it.hotbarSlot >= 0) {
         char k[4];
         snprintf(k, sizeof(k), "%d", (it.hotbarSlot + 1) % 10);
-        ImVec2 c(a.x + 10 * S, a.y + 10 * S);
-        dl->AddCircleFilled(c, 7.5f * S, Col(kXp, 0.85f * A), 16);
-        ImVec2 ts = f.label->CalcTextSizeA(f.label->FontSize, FLT_MAX, 0, k);
-        dl->AddText(f.label, f.label->FontSize, ImVec2(std::round(c.x - ts.x / 2), std::round(c.y - ts.y / 2)),
-                    Col(kPanel, A), k);
+        Badge(dl, a, k, kXp, 0.85f * A, A, S);
     }
     float barY = b.y - 7 * S;
     if (it.durability >= 0) {
@@ -530,7 +537,8 @@ void DrawCharacter(const state::Snapshot& s, ImVec2 a, ImVec2 b, float A, float 
         Icon(dl, cold ? icons::kThermoCold : hot ? icons::kThermoHot : icons::kThermometer,
              ImVec2(x + 8 * S, y + f.label->FontSize / 2), 16 * S, Col(tc, 0.9f * A));
         dl->AddText(f.label, f.label->FontSize, ImVec2(x + 24 * S, y), Col(kWhite, 0.75f * A), "Temperature");
-        dl->AddText(f.label, f.label->FontSize, ImVec2(x + 120 * S, y), Col(tc, A), temp);
+        float lw = f.label->CalcTextSizeA(f.label->FontSize, FLT_MAX, 0, "Temperature").x;
+        dl->AddText(f.label, f.label->FontSize, ImVec2(x + 24 * S + lw + 12 * S, y), Col(tc, A), temp);
     }
 
     // --- Right: the stats, one row each, with what the next point adds -----------------------
@@ -653,10 +661,7 @@ void RecipeSlot(ImDrawList* dl, ImVec2 a, ImVec2 b, const Recipe& r, bool hovere
     if (r.queued > 0) {
         char q[16];
         snprintf(q, sizeof(q), "%d", r.queued);
-        ImVec2 c(a.x + 10 * S, a.y + 10 * S);
-        dl->AddCircleFilled(c, 7.5f * S, Col(kGold, 0.9f * A), 16);
-        ImVec2 ts = f.label->CalcTextSizeA(f.label->FontSize, FLT_MAX, 0, q);
-        dl->AddText(f.label, f.label->FontSize, ImVec2(std::round(c.x - ts.x / 2), std::round(c.y - ts.y / 2)), Col(kPanel, A), q);
+        Badge(dl, a, q, kGold, 0.9f * A, A, S);
     }
 }
 
@@ -785,7 +790,7 @@ void DrawCrafting(const state::Snapshot& s, ImVec2 a, ImVec2 b, float detailsW, 
     ImGui::PushFont(f.label);
     float cx = gx0;
     for (int i = 0; i < int(RFilter::Count); ++i) {
-        float w = f.label->CalcTextSizeA(f.label->FontSize, FLT_MAX, 0, kRFilterNames[i]).x + 20 * S;
+        float w = f.label->CalcTextSizeA(f.label->FontSize, FLT_MAX, 0, kRFilterNames[i]).x + std::round(f.label->FontSize * 1.5f);  // Chip's width
         if (cx > gx0 && cx + w > gx1) {
             cx = gx0;
             my += std::round(f.label->FontSize + 11 * S) + 6 * S;
@@ -1129,7 +1134,7 @@ void Draw(const state::Snapshot& s) {
             ImGui::PushFont(f.label);
             float cx = gx0;
             for (int i = 0; i < int(Filter::Count); ++i) {
-                float w = f.label->CalcTextSizeA(f.label->FontSize, FLT_MAX, 0, kFilterNames[i]).x + 20 * S;
+                float w = f.label->CalcTextSizeA(f.label->FontSize, FLT_MAX, 0, kFilterNames[i]).x + std::round(f.label->FontSize * 1.5f);  // Chip's width
                 if (cx > gx0 && cx + w > gx1) {  // wrap
                     cx = gx0;
                     my += std::round(f.label->FontSize + 11 * S) + 6 * S;

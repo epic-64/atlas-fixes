@@ -2,9 +2,12 @@
 
 #include <windows.h>
 
+#include <cstdint>
+#include <cstdio>
 #include <filesystem>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 #include <imgui.h>
 
@@ -58,6 +61,37 @@ bool LucideData(void* dllModule, void*& data, int& size) {
     data = h ? LockResource(h) : nullptr;
     size = res ? int(SizeofResource(mod, res)) : 0;
     return data && size > 0;
+}
+
+// ImGui sizes a font by its line height (ascender to descender), not by its em size, which
+// is what "font size" means everywhere else (Windows, CSS). For Segoe UI the line height is
+// 1.33 em, so an ImGui "17 px" font is a 12.8 px font. This reads the ratio from the font
+// file (hhea ascender and descender over the head table's units per em).
+float LineHeightPerEm(const std::string& path) {
+    float ratio = 1.0f;  // ImGui's built-in font: close enough
+    FILE* file = nullptr;
+    if (path.empty() || fopen_s(&file, path.c_str(), "rb") != 0 || !file) return ratio;
+    std::vector<uint8_t> d(4096);  // the table directory and both tables sit near the start
+    d.resize(fread(d.data(), 1, d.size(), file));
+    auto u16 = [&](size_t o) { return o + 2 <= d.size() ? uint32_t(d[o] << 8 | d[o + 1]) : 0u; };
+    auto u32 = [&](size_t o) { return o + 4 <= d.size() ? (u16(o) << 16) | u16(o + 2) : 0u; };
+    uint32_t head = 0, hhea = 0;
+    for (uint32_t i = 0, n = u16(4); i < n; ++i) {
+        size_t rec = 12 + 16 * size_t(i);
+        uint32_t tag = u32(rec), offset = u32(rec + 8);
+        if (tag == 0x68656164) head = offset;  // 'head'
+        if (tag == 0x68686561) hhea = offset;  // 'hhea'
+    }
+    if (head && hhea) {  // the tables may lie past what we read: read them where they are
+        uint8_t h[20] = {}, a[8] = {};
+        bool ok = fseek(file, long(head), SEEK_SET) == 0 && fread(h, 1, sizeof(h), file) == sizeof(h) &&
+                  fseek(file, long(hhea), SEEK_SET) == 0 && fread(a, 1, sizeof(a), file) == sizeof(a);
+        int upem = h[18] << 8 | h[19];
+        int ascender = int16_t(a[4] << 8 | a[5]), descender = int16_t(a[6] << 8 | a[7]);
+        if (ok && upem > 0 && ascender - descender > 0) ratio = float(ascender - descender) / float(upem);
+    }
+    fclose(file);
+    return ratio;
 }
 
 ImFont* AddText(ImFontAtlas* atlas, const std::string& path, float px) {
@@ -136,11 +170,14 @@ void Build(void* dllModule, float scale) {
     g_set.promptKey = AddText(atlas, semibold, 15.0f * scale);
     g_set.title = AddText(atlas, semibold, 26.0f * scale);
     g_set.heading = AddText(atlas, semibold, 21.0f * scale);
-    g_set.screenText = AddText(atlas, semibold, 20.0f * scale);
-    if (haveIcons) AddIcons(atlas, lucide, lucideSize, 19.0f * scale, true);
-    g_set.screenLabel = AddText(atlas, semibold, 17.0f * scale);
-    g_set.screenTitle = AddText(atlas, semibold, 30.0f * scale);
-    g_set.screenHeading = AddText(atlas, semibold, 24.0f * scale);
+    // The screens' sizes are real font sizes (em, as in Windows or CSS), converted.
+    const float em = LineHeightPerEm(semibold) * scale;
+    g_set.screenText = AddText(atlas, semibold, 18.0f * em);
+    if (haveIcons) AddIcons(atlas, lucide, lucideSize, 17.0f * em, true);
+    g_set.screenLabel = AddText(atlas, semibold, 16.0f * em);
+    g_set.screenTitle = AddText(atlas, semibold, 28.0f * em);
+    g_set.screenHeading = AddText(atlas, semibold, 22.0f * em);
+    log::Info("screen fonts: line height {:.2f} em", em / scale);
     if (haveIcons) {
         AddIcons(atlas, lucide, lucideSize, 28.0f * scale, false);  // drawn at <= 28 px
         g_set.icons = atlas->Fonts.back();
