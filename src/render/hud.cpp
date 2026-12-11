@@ -6,6 +6,7 @@
 #include <cfloat>
 #include <cmath>
 #include <cstdio>
+#include <functional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -105,7 +106,10 @@ struct {
     std::array<Presence, state::kHotbarSlots> equipped;
     std::unordered_map<std::string, float> buffAge;  // seconds each shown buff has been up
     std::unordered_map<double, float> noticeAge;     // per item-log entry (keyed by its start time)
+    std::array<Presence, 4> vitaminFlag;             // single-row layout: flagged vitamins
 } g;
+
+Layout g_layout = Layout::Classic;
 
 float Frac(const state::Player& p, int i) {
     float max = p.max[i];
@@ -434,7 +438,195 @@ void DrawItemLog(ImDrawList* dl, const state::Player& p, float A, float S, ImVec
     }
 }
 
+// --- Single-row layout: everything about you in one capsule along the bottom centre -----
+//
+//   23 | ♥ ━━━━━ 84  ⚡ ━━━ | (🍗) (💧) | B ━ | ❄ 💧64% ⚔
+//
+// Groups appear only when they have something in them; every item's width follows its
+// fade so the row re-centres smoothly. XP is a hairline along the capsule's bottom edge.
+void DrawSingleRow(ImDrawList* dl, const state::Player& p, float A, float S, ImVec2 screen, float dt) {
+    const fonts::Set& f = fonts::Get();
+    using SS = state::StatusState;
+    struct Item {
+        int group;
+        float w, alpha;
+        std::function<void(float x, float cy, float a)> draw;
+    };
+    std::vector<Item> items;
+    const float iconS = 18 * S;
+
+    // Group 0: level and vitals.
+    {
+        char lv[16];
+        snprintf(lv, sizeof(lv), "%d", p.level);
+        std::string level = lv;
+        ImVec2 ts = f.label->CalcTextSizeA(f.label->FontSize, FLT_MAX, 0, lv);
+        items.push_back({0, ts.x, 1, [=, &f](float x, float cy, float a) {
+                             ShadowText(dl, f.label, ImVec2(x, cy - ts.y / 2), Col(kXp, 0.95f * a), a, level.c_str());
+                         }});
+    }
+    float health = Frac(p, Health), stamina = Frac(p, Stamina);
+    {
+        const float bw = 140 * S, bh = 8 * S;
+        char hp[16];
+        snprintf(hp, sizeof(hp), "%.0f", std::ceil(p.current[Health]));
+        std::string hpText = hp;
+        ImVec2 ts = f.text->CalcTextSizeA(f.text->FontSize, FLT_MAX, 0, hp);
+        items.push_back({0, iconS + 6 * S + bw + 6 * S + ts.x, 1, [=, &f](float x, float cy, float a) {
+                             float ia = a;
+                             if (health < 0.3f) ia *= 0.6f + 0.4f * Pulse(health < 0.15f ? 9.0f : 5.0f);
+                             Icon(dl, icons::kHeart, ImVec2(x + iconS / 2, cy), iconS, Col(Mix(kHealth, kWhite, 0.25f), ia));
+                             Bar(dl, ImVec2(x + iconS + 6 * S, cy - bh / 2), ImVec2(bw, bh), g.health, kHealth, a);
+                             ShadowText(dl, f.text, ImVec2(x + iconS + 6 * S + bw + 6 * S, cy - ts.y / 2),
+                                        Col(kWhite, 0.92f * a), a, hpText.c_str());
+                         }});
+    }
+    {
+        const float bw = 90 * S, bh = 6 * S;
+        Rgb c = stamina < 0.2f ? Mix(kStamina, kDanger, Pulse(6)) : kStamina;
+        items.push_back({0, iconS + 6 * S + bw, std::max(g.staminaFade.alpha, 0.0f), [=](float x, float cy, float a) {
+                             Icon(dl, icons::kZap, ImVec2(x + iconS / 2, cy), iconS, Col(Mix(c, kWhite, 0.3f), a));
+                             Bar(dl, ImVec2(x + iconS + 6 * S, cy - bh / 2), ImVec2(bw, bh), g.stamina, c, a);
+                         }});
+    }
+
+    // Group 1: needs, as small rings, only when actionable.
+    {
+        Need needs[] = {
+            DepletingNeed(icons::kDrumstick, Frac(p, Food), kFood),
+            DepletingNeed(icons::kDroplet, Frac(p, Water), kWater),
+            WeightNeed(Frac(p, Weight)),
+            DepletingNeed(icons::kWind, Frac(p, Oxygen), kOxygen),
+            {icons::kMoon, Frac(p, Torpidity), kTorpor, 1, 1},
+        };
+        const Presence* pres[] = {&g.food, &g.water, &g.weight, &g.oxygen, &g.torpor};
+        bool hurting[] = {p.In(SS::Starvation), p.In(SS::Dehydration), p.In(SS::Encumbered), p.In(SS::Suffocation), false};
+        const float r = 13 * S;
+        for (int i = 0; i < 5; ++i) {
+            Need n = needs[i];
+            bool hurt = hurting[i];
+            items.push_back({1, 2 * r, pres[i]->alpha, [=](float x, float cy, float a) {
+                                 float na = a * (0.6f + 0.4f * n.emphasis);
+                                 Ring(dl, ImVec2(x + r, cy), r, n.frac, n.glyph, n.color, na, S * 0.7f);
+                                 if (hurt) {
+                                     float pulse = Pulse(6);
+                                     dl->AddCircle(ImVec2(x + r, cy), r + (2.5f + 1.5f * pulse) * S,
+                                                   Col(kDanger, a * (0.45f + 0.55f * pulse)), 32, 2.0f * S);
+                                 }
+                             }});
+        }
+    }
+
+    // Group 2: vitamins, only the flagged ones: letter and a short bar.
+    for (int v = 0; v < 4; ++v) {
+        bool lowest = p.In(state::VitaminState(v, 0)), low = p.In(state::VitaminState(v, 1));
+        bool high = p.In(state::VitaminState(v, 2)), highest = p.In(state::VitaminState(v, 3));
+        g.vitaminFlag[v].Update(lowest || low || high || highest, dt);
+        Rgb c = lowest || highest ? kDanger : Mix(kVitamin[v], kWarn, 0.7f);
+        float pulse = lowest || highest ? 0.75f + 0.25f * Pulse(5) : 1.0f;
+        float frac = Frac(p, VitaminA + v);
+        const char* letter = kVitaminLetters[v];
+        const float bw = 34 * S, bh = 5 * S, lw = 12 * S;
+        items.push_back({2, lw + bw, g.vitaminFlag[v].alpha, [=, &f](float x, float cy, float a) {
+                             a *= pulse;
+                             ImVec2 ts = f.label->CalcTextSizeA(f.label->FontSize, FLT_MAX, 0, letter);
+                             ShadowText(dl, f.label, ImVec2(x, cy - ts.y / 2), Col(Mix(c, kWhite, 0.4f), a), a, letter);
+                             ImVec2 b0(x + lw, std::round(cy - bh / 2)), b1(x + lw + bw, b0.y + bh);
+                             dl->AddRectFilled(b0, b1, Col({0, 0, 0}, 0.45f * a), bh / 2);
+                             if (frac > 0.002f)
+                                 dl->AddRectFilled(b0, ImVec2(b0.x + std::max(bh, bw * frac), b1.y), Col(c, a), bh / 2);
+                         }});
+    }
+
+    // Group 3: statuses, as bare icons (with a short label for wet and level-ups).
+    {
+        bool freezing = p.In(SS::Hypothermia), overheating = p.In(SS::Hyperthermia);
+        char levelLabel[16] = "", wetLabel[16];
+        if (p.levelUpsAvailable > 1) snprintf(levelLabel, sizeof(levelLabel), "\xC3\x97%d", p.levelUpsAvailable);
+        snprintf(wetLabel, sizeof(wetLabel), "%.0f%%", std::clamp(p.wetness, 0.0f, 1.0f) * 100);
+        struct St {
+            Presence& anim;
+            bool active;
+            const char* glyph;
+            std::string label;
+            Rgb color;
+            bool severe;
+        } sts[] = {
+            {g.levelUp, p.levelUpsAvailable > 0, icons::kSparkles, levelLabel, kGold, false},
+            {g.freezing, freezing, icons::kSnowflake, "", kCold, true},
+            {g.cold, p.In(SS::Cold) && !freezing, icons::kThermoCold, "", kCold, false},
+            {g.overheating, overheating, icons::kFlame, "", kHot, true},
+            {g.hot, p.In(SS::Hot) && !overheating, icons::kThermoHot, "", kHot, false},
+            {g.wet, p.wetness > 0.02f, icons::kDroplets, wetLabel, kWater, false},
+            {g.combat, p.In(SS::CombatState), icons::kSwords, "", kCombat, false},
+            {g.indoors, p.indoors, icons::kHouse, "", kWeight, false},
+        };
+        for (St& st : sts) {
+            st.anim.Update(st.active, dt);
+            ImVec2 ts = st.label.empty() ? ImVec2(0, 0) : f.label->CalcTextSizeA(f.label->FontSize, FLT_MAX, 0, st.label.c_str());
+            float w = iconS + (st.label.empty() ? 0 : 4 * S + ts.x);
+            const char* glyph = st.glyph;
+            std::string label = st.label;
+            Rgb c = st.color;
+            bool severe = st.severe;
+            items.push_back({3, w, st.anim.alpha, [=, &f](float x, float cy, float a) {
+                                 Rgb ic = severe ? Mix(c, kDanger, 0.5f * Pulse(5)) : c;
+                                 Icon(dl, glyph, ImVec2(x + iconS / 2, cy), iconS, Col(ic, a));
+                                 if (!label.empty())
+                                     ShadowText(dl, f.label, ImVec2(x + iconS + 4 * S, cy - ts.y / 2),
+                                                Col(kWhite, 0.9f * a), a, label.c_str());
+                             }});
+        }
+    }
+
+    // Measure: items (scaled by fade) with gaps, plus a separator between non-empty groups.
+    const float gap = 10 * S, sepW = 22 * S;
+    float groupA[4] = {};
+    for (const Item& it : items) groupA[it.group] = std::max(groupA[it.group], it.alpha);
+    float total = 0;
+    int lastGroup = -1;
+    for (const Item& it : items) {
+        if (it.alpha < 0.01f) continue;
+        if (lastGroup >= 0 && it.group != lastGroup) total += sepW * std::min(groupA[it.group], groupA[lastGroup]);
+        else if (lastGroup >= 0) total += gap * it.alpha;
+        total += it.w * it.alpha;
+        lastGroup = it.group;
+    }
+
+    const float capH = 40 * S, padX = 16 * S;
+    const float cy = std::round(screen.y - 24 * S - capH / 2);
+    float x = std::round(screen.x / 2 - total / 2);
+    ImVec2 c0(x - padX, cy - capH / 2), c1(x + total + padX, cy + capH / 2);
+    dl->AddRectFilled(c0, c1, Col(kPanel, 0.55f * A), capH / 2);
+    dl->AddRect(c0, c1, Col(kWhite, 0.07f * A), capH / 2, 0, 1.0f * S);
+    // XP: a hairline along the bottom inside the capsule.
+    {
+        float xw = (c1.x - c0.x) - capH, xx = c0.x + capH / 2, xy = c1.y - 5 * S;
+        g.xp.Update(std::clamp(p.xpFrac, 0.0f, 1.0f), dt);
+        dl->AddRectFilled(ImVec2(xx, xy), ImVec2(xx + xw, xy + 2 * S), Col(kWhite, 0.08f * A));
+        dl->AddRectFilled(ImVec2(xx, xy), ImVec2(xx + xw * g.xp.shown, xy + 2 * S), Col(kXp, 0.8f * A));
+    }
+
+    lastGroup = -1;
+    for (const Item& it : items) {
+        if (it.alpha < 0.01f) continue;
+        if (lastGroup >= 0 && it.group != lastGroup) {
+            float sw = sepW * std::min(groupA[it.group], groupA[lastGroup]);
+            float sx = std::round(x + sw / 2);
+            dl->AddLine(ImVec2(sx, cy - 9 * S), ImVec2(sx, cy + 9 * S), Col(kWhite, 0.14f * A), 1.0f * S);
+            x += sw;
+        } else if (lastGroup >= 0) {
+            x += gap * it.alpha;
+        }
+        it.draw(x, cy, A * it.alpha);
+        x += it.w * it.alpha;
+        lastGroup = it.group;
+    }
+}
+
 }  // namespace
+
+void SetLayout(Layout layout) { g_layout = layout; }
 
 void Draw(const state::Snapshot& s) {
     const fonts::Set& f = fonts::Get();
@@ -481,6 +673,14 @@ void Draw(const state::Snapshot& s) {
     {
         ImU32 clear = Col({0, 0, 0}, 0), dark = Col({0, 0, 0}, 0.34f * A);
         dl->AddRectFilledMultiColor(ImVec2(0, screen.y - 190 * S), screen, clear, clear, dark, dark);
+    }
+
+    if (g_layout == Layout::SingleRow) {
+        DrawSingleRow(dl, p, A, S, screen, dt);
+        DrawHotbar(dl, p, A, S, dt);
+        DrawBuffs(dl, p, A, S, screen, dt);
+        DrawItemLog(dl, p, A, S, screen, dt);
+        return;
     }
 
     // Layout: hotbar top-left, vitals centred along the bottom, buffs bottom-left, item log

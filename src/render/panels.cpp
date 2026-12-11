@@ -52,6 +52,10 @@ bool ContainsNoCase(const std::string& hay, const char* needle) {
 }
 
 void HudTab() {
+    bool row = config::GetBool("hud:singleRow", false);
+    if (ImGui::Checkbox("Single-row layout (vitals, needs and statuses in one capsule)", &row))
+        config::SetBool("hud:singleRow", row);
+    ImGui::Separator();
     ImGui::TextWrapped(
         "The game's own HUD widgets, live. Tick a box to hide that widget (and everything in it). "
         "Grey = not currently visible. Choices are saved.");

@@ -1,7 +1,7 @@
 // Renders the replacement HUD (src/render/hud.cpp, unchanged) over a game screenshot,
 // offscreen with D3D11, and writes a PNG, so the design can be iterated without the game.
 //
-//   hud_preview.exe <background.png> <out.png> [normal|danger]
+//   hud_preview.exe <background.png> <out.png> [normal|danger|hot] [classic|row]
 
 #include <d3d11.h>
 #include <wincodec.h>
@@ -123,6 +123,7 @@ int wmain(int argc, wchar_t** argv) {
         return 2;
     }
     std::wstring scenarioW = argc > 3 ? argv[3] : L"normal";
+    if (argc > 4 && std::wstring(argv[4]) == L"row") af::hud::SetLayout(af::hud::Layout::SingleRow);
     std::string scenario;
     for (wchar_t c : scenarioW) scenario += char(c);  // ASCII scenario names
 
