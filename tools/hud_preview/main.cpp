@@ -47,6 +47,31 @@ af::state::Snapshot MakeScenario(const std::string& name) {
     p.xpFrac = 0.58f;
     float vit[] = {74, 66, 81, 58};
     for (int i = 0; i < 4; ++i) p.current[12 + i] = vit[i];
+    // Hotbar: {slot, name, quantity, stack size, durability}; slot 1 is in hand.
+    struct Item { int slot; const char* name; int qty, max; float dur; };
+    for (Item it : {Item{0, "Sword", 1, 1, 0.82f}, Item{1, "Pistol", 1, 1, 0.34f}, Item{2, "Bow", 1, 1, 0.0f},
+                    Item{3, "Arrow", 47, 100, -1}, Item{4, "Cooked meat", 12, 40, -1}, Item{6, "Water jar", 1, 1, 0.6f},
+                    Item{8, "Torch", 1, 1, 0.95f}}) {
+        auto& slot = p.hotbar[it.slot];
+        slot.used = true;
+        slot.name = it.name;
+        slot.quantity = it.qty;
+        slot.maxQuantity = it.max;
+        slot.durability = it.dur;
+    }
+    p.hotbar[1].equipped = true;
+    // Buffs: {name, colour 0xAARRGGBB, remaining, duration, stacks}
+    struct B { const char* name; uint32_t color; float rem, dur; int stacks; };
+    for (B b : {B{"Well fed", 0xFF7EDB6Au, 1520, 1800, 1}, B{"Bleeding", 0xFFF04848u, 7, 30, 3},
+                B{"Hydrated", 0xFF55A8F5u, -1, 0, 1}, B{"Shield", 0u, 42, 60, 1}}) {
+        af::state::Buff buff;
+        buff.name = b.name;
+        buff.color = b.color;
+        buff.remaining = b.rem;
+        buff.duration = b.dur;
+        buff.stacks = b.stacks;
+        p.buffs.push_back(buff);
+    }
     // Health, Stamina, Torpidity, Oxygen, Food, Water, Temperature, Weight
     auto set = [&](af::state::StatusState st) { p.states |= uint64_t(1) << int(st); };
     using SS = af::state::StatusState;

@@ -2,6 +2,7 @@
 
 #include <windows.h>
 
+#include <algorithm>
 #include <mutex>
 
 #include "core/log.h"
@@ -21,6 +22,12 @@ struct {
     int32_t hudHidden[4] = {-1, -1, -1, -1};  // AShooterHUD bool flags
     int32_t openInventory = -1, openHub = -1, showMap = -1;
     int32_t wetness = -1, indoorsWord = -1;
+    // Hotbar
+    int32_t inventory = -1, itemSlots = -1, currentWeapon = -1, weaponItem = -1;
+    int32_t itemIcon = -1, itemQuantity = -1, itemMaxQuantity = -1, itemName = -1, itemCustomName = -1;
+    // Buffs
+    int32_t buffs = -1, buffDesc = -1, buffDeactivateAfter = -1, buffStart = -1;
+    int32_t descIcon = -1, descName = -1, descColor = -1;
 } off;
 
 // bool UPrimalCharacterStatusComponent::IsInStatusState(EPrimalCharacterStatusState::Type) const.
@@ -62,6 +69,29 @@ bool ReadLevel(const void* pawn, void* status, Player& p) {
     }
 }
 
+// UTexture2D* UPrimalItem::GetItemIcon(AShooterPlayerController*): handles broken and
+// skinned icons, may run a Blueprint override. float GetDurabilityPercentage(): 0..1.
+using GetItemIconFn = void*(__fastcall*)(void* item, void* controller);
+using GetDurabilityPercentageFn = float(__fastcall*)(void* item);
+GetItemIconFn fnGetItemIcon = nullptr;
+GetDurabilityPercentageFn fnGetDurabilityPercentage = nullptr;
+
+void* CallGetItemIcon(void* item, void* controller) {
+    __try {
+        return fnGetItemIcon(item, controller);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return nullptr;
+    }
+}
+
+float CallGetDurabilityPercentage(void* item) {
+    __try {
+        return fnGetDurabilityPercentage(item);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return -1;
+    }
+}
+
 constexpr const char* kHudHiddenFlags[] = {"bHudHidden", "bForceHUDHidden", "bExtraHideHUD",
                                            "bExtraConsoleHideHUD"};
 
@@ -79,6 +109,81 @@ bool ReadShowHud() {
     return true;
 }
 
+void ReadHotbar(void* pawn, Player& p) {
+    void* inventory = nullptr;
+    ue::TArray<void*> slots{};
+    if (!SafeRead(pawn, off.inventory, inventory) || !SafeRead(inventory, off.itemSlots, slots)) return;
+    void *weapon = nullptr, *held = nullptr;
+    if (SafeRead(pawn, off.currentWeapon, weapon)) SafeRead(weapon, off.weaponItem, held);
+    void* controller = ue::LocalPlayerController();
+
+    int n = std::clamp(slots.num, 0, kHotbarSlots);
+    for (int i = 0; i < n; ++i) {
+        void* item = nullptr;
+        if (!SafeRead(slots.data, i * int32_t(sizeof(void*)), item)) continue;  // empty slot
+        HotbarSlot& s = p.hotbar[i];
+        s.used = true;
+        s.equipped = item == held;
+        s.icon = fnGetItemIcon ? CallGetItemIcon(item, controller) : nullptr;
+        if (!s.icon) SafeRead(item, off.itemIcon, s.icon);
+        SafeRead(item, off.itemQuantity, s.quantity);
+        SafeRead(item, off.itemMaxQuantity, s.maxQuantity);
+        s.name = ue::ReadFString(item, off.itemCustomName, 64);
+        if (s.name.empty()) s.name = ue::ReadFString(item, off.itemName, 64);
+        bool usesDurability = false;
+        if (fnGetDurabilityPercentage && ue::ReadBoolProperty(item, "bUseItemDurability", usesDurability) &&
+            usesDurability) {
+            float d = CallGetDurabilityPercentage(item);
+            if (d >= 0) s.durability = std::clamp(d, 0.0f, 1.0f);
+        }
+    }
+}
+
+void ReadBuffs(void* pawn, Player& p) {
+    ue::TArray<void*> buffs{};
+    if (!SafeRead(pawn, off.buffs, buffs)) return;
+    double now = ue::WorldTime();
+    int n = std::clamp(buffs.num, 0, 256);
+    for (int i = 0; i < n; ++i) {
+        void* buff = nullptr;
+        if (!SafeRead(buffs.data, i * int32_t(sizeof(void*)), buff)) continue;
+        bool hidden = false, deactivated = false, hideTimer = false;
+        if (ue::ReadBoolProperty(buff, "bHideBuffFromHUD", hidden) && hidden) continue;
+        if (ue::ReadBoolProperty(buff, "bDeactivated", deactivated) && deactivated) continue;
+        const uint8_t* desc = static_cast<const uint8_t*>(buff) + off.buffDesc;
+        void* icon = nullptr;
+        if (off.buffDesc < 0 || !SafeRead(desc, off.descIcon, icon)) continue;  // nothing to show
+
+        Buff b;
+        b.icon = icon;
+        b.name = ue::ReadFString(desc, off.descName, 64);
+        uint8_t bgra[4] = {};  // FColor is stored B, G, R, A
+        if (SafeRead(desc, off.descColor, bgra))
+            b.color = (uint32_t(bgra[3]) << 24) | (uint32_t(bgra[2]) << 16) | (uint32_t(bgra[1]) << 8) | bgra[0];
+
+        float after = 0;
+        double start = 0;
+        ue::ReadBoolProperty(buff, "bHideTimerFromHUD", hideTimer);
+        if (!hideTimer && now >= 0 && SafeRead(buff, off.buffDeactivateAfter, after) && after > 0 &&
+            SafeRead(buff, off.buffStart, start)) {
+            b.duration = after;
+            b.remaining = std::clamp(float(start + after - now), 0.0f, after);
+        }
+
+        auto same = std::find_if(p.buffs.begin(), p.buffs.end(),
+                                 [&](const Buff& o) { return o.icon == b.icon && o.name == b.name; });
+        if (same == p.buffs.end()) {
+            p.buffs.push_back(std::move(b));
+        } else {  // a stack: show the one that runs out last
+            ++same->stacks;
+            if (b.remaining > same->remaining) {
+                same->remaining = b.remaining;
+                same->duration = b.duration;
+            }
+        }
+    }
+}
+
 void ReadPlayer(Player& p) {
     void* pawn = ue::LocalPawn();
     if (!pawn) return;
@@ -91,6 +196,8 @@ void ReadPlayer(Player& p) {
     if (!SafeRead(status, off.max, p.max)) return;
     if (fnIsInStatusState) p.states = ReadStatusStates(status);
     ReadLevel(pawn, status, p);
+    ReadHotbar(pawn, p);
+    ReadBuffs(pawn, p);
     if (ue::IsA(pawn, "ShooterCharacter")) {
         SafeRead(pawn, off.wetness, p.wetness);
         // bIsIndoors is bit 1 of a 32-bit bitfield word; DbgHelp doesn't report bit
@@ -122,6 +229,30 @@ bool Init() {
     off.openInventory = pdb::Offset("AShooterHUD", "CurrentOpenedInventory");
     off.openHub = pdb::Offset("AShooterHUD", "CurrentlyOpenedHubUI");
     off.showMap = pdb::Offset("AShooterHUD", "bShowMap");
+
+    off.inventory = pdb::Offset("APrimalCharacter", "MyInventoryComponent");
+    off.itemSlots = pdb::Offset("UPrimalInventoryComponent", "ItemSlots");
+    off.currentWeapon = pdb::Offset("APrimalCharacter", "CurrentWeapon");
+    off.weaponItem = pdb::Offset("AShooterWeapon", "AssociatedPrimalItem");
+    off.itemIcon = pdb::Offset("UPrimalItem", "ItemIcon");
+    off.itemQuantity = pdb::Offset("UPrimalItem", "ItemQuantity");
+    off.itemMaxQuantity = pdb::Offset("UPrimalItem", "MaxItemQuantity");
+    off.itemName = pdb::Offset("UPrimalItem", "DescriptiveNameBase");
+    off.itemCustomName = pdb::Offset("UPrimalItem", "CustomItemName");
+    fnGetItemIcon = reinterpret_cast<GetItemIconFn>(pdb::Address("UPrimalItem::GetItemIcon", 1));
+    fnGetDurabilityPercentage =
+        reinterpret_cast<GetDurabilityPercentageFn>(pdb::Address("UPrimalItem::GetDurabilityPercentage", 0));
+    if (off.inventory < 0 || off.itemSlots < 0) log::Error("state: inventory offsets unresolved; no hotbar");
+
+    off.buffs = pdb::Offset("APrimalCharacter", "Buffs");
+    off.buffDesc = pdb::Offset("APrimalBuff", "BuffDescription");
+    off.buffDeactivateAfter = pdb::Offset("APrimalBuff", "DeactivateAfterTime");
+    off.buffStart = pdb::Offset("APrimalBuff", "BuffStartTime");
+    off.descIcon = pdb::Offset("FStatusValueModifierDescription", "ModifierIcon");
+    off.descName = pdb::Offset("FStatusValueModifierDescription", "ModifierName");
+    off.descColor = pdb::Offset("FStatusValueModifierDescription", "ModifierColor");
+    if (off.buffs < 0 || off.buffDesc < 0 || off.descIcon < 0) log::Error("state: buff offsets unresolved; no buffs");
+
     bool ok = off.statusComponent >= 0 && off.current >= 0 && off.max >= 0 && off.myHud >= 0;
     if (!ok) log::Error("state: status component offsets unresolved");
     return ok;

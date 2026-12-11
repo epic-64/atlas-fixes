@@ -6,6 +6,7 @@
 #include <array>
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace af::state {
 
@@ -30,6 +31,30 @@ inline int VitaminState(int vitamin /*0..3*/, int level /*0 lowest, 1 low, 2 hig
     return 14 + vitamin * 4 + level;
 }
 
+// One hotbar slot. `icon` is a UTexture2D*: an opaque handle for the render thread, which
+// turns it into a GPU view (render/game_textures); never dereference it elsewhere.
+struct HotbarSlot {
+    bool used = false;
+    bool equipped = false;      // the item in hand
+    const void* icon = nullptr;
+    std::string name;
+    int quantity = 0;
+    int maxQuantity = 0;        // stack size; quantities show only when it's above 1
+    float durability = -1;      // 0..1, or -1 if the item has none
+};
+inline constexpr int kHotbarSlots = 10;
+
+// An active buff or debuff shown on the HUD (the game's own filter: it has an icon and
+// isn't hidden from the HUD). Buffs with the same name and icon are merged into stacks.
+struct Buff {
+    const void* icon = nullptr;  // UTexture2D*, as in HotbarSlot
+    std::string name;
+    uint32_t color = 0;          // FColor packed as 0xAARRGGBB; 0 = none
+    float remaining = -1;        // seconds left, or -1 if untimed / timer hidden
+    float duration = 0;          // total seconds, if known (for the sweep)
+    int stacks = 1;
+};
+
 struct Player {
     bool valid = false;
     std::string pawnClass;
@@ -42,6 +67,9 @@ struct Player {
     int levelUpsAvailable = 0;
     float wetness = 0;      // AShooterCharacter::Wetness, 0..1
     bool indoors = false;   // AShooterCharacter::bIsIndoors
+
+    std::array<HotbarSlot, kHotbarSlots> hotbar{};
+    std::vector<Buff> buffs;
 
     bool In(StatusState s) const { return (states >> int(s)) & 1; }
     bool In(int state) const { return (states >> state) & 1; }

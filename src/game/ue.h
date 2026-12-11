@@ -41,6 +41,16 @@ bool IsA(const void* object, std::string_view className);
 
 int32_t ObjectCount();
 
+// Reads the FString at `base + offset` as UTF-8 (at most `maxChars` characters).
+std::string ReadFString(const void* base, int32_t offset, int maxChars = 256);
+
+// Reads a bool UPROPERTY by name through the object's class reflection data, so native
+// bitfields work too (the PDB doesn't give their bit positions). False if not found.
+bool ReadBoolProperty(const void* object, std::string_view property, bool& out);
+
+// UWorld::TimeSeconds of the current world (game time, pauses with the game). -1 if unknown.
+double WorldTime();
+
 void* Engine();          // GEngine
 void* World();           // the game viewport's world (single player: the one world)
 void* LocalPlayerController();

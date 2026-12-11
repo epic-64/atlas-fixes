@@ -21,6 +21,7 @@
 #include "game/state.h"
 #include "game/vanilla_hud.h"
 #include "render/fonts.h"
+#include "render/game_textures.h"
 #include "render/hud.h"
 #include "render/panels.h"
 #include "render/world_text.h"
@@ -235,6 +236,7 @@ void RenderFrame() {
     for (auto* r : prevRtv)
         if (r) r->Release();
     if (prevDsv) prevDsv->Release();
+    game_textures::EndFrame();
 }
 
 HRESULT STDMETHODCALLTYPE PresentDetour(IDXGISwapChain* swapChain, UINT sync, UINT flags) {

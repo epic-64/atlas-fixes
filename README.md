@@ -42,6 +42,10 @@ python tools/pdb_query.py types "*Inventory*"              # find type names
 - **Health and stamina bars** with a damage trail. Stamina hides when full.
 - **Need rings** for food, water and weight. Oxygen and torpor rings appear only when relevant.
 - **A red edge vignette** at low health.
+- **A hotbar** along the bottom centre: the item icons, number keys, stack counts and durability. The item in hand is lifted and outlined.
+- **Buffs and debuffs** as tiles in the top-right corner, each with its icon, a time-left bar and timer, and a stack count. A tile pulses in its last 10 s.
+
+Item and buff icons are the game's own textures. `src/render/game_textures.cpp` follows a `UTexture2D` to its D3D11 shader resource view on the render thread, which owns it. This is the one exception to the rule that render code never touches game objects.
 
 Pieces of the vanilla HUD are hidden per widget (`src/game/vanilla_hud.cpp`) and chosen in the overlay's **HUD** tab. Choices persist in `atlas-fixes.ini`.
 

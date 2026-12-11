@@ -1,15 +1,20 @@
 #include "render/hud.h"
 
 #include <algorithm>
+#include <array>
+#include <cctype>
 #include <cfloat>
 #include <cmath>
 #include <cstdio>
+#include <string>
+#include <unordered_map>
 
 #include <imgui.h>
 #include <imgui_internal.h>  // ImTextCharFromUtf8
 
 #include "game/state.h"
 #include "render/fonts.h"
+#include "render/game_textures.h"
 #include "render/icons.h"
 
 namespace af::hud {
@@ -41,6 +46,8 @@ constexpr Rgb kHot{1.00f, 0.60f, 0.25f};
 constexpr Rgb kXp{0.45f, 0.86f, 0.76f};
 constexpr Rgb kGold{1.00f, 0.82f, 0.35f};
 constexpr Rgb kCombat{0.96f, 0.45f, 0.40f};
+constexpr Rgb kGood{0.50f, 0.86f, 0.46f};
+constexpr Rgb kPanel{0.04f, 0.05f, 0.07f};
 constexpr Rgb kVitamin[4] = {{0.98f, 0.78f, 0.36f}, {0.56f, 0.86f, 0.46f}, {0.42f, 0.78f, 0.98f}, {0.84f, 0.58f, 0.96f}};
 constexpr const char* kVitaminLetters[4] = {"A", "B", "C", "D"};
 
@@ -93,6 +100,9 @@ struct {
     IdleFade staminaFade;
     Presence oxygen, torpor;
     Presence cold, freezing, hot, overheating, levelUp, wet, combat, indoors;
+    Presence hotbar;
+    std::array<Presence, state::kHotbarSlots> equipped;
+    std::unordered_map<std::string, float> buffAge;  // seconds each shown buff has been up
 } g;
 
 float Frac(const state::Player& p, int i) {
@@ -241,6 +251,149 @@ Need WeightNeed(float frac) {
     return {icons::kWeight, frac, color, emphasis, 1};
 }
 
+// Text with a soft drop shadow, for labels drawn over icons.
+void ShadowText(ImDrawList* dl, ImFont* font, ImVec2 pos, ImU32 color, float alpha, const char* text) {
+    pos = ImVec2(std::round(pos.x), std::round(pos.y));
+    dl->AddText(font, font->FontSize, ImVec2(pos.x + 1, pos.y + 1), Col({0, 0, 0}, 0.75f * alpha), text);
+    dl->AddText(font, font->FontSize, pos, color, text);
+}
+
+// A game texture filling the box, or the name's first letter if the texture isn't available.
+void GameIcon(ImDrawList* dl, const void* utexture, const std::string& name, ImVec2 a, ImVec2 b, ImU32 tint,
+              float alpha) {
+    if (ImTextureID tex = game_textures::Get(utexture)) {
+        dl->AddImage(tex, a, b, ImVec2(0, 0), ImVec2(1, 1), tint);
+        return;
+    }
+    if (name.empty()) return;
+    char letter[2] = {char(std::toupper(static_cast<unsigned char>(name[0]))), 0};
+    ImFont* font = fonts::Get().text;
+    ImVec2 ts = font->CalcTextSizeA(font->FontSize, FLT_MAX, 0, letter);
+    ShadowText(dl, font, ImVec2((a.x + b.x - ts.x) / 2, (a.y + b.y - ts.y) / 2), Col(kWhite, 0.8f * alpha), alpha,
+               letter);
+}
+
+Rgb DurabilityColor(float d) {
+    return d > 0.5f ? Mix(kWarn, kGood, (d - 0.5f) / 0.5f) : Mix(kDanger, kWarn, std::max(0.0f, d - 0.1f) / 0.4f);
+}
+
+// --- Hotbar: ten slots along the bottom centre ------------------------------------------
+void DrawHotbar(ImDrawList* dl, const state::Player& p, float A, float S, ImVec2 screen, float dt) {
+    bool any = false;
+    for (const state::HotbarSlot& slot : p.hotbar) any |= slot.used;
+    g.hotbar.Update(any, dt);
+    float HA = A * g.hotbar.alpha;
+    if (HA < 0.01f) return;
+
+    const fonts::Set& f = fonts::Get();
+    const float size = 50 * S, gap = 6 * S, r = 8 * S;
+    const float total = state::kHotbarSlots * size + (state::kHotbarSlots - 1) * gap;
+    const float x0 = std::round((screen.x - total) / 2), y0 = std::round(screen.y - 24 * S - size);
+
+    for (int i = 0; i < state::kHotbarSlots; ++i) {
+        const state::HotbarSlot& slot = p.hotbar[i];
+        g.equipped[i].Update(slot.used && slot.equipped, dt);
+        float eq = g.equipped[i].alpha;
+        float x = x0 + i * (size + gap), y = y0 - 5 * S * eq;  // the item in hand lifts a little
+        ImVec2 a(x, y), b(x + size, y + size);
+
+        dl->AddRectFilled(a, b, Col(Mix(kPanel, kXp, 0.12f * eq), (slot.used ? 0.66f : 0.38f) * HA), r);
+        dl->AddRect(a, b, Col(kWhite, 0.10f * HA * (1 - eq)), r, 0, 1.0f * S);
+        if (eq > 0.01f) dl->AddRect(a, b, Col(kXp, 0.95f * HA * eq), r, 0, 2.0f * S);
+
+        if (slot.used) {
+            bool broken = slot.durability == 0;
+            float pad = 6 * S;
+            ImU32 tint = broken ? Col({1.0f, 0.45f, 0.45f}, 0.6f * HA) : Col(kWhite, HA);
+            GameIcon(dl, slot.icon, slot.name, ImVec2(a.x + pad, a.y + pad), ImVec2(b.x - pad, b.y - pad), tint, HA);
+
+            if (slot.maxQuantity > 1) {
+                char q[16];
+                snprintf(q, sizeof(q), "%d", slot.quantity);
+                ImVec2 ts = f.label->CalcTextSizeA(f.label->FontSize, FLT_MAX, 0, q);
+                ShadowText(dl, f.label, ImVec2(b.x - 5 * S - ts.x, b.y - 3 * S - ts.y), Col(kWhite, 0.95f * HA), HA, q);
+            }
+            if (slot.durability >= 0) {
+                float bw = size - 14 * S, bh = 3 * S;
+                ImVec2 ba(a.x + 7 * S, b.y - 6 * S - bh);
+                dl->AddRectFilled(ba, ImVec2(ba.x + bw, ba.y + bh), Col({0, 0, 0}, 0.55f * HA), bh / 2);
+                if (slot.durability > 0.005f)
+                    dl->AddRectFilled(ba, ImVec2(ba.x + std::max(bh, bw * slot.durability), ba.y + bh),
+                                      Col(DurabilityColor(slot.durability), 0.95f * HA), bh / 2);
+            }
+        }
+
+        char key[4];
+        snprintf(key, sizeof(key), "%d", (i + 1) % 10);
+        ShadowText(dl, f.label, ImVec2(a.x + 5 * S, a.y + 2 * S), Col(kWhite, (slot.used ? 0.55f : 0.35f) * HA), HA,
+                   key);
+    }
+}
+
+void FormatRemaining(char* out, size_t n, float seconds) {
+    int s = int(std::ceil(seconds));
+    if (s < 60) snprintf(out, n, "%ds", s);
+    else if (s < 3600) snprintf(out, n, "%dm", (s + 30) / 60);
+    else snprintf(out, n, "%dh", (s + 1800) / 3600);
+}
+
+// --- Buffs and debuffs: tiles in the top-right corner, newest last ------------------------
+void DrawBuffs(ImDrawList* dl, const state::Player& p, float A, float S, ImVec2 screen, float dt) {
+    // Fade-in per buff, keyed by name and icon; forget the ones that ended.
+    std::unordered_map<std::string, float> ages;
+    auto key = [](const state::Buff& b) { return b.name + "#" + std::to_string(reinterpret_cast<uintptr_t>(b.icon)); };
+    for (const state::Buff& b : p.buffs) {
+        auto it = g.buffAge.find(key(b));
+        ages[key(b)] = (it == g.buffAge.end() ? 0.0f : it->second) + dt;
+    }
+    g.buffAge.swap(ages);
+    if (p.buffs.empty()) return;
+
+    const fonts::Set& f = fonts::Get();
+    const float size = 40 * S, gap = 8 * S, r = 7 * S, rowH = size + 26 * S;
+    const int perRow = 8;
+    const float right = screen.x - 24 * S, top = 24 * S;
+
+    for (size_t i = 0; i < p.buffs.size(); ++i) {
+        const state::Buff& b = p.buffs[i];
+        float appear = std::clamp(g.buffAge[key(b)] / 0.25f, 0.0f, 1.0f);
+        float BA = A * appear;
+        if (b.remaining >= 0 && b.remaining < 10) BA *= 0.55f + 0.45f * Pulse(6);  // about to run out
+        int col = int(i) % perRow, row = int(i) / perRow;
+        float x = right - size - col * (size + gap), y = top + row * rowH;
+        ImVec2 a(x, y), c(x + size, y + size);
+
+        Rgb tint = kWhite;
+        if ((b.color >> 24) != 0)
+            tint = {((b.color >> 16) & 0xFF) / 255.0f, ((b.color >> 8) & 0xFF) / 255.0f, (b.color & 0xFF) / 255.0f};
+        dl->AddRectFilled(a, c, Col(Mix(kPanel, tint, 0.15f), 0.70f * BA), r);
+        dl->AddRect(a, c, Col(tint, 0.55f * BA), r, 0, 1.0f * S);
+        float pad = 5 * S;
+        GameIcon(dl, b.icon, b.name, ImVec2(a.x + pad, a.y + pad), ImVec2(c.x - pad, c.y - pad), Col(kWhite, BA), BA);
+
+        if (b.duration > 0 && b.remaining >= 0) {  // what's left, along the bottom edge
+            float frac = std::clamp(b.remaining / b.duration, 0.0f, 1.0f), bh = 3 * S;
+            ImVec2 ba(a.x + 5 * S, c.y - 4 * S - bh);
+            float bw = size - 10 * S;
+            dl->AddRectFilled(ba, ImVec2(ba.x + bw, ba.y + bh), Col({0, 0, 0}, 0.5f * BA), bh / 2);
+            if (frac > 0.005f)
+                dl->AddRectFilled(ba, ImVec2(ba.x + std::max(bh, bw * frac), ba.y + bh), Col(tint, 0.95f * BA), bh / 2);
+        }
+        if (b.stacks > 1) {
+            char st[16];
+            snprintf(st, sizeof(st), "\xC3\x97%d", b.stacks);
+            ImVec2 ts = f.label->CalcTextSizeA(f.label->FontSize, FLT_MAX, 0, st);
+            ShadowText(dl, f.label, ImVec2(c.x - ts.x - 2 * S, a.y), Col(kWhite, 0.95f * BA), BA, st);
+        }
+        if (b.remaining >= 0) {
+            char t[16];
+            FormatRemaining(t, sizeof(t), b.remaining);
+            ImVec2 ts = f.label->CalcTextSizeA(f.label->FontSize, FLT_MAX, 0, t);
+            ShadowText(dl, f.label, ImVec2(x + (size - ts.x) / 2, c.y + 3 * S), Col(kWhite, 0.9f * BA), BA, t);
+        }
+    }
+}
+
 }  // namespace
 
 void Draw(const state::Snapshot& s) {
@@ -366,6 +519,9 @@ void Draw(const state::Snapshot& s) {
         dl->AddText(f.text, f.text->FontSize, tp, Col(kWhite, 0.92f * A), text);
         y -= h;
     }
+
+    DrawHotbar(dl, p, A, S, screen, dt);
+    DrawBuffs(dl, p, A, S, screen, dt);
 
     // --- Status pills ----------------------------------------------------------------------
     // Severe temperature states replace the mild ones, so at most one pill per side shows.

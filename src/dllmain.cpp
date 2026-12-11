@@ -12,6 +12,7 @@
 #include "game/wild_levels.h"
 #include "game/ue.h"
 #include "game/vanilla_hud.h"
+#include "render/game_textures.h"
 #include "render/overlay.h"
 
 namespace af::proxy {
@@ -61,6 +62,7 @@ DWORD WINAPI InitThread(LPVOID) {
         return 1;
     }
     if (!vanilla_hud::Init()) log::Error("vanilla HUD hiding unavailable");
+    game_textures::Init();
 
     // Wait for the engine to exist before hooking its tick.
     while (!ue::Engine()) Sleep(100);

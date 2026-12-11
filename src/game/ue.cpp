@@ -2,6 +2,7 @@
 
 #include <windows.h>
 
+#include <algorithm>
 #include <map>
 #include <unordered_map>
 
@@ -19,7 +20,8 @@ struct {
 } g;
 
 struct {
-    int32_t objClass, objName, structSuper;
+    int32_t objClass, objName, structSuper, structChildren, fieldNext, propOffset, boolByteOffset,
+        boolFieldMask, worldTime;
     int32_t engineGameViewport, viewportWorld, worldGameInstance, gameInstanceLocalPlayers,
         playerController, controllerPawn;
     int32_t objectArrayNum;  // FUObjectArray::ObjObjects + FChunkedFixedUObjectArray::NumElements
@@ -81,6 +83,12 @@ bool Resolve() {
     off.objClass = Field("UObjectBase", "Class", ok);
     off.objName = Field("UObjectBase", "Name", ok);
     off.structSuper = Field("UStruct", "SuperStruct", ok);
+    off.structChildren = Field("UStruct", "Children", ok);
+    off.fieldNext = Field("UField", "Next", ok);
+    off.propOffset = Field("UProperty", "Offset_Internal", ok);
+    off.boolByteOffset = Field("UBoolProperty", "ByteOffset", ok);
+    off.boolFieldMask = Field("UBoolProperty", "FieldMask", ok);
+    off.worldTime = Field("UWorld", "TimeSeconds", ok);
     off.engineGameViewport = Field("UEngine", "GameViewport", ok);
     off.viewportWorld = Field("UGameViewportClient", "World", ok);
     off.worldGameInstance = Field("UWorld", "OwningGameInstance", ok);
@@ -146,6 +154,65 @@ int32_t ObjectCount() {
     int32_t n = 0;
     SafeRead(g.gUObjectArray, off.objectArrayNum, n);
     return n;
+}
+
+std::string ReadFString(const void* base, int32_t offset, int maxChars) {
+    FString s{};
+    if (!SafeRead(base, offset, s) || !s.chars.data || s.chars.num <= 1) return {};
+    int n = std::min(s.chars.num - 1, maxChars);  // num includes the terminator
+    std::wstring buf(size_t(n), L'\0');
+    if (!SafeCopy(buf.data(), s.chars.data, size_t(n) * sizeof(wchar_t))) return {};
+    return Narrow(buf.c_str(), n);
+}
+
+bool ReadBoolProperty(const void* object, std::string_view property, bool& out) {
+    void* cls = nullptr;
+    if (!SafeRead(object, off.objClass, cls)) return false;
+    // Where the bool lives: byte offset in the object and the bit mask within that byte.
+    struct Location {
+        int32_t offset = -1;
+        uint8_t mask = 0;
+    };
+    static std::map<std::pair<void*, std::string>, Location, std::less<>> cache;
+    auto key = std::make_pair(cls, std::string(property));
+    auto it = cache.find(key);
+    if (it == cache.end()) {
+        Location loc;
+        for (void* c = cls; c && loc.offset < 0;) {
+            void* field = nullptr;
+            SafeRead(c, off.structChildren, field);
+            for (int guard = 0; field && guard < 5000; ++guard) {
+                if (ObjectName(field) == property && ClassName(field) == "BoolProperty") {
+                    int32_t base = 0;
+                    uint8_t byteOffset = 0, mask = 0;
+                    if (SafeRead(field, off.propOffset, base) && SafeRead(field, off.boolByteOffset, byteOffset) &&
+                        SafeRead(field, off.boolFieldMask, mask) && mask) {
+                        loc.offset = base + byteOffset;
+                        loc.mask = mask;
+                    }
+                    break;
+                }
+                void* next = nullptr;
+                SafeRead(field, off.fieldNext, next);
+                field = next;
+            }
+            void* super = nullptr;
+            SafeRead(c, off.structSuper, super);
+            c = super;
+        }
+        if (loc.offset < 0) log::Error("bool property not found: {}::{}", ObjectName(cls), property);
+        it = cache.emplace(std::move(key), loc).first;
+    }
+    uint8_t byte = 0;
+    if (it->second.offset < 0 || !SafeRead(object, it->second.offset, byte)) return false;
+    out = (byte & it->second.mask) != 0;
+    return true;
+}
+
+double WorldTime() {
+    double t = -1;
+    if (!SafeRead(World(), off.worldTime, t)) return -1;
+    return t;
 }
 
 void* Engine() { return g.gEngine ? *g.gEngine : nullptr; }
