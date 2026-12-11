@@ -58,7 +58,7 @@ Anything with nothing to report fades out: full health and full stamina fold awa
 - **Bottom left: buffs and debuffs**, level with the bottom of the vitals. Each has its icon, a time-left bar, its timer on top and a stack count. A tile pulses in its last 10 s.
 - **Next to the crosshair: the item log**, showing pickups and removals ("+12 Wood"), so gathering reads at a glance.
 
-**Less clutter in the world.** Looking at a structure shows only its prompts ("[E] Access Inventory"). Its name, slot count, health, quick pickup timer and bare key hints like "[LeftAlt]" are hidden, because the structure's own UI shows them (Text tab, "Hide structure info"). "Company ID" text is always hidden: it's no use in single player.
+**Less clutter in the world.** Looking at a structure shows only its prompts ("[E] Access Inventory"). Its name, slot count, health, quick pickup timer and bare key hints like "[LeftAlt]" are hidden, because the structure's own UI shows them (Text tab, "Hide structure info"). "Company ID" text is always hidden: it's no use in single player. A carcass doesn't show its name ("Pig - Lvl 9 (Dead)"); its decay timer and "Drag Body" stay.
 
 Item and buff icons are the game's own textures. `src/render/game_textures.cpp` follows a `UTexture2D` to its D3D11 shader resource view on the render thread, which owns it. This is the one exception to the rule that render code never touches game objects.
 

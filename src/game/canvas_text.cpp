@@ -220,7 +220,11 @@ void Classify(Line& l) {
     // noise in single player.
     bool structureInfo = c && c->structure && config::GetBool("text:hideStructureInfo", true) &&
                          (!LooksLikePrompt(l.text) || BareKey(l.text));
-    if (StartsWithFold(l.text, "Wetness") || (c && c->itemLog) || structureInfo || ContainsFold(l.text, "Company ID"))
+    // A carcass's name ("Pig - Lvl 9 (Dead)"): you can see what it is.
+    bool corpseName = c && c->name == "APrimalCharacter::DrawHUD" && ContainsFold(l.text, "(Dead)") &&
+                      config::GetBool("text:hideCorpseName", true);
+    if (StartsWithFold(l.text, "Wetness") || (c && c->itemLog) || structureInfo || corpseName ||
+        ContainsFold(l.text, "Company ID"))
         l.kind = Kind::Suppressed;
     else if (c && c->actorDrawHud) l.kind = Kind::Nameplate;
     else if (LooksLikePrompt(l.text)) l.kind = Kind::Prompt;
