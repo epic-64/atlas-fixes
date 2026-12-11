@@ -126,7 +126,8 @@ struct InventoryItem {
 // What levelling up a stat looks like (for the character screen).
 struct StatLevel {
     bool shown = false;     // the game shows this stat for players (not hidden or unused)
-    bool canLevel = false;  // a point can go into it right now (CanLevelUp)
+    bool levelable = false; // players can ever put points into it (CanLevelUpValue)
+    bool canLevel = false;  // a point can go into it right now (CanLevelUp: not at its cap)
     int points = 0;         // points spent on it
     float gain = 0;         // what the next point adds to its max
 };

@@ -146,7 +146,7 @@ af::state::Snapshot MakeScenario(const std::string& name) {
                                      std::tuple{4, 2, 10.0f}, std::tuple{5, 1, 10.0f}, std::tuple{7, 9, 10.0f},
                                      std::tuple{8, 3, 0.05f}, std::tuple{9, 0, 0.02f}, std::tuple{10, 1, 2.0f},
                                      std::tuple{11, 0, 0.1f}}) {
-            inv.stats[st].shown = inv.stats[st].canLevel = true;
+            inv.stats[st].shown = inv.stats[st].levelable = inv.stats[st].canLevel = st != 9 && st != 11;
             inv.stats[st].points = pts;
             inv.stats[st].gain = gain;
         }

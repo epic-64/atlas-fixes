@@ -320,7 +320,8 @@ void ReadLevelling(void* pawn, state::Inventory& out) {
         float m = haveMult && mult[i] != 0 ? mult[i] : 1.0f;
         float per = isPercent[i] ? gain[i] * std::max(base[i], 1.0f) : gain[i];
         st.gain = per * m;
-        st.canLevel = canValue[i] && fnCanLevelUp && CallCanLevelUp(status, i);
+        st.levelable = canValue[i] != 0;
+        st.canLevel = st.levelable && fnCanLevelUp && CallCanLevelUp(status, i);
     }
     SafeRead(status, off.experience, out.xp);
     if (fnExperienceForNext) out.xpNext = CallExperienceForNext(status);

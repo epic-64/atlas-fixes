@@ -87,7 +87,7 @@ One centred panel:
 
 **Character tab** (a gold dot on it while you have points to spend):
 - **Left:** your level in a ring of XP progress, XP to the next level, points to spend, and your condition: vitamins A to D (flagged when low or high) and temperature.
-- **Right:** every stat players level (health, stamina, oxygen, food, water, weight, melee, speed, fortitude, crafting speed) with its value, points spent, what the next point adds, and a **+** button while you have points. The gain is computed the way `UPrimalCharacterStatusComponent::ServerApplyLevelUp` does it: the per-level amount (a fraction of the base for percent stats) times the game's `PerLevelStatsMultiplier_Player`. A point goes in through `AShooterPlayerController::ServerRequestLevelUp_Implementation` (its RPC thunk is inlined in this build).
+- **Right:** the stats the game lets players level (its per-stat `CanLevelUpValue` flag), each with its value, points spent, what the next point adds, and a **+** button while you have points. The gain is computed the way `UPrimalCharacterStatusComponent::ServerApplyLevelUp` does it: the per-level amount (a fraction of the base for percent stats) times the game's `PerLevelStatsMultiplier_Player`. A point goes in through `AShooterPlayerController::ServerRequestLevelUp_Implementation` (its RPC thunk is inlined in this build).
 
 Mouse: double-click does the item's main action (wear, take off, use, place). Right-click opens the rest. Drag something worn onto the grid to take it off. Keys 1 to 0 over an item put it on that hotbar slot, or take it off if it's already there.
 

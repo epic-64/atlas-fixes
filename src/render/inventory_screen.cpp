@@ -522,7 +522,7 @@ void DrawCharacter(const state::Snapshot& s, ImVec2 a, ImVec2 b, float A, float 
         int row = 0;
         for (const StatInfo& st : kLevelStats) {
             const state::StatLevel& lv = inv.stats[st.index];
-            if (!lv.shown || (lv.gain <= 0 && lv.points == 0)) continue;  // not something players level
+            if (!lv.shown || !lv.levelable) continue;  // the game doesn't let players level it
             ImVec2 ra(sx, ry + row * rowH), rb(b.x, ra.y + rowH - 6 * S);
             ++row;
             float flash = g.levelFlash[st.index];
