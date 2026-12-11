@@ -179,7 +179,11 @@ enum class Edge { Normal, Severe, Highlight };
 // Pill metrics, shared by Pill() and the layout's wrapping.
 constexpr float kPillPadL = 9, kPillIcon = 16, kPillGap = 6, kPillPadR = 11;
 
+constexpr float kPillH = 26;
+
+// A pill with an empty label is a round icon-only chip.
 float PillWidth(const char* label, float scale) {
+    if (!*label) return kPillH * scale;
     ImFont* font = fonts::Get().label;
     float tw = font->CalcTextSizeA(font->FontSize, FLT_MAX, 0, label).x;
     return (kPillPadL + kPillIcon + kPillGap + kPillPadR) * scale + tw;
@@ -219,6 +223,10 @@ float Pill(ImDrawList* dl, ImVec2 pos, float h, const char* glyph, const char* l
         dl->AddRect(pos, end, Col(edge == Edge::Severe ? kDanger : color, alpha * pulse), r, 0, 1.5f * scale);
     } else {
         dl->AddRect(pos, end, Col(color, 0.45f * alpha), r, 0, 1.0f * scale);
+    }
+    if (!*label) {
+        Icon(dl, glyph, ImVec2(pos.x + w / 2, pos.y + h / 2), iconW, Col(color, alpha));
+        return w;
     }
     Icon(dl, glyph, ImVec2(pos.x + padL + iconW / 2, pos.y + h / 2), iconW, Col(color, alpha));
     ImVec2 tp(pos.x + padL + iconW + gapW, pos.y + (h - ts.y) / 2);
@@ -639,9 +647,9 @@ void Draw(const state::Snapshot& s) {
         {g.suffocating, p.In(SS::Suffocation), icons::kWind, "Suffocating", kDanger, Edge::Severe},
         {g.encumbered, p.In(SS::Encumbered), icons::kWeight, "Encumbered", kWarn, Edge::Severe},
         {g.levelUp, p.levelUpsAvailable > 0, icons::kSparkles, levelLabel, kGold, Edge::Highlight},
-        {g.freezing, freezing, icons::kSnowflake, "Freezing", kCold, Edge::Severe},
+        {g.freezing, freezing, icons::kSnowflake, "", kCold, Edge::Severe},  // icon only
         {g.cold, p.In(SS::Cold) && !freezing, icons::kThermoCold, "Cold", kCold, Edge::Normal},
-        {g.overheating, overheating, icons::kFlame, "Overheating", kHot, Edge::Severe},
+        {g.overheating, overheating, icons::kFlame, "", kHot, Edge::Severe},  // icon only
         {g.hot, p.In(SS::Hot) && !overheating, icons::kThermoHot, "Hot", kHot, Edge::Normal},
         {g.wet, p.wetness > 0.02f, icons::kDroplets, wetLabel, kWater, Edge::Normal},
         {g.combat, p.In(SS::CombatState), icons::kSwords, "Combat", kCombat, Edge::Normal},
@@ -649,7 +657,7 @@ void Draw(const state::Snapshot& s) {
     };
     // Lay the visible pills out in rows no wider than the bars (plus a little), each row
     // centred; widths scale with each pill's fade so neighbours slide smoothly.
-    const float pillH = 26 * S, pillGap = 8 * S, maxRowW = barW + 120 * S;
+    const float pillH = kPillH * S, pillGap = 8 * S, maxRowW = barW + 120 * S;
     struct Placed {
         PillDef* def;
         float w;
