@@ -26,6 +26,9 @@ struct {
     int32_t status = -1, pointsApplied = -1, gainPerPoint = -1, gainIsPercent = -1, baseMax = -1;
     int32_t canLevelValue = -1, dontUseValue = -1, hideValue = -1, experience = -1;
     int32_t authorityGameMode = -1, statMultiplier = -1;  // UWorld, AShooterGameMode
+    // The game's own stats panel: UUI_Inventory -> UInventoryStatsPanel -> character panel,
+    // which has one UStatWidget per stat it offers (null or collapsed for the others).
+    int32_t uiStatsPanel = -1, playerStatsPanel = -1, statWidgets = -1, widgetVisibility = -1;
 } off;
 
 // FItemNetID (two uint32) is passed by value in one register: checked in the disassembly
@@ -299,7 +302,25 @@ constexpr int kStats = int(state::kStatusNames.size());
 
 // What a point adds, as ServerApplyLevelUp computes it for a player: the per-level amount
 // (a fraction of the base value for "percent" stats), times the game's per-stat multiplier.
-void ReadLevelling(void* pawn, state::Inventory& out) {
+// Which stats the game's own character panel offers. The status component's flags allow
+// more than the panel shows (its Blueprint only has widgets for some stats), so the panel
+// decides. False when it can't be read; then the flags alone decide.
+bool ReadOfferedStats(void* inventoryUi, bool (&offered)[kStats]) {
+    void *statsPanel = nullptr, *playerPanel = nullptr;
+    void* widgets[kStats] = {};
+    if (!SafeRead(inventoryUi, off.uiStatsPanel, statsPanel) || !SafeRead(statsPanel, off.playerStatsPanel, playerPanel) ||
+        !SafeRead(playerPanel, off.statWidgets, widgets))
+        return false;
+    bool any = false;
+    for (int i = 0; i < kStats; ++i) {
+        uint8_t vis = 1;  // ESlateVisibility: 1 Collapsed, 2 Hidden
+        offered[i] = widgets[i] && SafeRead(widgets[i], off.widgetVisibility, vis) && vis != 1 && vis != 2;
+        any |= offered[i];
+    }
+    return any;
+}
+
+void ReadLevelling(void* pawn, void* inventoryUi, state::Inventory& out) {
     void* status = nullptr;
     if (!SafeRead(pawn, off.status, status)) return;
     uint8_t points[kStats] = {}, isPercent[kStats] = {}, canValue[kStats] = {}, dontUse[kStats] = {}, hide[kStats] = {};
@@ -313,6 +334,8 @@ void ReadLevelling(void* pawn, state::Inventory& out) {
     void* mode = nullptr;
     bool haveMult = SafeRead(ue::World(), off.authorityGameMode, mode) && ue::IsA(mode, "ShooterGameMode") &&
                     SafeRead(mode, off.statMultiplier, mult);
+    bool offered[kStats] = {};
+    bool panel = ReadOfferedStats(inventoryUi, offered);
     for (int i = 0; i < kStats; ++i) {
         state::StatLevel& st = out.stats[i];
         st.shown = !dontUse[i] && !hide[i];
@@ -320,7 +343,7 @@ void ReadLevelling(void* pawn, state::Inventory& out) {
         float m = haveMult && mult[i] != 0 ? mult[i] : 1.0f;
         float per = isPercent[i] ? gain[i] * std::max(base[i], 1.0f) : gain[i];
         st.gain = per * m;
-        st.levelable = canValue[i] != 0;
+        st.levelable = canValue[i] != 0 && (!panel || offered[i]);
         st.canLevel = st.levelable && fnCanLevelUp && CallCanLevelUp(status, i);
     }
     SafeRead(status, off.experience, out.xp);
@@ -330,9 +353,9 @@ void ReadLevelling(void* pawn, state::Inventory& out) {
     if (!logged) {
         logged = true;
         for (int i = 0; i < kStats; ++i)
-            log::Info("level stat {} {}: points {} amount {} percent {} base {} mult {} -> +{} can {}", i,
+            log::Info("level stat {} {}: points {} amount {} percent {} base {} mult {} -> +{} flag {} panel {} can {}", i,
                       state::kStatusNames[i], points[i], gain[i], isPercent[i], base[i], haveMult ? mult[i] : -1.0f,
-                      out.stats[i].gain, int(out.stats[i].canLevel));
+                      out.stats[i].gain, canValue[i], panel ? int(offered[i]) : -1, int(out.stats[i].canLevel));
     }
 }
 
@@ -362,6 +385,10 @@ bool Init() {
     off.qualityIndex = pdb::Offset("UPrimalItem", "ItemQualityIndex");
     off.nextSpoil = pdb::Offset("UPrimalItem", "NextSpoilingTime");
 
+    off.uiStatsPanel = pdb::Offset("UUI_Inventory", "StatsPanel");
+    off.playerStatsPanel = pdb::Offset("UInventoryStatsPanel", "PlayerStatsPanel");
+    off.statWidgets = pdb::Offset("UStatsPanelWidget_Character", "Stats");
+    off.widgetVisibility = pdb::Offset("UWidget", "Visiblity");  // sic, the engine's spelling
     off.status = pdb::Offset("APrimalCharacter", "MyCharacterStatusComponent");
     off.pointsApplied = pdb::Offset("UPrimalCharacterStatusComponent", "NumberOfLevelUpPointsApplied");
     off.gainPerPoint = pdb::Offset("UPrimalCharacterStatusComponent", "AmountMaxGainedPerLevelUpValue");
@@ -429,7 +456,7 @@ void Read(state::Inventory& out) {
     if (out.gameScreen) return;  // the game's screen is up instead (for crafting)
     g_replacing = true;
 
-    ReadLevelling(ue::LocalPawn(), out);
+    ReadLevelling(ue::LocalPawn(), widget, out);
     void* inventory = OwnInventory();
     if (!inventory) return;
     SafeRead(inventory, off.maxItems, out.maxItems);
