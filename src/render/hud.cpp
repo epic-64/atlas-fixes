@@ -456,7 +456,7 @@ void DrawItemLog(ImDrawList* dl, const state::Player& p, float A, float S, ImVec
 
 // --- Single-row layout: everything about you in one capsule along the bottom centre -----
 //
-//   ━━━━━━  ━━━━ | (🍗) (💧) | B ━ | ❄ 💧64% ⚔
+//   B ━ | (🍗) (💧) |  ━━━━━━  ━━━━  | ❄ 💧64% ⚔      (health bar at the screen centre)
 //
 // Groups appear only when they have something in them; every item's width follows its
 // fade so the row re-centres smoothly.
@@ -610,41 +610,69 @@ void DrawSingleRow(ImDrawList* dl, const state::Player& p, float A, float S, ImV
         A *= alpha;
     }
 
-    // Measure: items (scaled by fade) with gaps, plus a separator between non-empty groups.
+    // Three sections: needs and vitamins on the left, vitals in the middle with the health
+    // bar pinned to the screen centre, statuses on the right. Sections and the sub-groups
+    // inside them are split by hairlines; empty ones fold away.
     const float gap = 10 * S, sepW = 22 * S;
-    float groupA[4] = {};
-    for (const Item& it : items) groupA[it.group] = std::max(groupA[it.group], it.alpha);
-    float total = 0;
-    int lastGroup = -1;
+    std::vector<const Item*> left, centre, right;
+    for (int grp : {2, 1})  // vitamins, then needs (nearest the bars)
+        for (const Item& it : items)
+            if (it.group == grp) left.push_back(&it);
     for (const Item& it : items) {
-        if (it.alpha < 0.01f) continue;
-        if (lastGroup >= 0 && it.group != lastGroup) total += sepW * std::min(groupA[it.group], groupA[lastGroup]);
-        else if (lastGroup >= 0) total += gap * it.alpha;
-        total += it.w * it.alpha;
-        lastGroup = it.group;
+        if (it.group == 0) centre.push_back(&it);
+        if (it.group == 3) right.push_back(&it);
     }
+    auto presence = [](const std::vector<const Item*>& seq) {
+        float a = 0;
+        for (const Item* it : seq) a = std::max(a, it->alpha);
+        return a;
+    };
+    // Walks a section: calls `place(item, x)` for each shown item and `sep(x, w)` for each
+    // hairline between sub-groups; returns the section's width.
+    auto walk = [&](const std::vector<const Item*>& seq, float x0, auto&& place, auto&& sep) {
+        float x = x0;
+        int lastGroup = -1;
+        for (const Item* it : seq) {
+            if (it->alpha < 0.01f) continue;
+            if (lastGroup >= 0 && it->group != lastGroup) {
+                float sw = sepW * it->alpha;
+                sep(x, sw);
+                x += sw;
+            } else if (lastGroup >= 0) {
+                x += gap * it->alpha;
+            }
+            place(it, x);
+            x += it->w * it->alpha;
+            lastGroup = it->group;
+        }
+        return x - x0;
+    };
+    auto none = [](auto&&...) {};
+    float leftW = walk(left, 0, none, none), centreW = walk(centre, 0, none, none), rightW = walk(right, 0, none, none);
+    float leftSep = sepW * presence(left), rightSep = sepW * presence(right);
+
+    const float healthW = centre.empty() ? 0 : centre.front()->w;
+    const float centreX = std::round(screen.x / 2 - healthW / 2);
+    const float leftX = centreX - leftSep - leftW, rightX = centreX + centreW + rightSep;
 
     const float capH = 40 * S, padX = 16 * S;
     const float cy = std::round(screen.y - 24 * S - capH / 2);
-    float x = std::round(screen.x / 2 - total / 2);
-    ImVec2 c0(x - padX, cy - capH / 2), c1(x + total + padX, cy + capH / 2);
+    ImVec2 c0(leftX - padX, cy - capH / 2), c1(rightX + rightW + padX, cy + capH / 2);
     dl->AddRectFilled(c0, c1, Col(kPanel, 0.55f * A), capH / 2);
     dl->AddRect(c0, c1, Col(kWhite, 0.07f * A), capH / 2, 0, 1.0f * S);
-    lastGroup = -1;
-    for (const Item& it : items) {
-        if (it.alpha < 0.01f) continue;
-        if (lastGroup >= 0 && it.group != lastGroup) {
-            float sw = sepW * std::min(groupA[it.group], groupA[lastGroup]);
-            float sx = std::round(x + sw / 2);
-            dl->AddLine(ImVec2(sx, cy - 9 * S), ImVec2(sx, cy + 9 * S), Col(kWhite, 0.14f * A), 1.0f * S);
-            x += sw;
-        } else if (lastGroup >= 0) {
-            x += gap * it.alpha;
-        }
-        it.draw(x, cy, A * it.alpha);
-        x += it.w * it.alpha;
-        lastGroup = it.group;
-    }
+
+    auto hairline = [&](float x, float w, float alpha) {
+        if (alpha < 0.01f) return;
+        float sx = std::round(x + w / 2);
+        dl->AddLine(ImVec2(sx, cy - 9 * S), ImVec2(sx, cy + 9 * S), Col(kWhite, 0.14f * A * alpha), 1.0f * S);
+    };
+    auto place = [&](const Item* it, float x) { it->draw(x, cy, A * it->alpha); };
+    auto sep = [&](float x, float w) { hairline(x, w, 1); };
+    walk(left, leftX, place, sep);
+    hairline(centreX - leftSep, leftSep, presence(left));
+    walk(centre, centreX, place, sep);
+    hairline(centreX + centreW, rightSep, presence(right));
+    walk(right, rightX, place, sep);
 }
 
 }  // namespace
