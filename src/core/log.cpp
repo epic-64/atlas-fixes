@@ -2,6 +2,8 @@
 
 #include <windows.h>
 
+#include <share.h>
+
 #include <cstdio>
 #include <mutex>
 #include <string>
@@ -20,7 +22,7 @@ void Init(void* dllModule) {
     if (n == 0 || n >= MAX_PATH) return;
     std::wstring p(path, n);
     p = p.substr(0, p.find_last_of(L"\\/") + 1) + L"atlas-fixes.log";
-    _wfopen_s(&g_file, p.c_str(), L"w");
+    g_file = _wfsopen(p.c_str(), L"w", _SH_DENYWR);  // others may read it while the game runs
 }
 
 void Write(std::string_view line) {

@@ -65,6 +65,7 @@ struct Caller {
     bool mainHud = false;  // AShooterHUD::DrawUIHUD
     bool infoHint = false;  // AShooterHUD::ShowInfoItems ("Equip Fists or Torch and Use to harvest ...")
     bool itemLog = false;   // AShooterHUD::DrawItemHUDNOtifications ("ADDED: 1x Stone"); our HUD has its own
+    bool structure = false;  // APrimalStructure*::DrawHUD: name, slots, health, quick pickup timer, ...
 };
 std::unordered_map<uintptr_t, Caller> g_callers;  // by return address
 std::unordered_set<uintptr_t> g_loggedSites;
@@ -150,6 +151,19 @@ bool LooksLikePrompt(std::string_view s) {
     return false;
 }
 
+// "[LeftAlt]": a key on its own, with no action next to it.
+bool BareKey(std::string_view s) {
+    while (!s.empty() && (s.back() == ' ' || s.back() == '\n')) s.remove_suffix(1);
+    while (!s.empty() && (s.front() == ' ' || s.front() == '\n')) s.remove_prefix(1);
+    return s.size() >= 3 && s.front() == '[' && s.find(']') == s.size() - 1;
+}
+
+bool ContainsFold(std::string_view s, std::string_view needle) {
+    for (size_t i = 0; i + needle.size() <= s.size(); ++i)
+        if (StartsWithFold(s.substr(i), needle)) return true;
+    return false;
+}
+
 // First return address on the stack that isn't canvas plumbing: the game code that asked
 // for this text. Cached per return address (SymFromAddr is slow).
 const Caller* FindCaller(void* const* frames, USHORT count, uintptr_t& site) {
@@ -171,6 +185,7 @@ const Caller* FindCaller(void* const* frames, USHORT count, uintptr_t& site) {
             c.mainHud = n == "AShooterHUD::DrawUIHUD";
             c.infoHint = n == "AShooterHUD::ShowInfoItems";
             c.itemLog = n == "AShooterHUD::DrawItemHUDNOtifications";
+            c.structure = n.starts_with("APrimalStructure") && n.ends_with("::DrawHUD");
             it = g_callers.emplace(ret, std::move(c)).first;
         }
         if (it->second.fn) {
@@ -200,7 +215,13 @@ void Classify(Line& l) {
         l.caller = c->name + buf;
     }
 
-    if (StartsWithFold(l.text, "Wetness") || (c && c->itemLog)) l.kind = Kind::Suppressed;
+    // Structure info (name, slots, health, quick pickup timer, key hints) is all in the
+    // structure's own UI; only real prompts ("[E] Access Inventory") stay. Company IDs are
+    // noise in single player.
+    bool structureInfo = c && c->structure && config::GetBool("text:hideStructureInfo", true) &&
+                         (!LooksLikePrompt(l.text) || BareKey(l.text));
+    if (StartsWithFold(l.text, "Wetness") || (c && c->itemLog) || structureInfo || ContainsFold(l.text, "Company ID"))
+        l.kind = Kind::Suppressed;
     else if (c && c->actorDrawHud) l.kind = Kind::Nameplate;
     else if (LooksLikePrompt(l.text)) l.kind = Kind::Prompt;
     else if (c && c->mainHud && l.centreX && l.centreY) l.kind = Kind::Hint;  // "Requires Skill ..."
@@ -375,8 +396,10 @@ void __fastcall TileDrawDetour(void* item, void* canvas) {
         // Hidden unless the user says otherwise: the status icons in the bottom-right corner
         // (our HUD shows those states) and the item log's icons (our HUD has its own log).
         std::string_view fn = c->name;
+        // Also structures' own icons (the crosshair next to "[LeftAlt]").
         bool byDefault = fn == "UPrimalCharacterStatusComponent::DrawLocalPlayerHUD" ||
-                         fn == "AShooterHUD::DrawItemHUDNOtifications";
+                         fn == "AShooterHUD::DrawItemHUDNOtifications" ||
+                         (c->structure && config::GetBool("text:hideStructureInfo", true));
         it = g_siteHidden.emplace(site, config::GetBool("hideimage:" + im.caller, byDefault)).first;
     }
     im.hidden = it->second;

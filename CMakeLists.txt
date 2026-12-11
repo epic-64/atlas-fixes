@@ -69,6 +69,8 @@ add_library(atlas_fixes SHARED
     src/game/vanilla_hud.cpp
     src/game/canvas_text.cpp
     src/game/wild_levels.cpp
+    src/game/free_camera.cpp
+    src/game/weapon_harvest.cpp
     src/render/fonts.cpp
     src/render/game_textures.cpp
     src/render/hud.cpp

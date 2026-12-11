@@ -9,6 +9,8 @@
 #include "core/pdb.h"
 #include "game/state.h"
 #include "game/canvas_text.h"
+#include "game/free_camera.h"
+#include "game/weapon_harvest.h"
 #include "game/wild_levels.h"
 #include "game/ue.h"
 #include "game/vanilla_hud.h"
@@ -37,6 +39,7 @@ bool IsGameClient() {
 // Runs on the game thread after every engine tick.
 void OnGameTick(float delta) {
     af::state::Update(delta);
+    af::free_camera::Update(delta);
     af::vanilla_hud::Update();
     af::canvas_text::EndFrame();
 }
@@ -72,6 +75,8 @@ DWORD WINAPI InitThread(LPVOID) {
     if (!ue::InstallTickHook(&OnGameTick)) return 1;
     if (!canvas_text::Init()) log::Error("canvas text restyling unavailable");
     if (!wild_levels::Init()) log::Error("fixed wild levels unavailable");
+    if (!weapon_harvest::Init()) log::Error("harvesting with a weapon unavailable");
+    if (!free_camera::Init()) log::Error("free camera unavailable");
     if (!overlay::Install(g_module)) log::Error("overlay hooks failed; running without overlay");
     log::Info("atlas-fixes ready");
     return 0;

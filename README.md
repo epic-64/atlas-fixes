@@ -58,6 +58,8 @@ Anything with nothing to report fades out: full health and full stamina fold awa
 - **Bottom left: buffs and debuffs**, level with the bottom of the vitals. Each has its icon, a time-left bar, its timer on top and a stack count. A tile pulses in its last 10 s.
 - **Next to the crosshair: the item log**, showing pickups and removals ("+12 Wood"), so gathering reads at a glance.
 
+**Less clutter in the world.** Looking at a structure shows only its prompts ("[E] Access Inventory"). Its name, slot count, health, quick pickup timer and bare key hints like "[LeftAlt]" are hidden, because the structure's own UI shows them (Text tab, "Hide structure info"). "Company ID" text is always hidden: it's no use in single player.
+
 Item and buff icons are the game's own textures. `src/render/game_textures.cpp` follows a `UTexture2D` to its D3D11 shader resource view on the render thread, which owns it. This is the one exception to the rule that render code never touches game objects.
 
 Pieces of the vanilla HUD are hidden per widget (`src/game/vanilla_hud.cpp`) and chosen in the overlay's **HUD** tab. Choices persist in `atlas-fixes.ini`.
@@ -75,3 +77,11 @@ The icons are Lucide (ISC), embedded in the DLL. Text uses Windows' Segoe UI Sem
 1. **Pipeline (current milestone).** The DLL loads, the PDB resolves, the game-thread snapshot and the DX11 ImGui overlay work, and it shows live player stats.
 2. **RmlUi** (HTML/CSS-style UI) with a D3D11 render backend and hot reload. ImGui stays on as the developer inspector.
 3. Replace vanilla screens one at a time: hide each UMG widget, draw ours, and route actions through game functions on the game thread.
+
+## Gameplay
+
+These are set in the overlay's **Gameplay** tab, and all of them are on by default.
+
+- **Wild creatures at typical strength.** There are no random levels: each species spawns at the average of what the game would roll, the same everywhere.
+- **Free camera outside combat mode.** In third person, out of combat mode (with or without a weapon), the character turns to face where it walks instead of where the camera looks, so the camera orbits freely around it, also while walking. Movement stays relative to the camera: S walks toward the camera, facing it, never backwards. Swinging a weapon or fists turns the character quickly to the camera, so hits land on the crosshair. In combat mode (the game's own `IsInCombat`), first person, riding, seated or on a ladder, the game behaves as usual (`src/game/free_camera.cpp`).
+- **Harvest with a weapon in hand.** "Use" on berries, fibre, thatch and the like works whatever you hold. The game requires the held weapon to allow it (fists do, swords and tools don't), so while it checks, the mod grants that to the held weapon, then takes it back (`src/game/weapon_harvest.cpp`).

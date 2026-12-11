@@ -109,6 +109,9 @@ void HudTab() {
 void TextTab() {
     bool restyle = config::GetBool("text:restyle", true);
     if (ImGui::Checkbox("Restyle prompts and nameplates", &restyle)) config::SetBool("text:restyle", restyle);
+    bool structureInfo = config::GetBool("text:hideStructureInfo", true);
+    if (ImGui::Checkbox("Hide structure info (name, slots, health, pickup timer)", &structureInfo))
+        config::SetBool("text:hideStructureInfo", structureInfo);
     canvas_text::Frame frame = canvas_text::Latest();
     ImGui::TextDisabled("canvas %.0fx%.0f, %d lines", frame.canvasW, frame.canvasH, int(frame.lines.size()));
     if (ImGui::BeginTable("text", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable | ImGuiTableFlags_ScrollY,
@@ -190,6 +193,16 @@ void Draw(const state::Snapshot& s) {
                 config::SetBool("gameplay:fixedWildLevels", fixed);
             ImGui::TextDisabled("No random levels: each species spawns at the average of what the game\n"
                                 "would roll, the same everywhere. Applies to newly spawned creatures.");
+            ImGui::Spacing();
+            bool freeCam = config::GetBool("gameplay:freeCamera", true);
+            if (ImGui::Checkbox("Free camera outside combat mode", &freeCam)) config::SetBool("gameplay:freeCamera", freeCam);
+            ImGui::TextDisabled("Third person, out of combat mode: the character faces where it walks (never\n"
+                                "backwards) and the camera orbits freely. Attacking turns it to the camera.");
+            ImGui::Spacing();
+            bool harvest = config::GetBool("gameplay:harvestWithWeapon", true);
+            if (ImGui::Checkbox("Harvest with a weapon in hand", &harvest))
+                config::SetBool("gameplay:harvestWithWeapon", harvest);
+            ImGui::TextDisabled("Pick berries, fibre and the like without putting your weapon away.");
             ImGui::EndTabItem();
         }
         if (ImGui::BeginTabItem("Status")) {

@@ -165,19 +165,14 @@ std::string ReadFString(const void* base, int32_t offset, int maxChars) {
     return Narrow(buf.c_str(), n);
 }
 
-bool ReadBoolProperty(const void* object, std::string_view property, bool& out) {
+bool FindBoolProperty(const void* object, std::string_view property, BoolLocation& where) {
     void* cls = nullptr;
     if (!SafeRead(object, off.objClass, cls)) return false;
-    // Where the bool lives: byte offset in the object and the bit mask within that byte.
-    struct Location {
-        int32_t offset = -1;
-        uint8_t mask = 0;
-    };
-    static std::map<std::pair<void*, std::string>, Location, std::less<>> cache;
+    static std::map<std::pair<void*, std::string>, BoolLocation, std::less<>> cache;
     auto key = std::make_pair(cls, std::string(property));
     auto it = cache.find(key);
     if (it == cache.end()) {
-        Location loc;
+        BoolLocation loc;
         for (void* c = cls; c && loc.offset < 0;) {
             void* field = nullptr;
             SafeRead(c, off.structChildren, field);
@@ -203,11 +198,27 @@ bool ReadBoolProperty(const void* object, std::string_view property, bool& out) 
         if (loc.offset < 0) log::Error("bool property not found: {}::{}", ObjectName(cls), property);
         it = cache.emplace(std::move(key), loc).first;
     }
+    where = it->second;
+    return where.offset >= 0;
+}
+
+bool ReadBoolProperty(const void* object, std::string_view property, bool& out) {
+    BoolLocation where;
     uint8_t byte = 0;
-    if (it->second.offset < 0 || !SafeRead(object, it->second.offset, byte)) return false;
-    out = (byte & it->second.mask) != 0;
+    if (!FindBoolProperty(object, property, where) || !SafeRead(object, where.offset, byte)) return false;
+    out = (byte & where.mask) != 0;
     return true;
 }
+
+bool WriteBoolProperty(void* object, std::string_view property, bool value) {
+    BoolLocation where;
+    uint8_t byte = 0;
+    if (!FindBoolProperty(object, property, where) || !SafeRead(object, where.offset, byte)) return false;
+    byte = value ? uint8_t(byte | where.mask) : uint8_t(byte & ~where.mask);
+    return SafeCopy(static_cast<uint8_t*>(object) + where.offset, &byte, 1);
+}
+
+
 
 double WorldTime() {
     double t = -1;

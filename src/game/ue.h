@@ -47,6 +47,14 @@ std::string ReadFString(const void* base, int32_t offset, int maxChars = 256);
 // Reads a bool UPROPERTY by name through the object's class reflection data, so native
 // bitfields work too (the PDB doesn't give their bit positions). False if not found.
 bool ReadBoolProperty(const void* object, std::string_view property, bool& out);
+bool WriteBoolProperty(void* object, std::string_view property, bool value);
+
+// Where a bool UPROPERTY lives in objects of `object`'s class: byte offset and bit mask.
+struct BoolLocation {
+    int32_t offset = -1;
+    uint8_t mask = 0;
+};
+bool FindBoolProperty(const void* object, std::string_view property, BoolLocation& where);
 
 // UWorld::TimeSeconds of the current world (game time, pauses with the game). -1 if unknown.
 double WorldTime();
