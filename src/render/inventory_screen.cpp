@@ -508,16 +508,21 @@ void DrawCharacter(const state::Snapshot& s, ImVec2 a, ImVec2 b, float A, float 
         // Condition: vitamins and temperature, which the HUD only shows when they matter.
         SectionLabel(dl, ImVec2(x, y), "Condition", A);
         y += f.label->FontSize + 10 * S;
-        const char* letters[4] = {"Vitamin A", "Vitamin B", "Vitamin C", "Vitamin D"};
-        constexpr Rgb vit[4] = {{0.98f, 0.78f, 0.36f}, {0.56f, 0.86f, 0.46f}, {0.42f, 0.78f, 0.98f}, {0.84f, 0.58f, 0.96f}};
+        constexpr const char* glyphs[4] = {icons::kCarrot, icons::kBeef, icons::kCherry, icons::kFish};
+        const float iconW = f.label->FontSize * 1.4f;
+        float nameW = 0;
+        for (const char* n : kVitaminFood) nameW = std::max(nameW, f.label->CalcTextSizeA(f.label->FontSize, FLT_MAX, 0, n).x);
         for (int v = 0; v < 4; ++v) {
             int idx = 12 + v;
             float max = p.max[idx], vfrac = max > 0 ? std::clamp(p.current[idx] / max, 0.0f, 1.0f) : 0.0f;
             bool low = p.In(state::VitaminState(v, 0)) || p.In(state::VitaminState(v, 1));
             bool high = p.In(state::VitaminState(v, 2)) || p.In(state::VitaminState(v, 3));
-            Rgb color = low || high ? kWarn : vit[v];
-            dl->AddText(f.label, f.label->FontSize, ImVec2(x, y), Col(kWhite, 0.75f * A), letters[v]);
-            float bx = x + 86 * S, bw = leftW - 86 * S - 70 * S, bh = 6 * S, by = y + f.label->FontSize / 2 - bh / 2;
+            Rgb color = low || high ? kWarn : kVitamin[v];
+            Icon(dl, glyphs[v], ImVec2(x + f.label->FontSize * 0.55f, y + f.label->FontSize / 2), f.label->FontSize * 0.95f,
+                 Col(kVitamin[v], A));
+            dl->AddText(f.label, f.label->FontSize, ImVec2(x + iconW, y), Col(kWhite, 0.75f * A), kVitaminFood[v]);
+            const float labelW = iconW + nameW + 14 * S;
+            float bx = x + labelW, bw = leftW - labelW - 70 * S, bh = 6 * S, by = y + f.label->FontSize / 2 - bh / 2;
             dl->AddRectFilled(ImVec2(bx, by), ImVec2(bx + bw, by + bh), Col({0, 0, 0}, 0.5f * A), bh / 2);
             if (vfrac > 0.003f)
                 dl->AddRectFilled(ImVec2(bx, by), ImVec2(bx + std::max(bh, bw * vfrac), by + bh), Col(color, A), bh / 2);

@@ -31,8 +31,7 @@ enum Stat { Health = 0, Stamina = 1, Torpidity = 2, Oxygen = 3, Food = 4, Water 
 // ---------------------------------------------------------------------------------------
 // Palette
 
-constexpr Rgb kVitamin[4] = {{0.98f, 0.78f, 0.36f}, {0.56f, 0.86f, 0.46f}, {0.42f, 0.78f, 0.98f}, {0.84f, 0.58f, 0.96f}};
-constexpr const char* kVitaminLetters[4] = {"A", "B", "C", "D"};
+constexpr const char* kVitaminGlyphs[4] = {icons::kCarrot, icons::kBeef, icons::kCherry, icons::kFish};
 
 
 // ---------------------------------------------------------------------------------------
@@ -494,23 +493,21 @@ void DrawSingleRow(ImDrawList* dl, const state::Player& p, float A, float S, ImV
         }
     }
 
-    // Group 2: vitamins, only the flagged ones: letter and a short bar.
+    // Group 2: vitamins, only the flagged ones: their food group's icon and a short bar.
     for (int v = 0; v < 4; ++v) {
         bool lowest = p.In(state::VitaminState(v, 0)), low = p.In(state::VitaminState(v, 1));
         bool high = p.In(state::VitaminState(v, 2)), highest = p.In(state::VitaminState(v, 3));
         g.vitaminFlag[v].Update(lowest || low || high || highest, dt);
         Rgb c = lowest || highest ? kDanger : Mix(kVitamin[v], kWarn, 0.7f);
         float frac = Frac(p, VitaminA + v);
-        const char* letter = kVitaminLetters[v];
+        const char* glyph = kVitaminGlyphs[v];
         const float bw = 34 * S, bh = 5 * S, lr = 10 * S, lw = 2 * lr + 5 * S;
         bool deadly = lowest || highest;
         items.push_back({2, lw + bw, g.vitaminFlag[v].alpha, [=, &f](float x, float cy, float a) {
                              ImVec2 lc(x + lr, cy);
                              dl->AddCircleFilled(lc, lr, Col(kPanel, 0.6f * a), 24);
                              dl->AddCircle(lc, lr - 1 * S, Col(c, 0.7f * a), 24, 1.5f * S);
-                             ImVec2 ts = f.label->CalcTextSizeA(f.label->FontSize, FLT_MAX, 0, letter);
-                             ShadowText(dl, f.label, ImVec2(lc.x - ts.x / 2, cy - ts.y / 2), Col(Mix(c, kWhite, 0.4f), a), a,
-                                        letter);
+                             Icon(dl, glyph, lc, 13 * S, Col(Mix(c, kWhite, 0.3f), a));
                              if (deadly) DangerMark(dl, lc, lr, a, S);
                              ImVec2 b0(x + lw, std::round(cy - bh / 2)), b1(x + lw + bw, b0.y + bh);
                              dl->AddRectFilled(b0, b1, Col({0, 0, 0}, 0.45f * a), bh / 2);
@@ -780,7 +777,7 @@ void Draw(const state::Snapshot& s) {
 
     // --- Vitamins: their own card right of the vitals, one bar each ----------------------
     {
-        const float rowH = 19 * S, padX = 12 * S, padY = 9 * S, h = 6 * S, w = 130 * S, letterW = 16 * S;
+        const float rowH = 19 * S, padX = 12 * S, padY = 9 * S, h = 6 * S, w = 130 * S, letterW = 22 * S;
         const float cardW = padX + letterW + w + padX, cardH = padY + 4 * rowH + padY - 4 * S;
         const float x0 = barX + barW + 64 * S, y1 = screen.y - 24 * S, y0 = y1 - cardH;
         dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x0 + cardW, y1), Col(kPanel, 0.55f * A), 8 * S);
@@ -792,9 +789,7 @@ void Draw(const state::Snapshot& s) {
             // Quiet while fine; flagged ones light up, the worst ones pulse.
             float a = A * (lowest || highest ? 0.75f + 0.25f * Pulse(5) : low || high ? 1.0f : 0.7f);
             float rowY = y0 + padY + rowH * v + (rowH - 4 * S) / 2;
-            const char* letter = kVitaminLetters[v];
-            ImVec2 ts = f.label->CalcTextSizeA(f.label->FontSize, FLT_MAX, 0, letter);
-            ShadowText(dl, f.label, ImVec2(x0 + padX, rowY - ts.y / 2), Col(Mix(c, kWhite, 0.45f), a), a, letter);
+            Icon(dl, kVitaminGlyphs[v], ImVec2(x0 + padX + 8 * S, rowY), 16 * S, Col(Mix(c, kWhite, 0.3f), a));
             float bx = x0 + padX + letterW;
             ImVec2 b0(bx, std::round(rowY - h / 2)), b1(bx + w, std::round(rowY - h / 2) + h);
             dl->AddRectFilled(b0, b1, Col({0, 0, 0}, 0.45f * a), h / 2);

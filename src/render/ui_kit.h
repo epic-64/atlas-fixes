@@ -24,6 +24,11 @@ inline constexpr Rgb kTorpor{0.66f, 0.50f, 0.95f};
 inline constexpr Rgb kDanger{0.96f, 0.30f, 0.30f};
 inline constexpr Rgb kWarn{0.98f, 0.70f, 0.22f};
 inline constexpr Rgb kWhite{1, 1, 1};
+// Vitamins A-D by the food group that feeds them, in the game's own colours (its tutorial:
+// "pale green is your vegetable intake, purple is your meat intake, orange is fruit, and
+// blue is fish/dairy").
+inline constexpr Rgb kVitamin[4] = {{0.60f, 0.86f, 0.50f}, {0.76f, 0.56f, 0.96f}, {0.98f, 0.66f, 0.30f}, {0.40f, 0.70f, 0.98f}};
+inline constexpr const char* kVitaminFood[4] = {"Vegetables", "Meat", "Fruit", "Fish & dairy"};
 inline constexpr Rgb kCold{0.55f, 0.80f, 1.00f};
 inline constexpr Rgb kHot{1.00f, 0.60f, 0.25f};
 inline constexpr Rgb kXp{0.45f, 0.86f, 0.76f};
