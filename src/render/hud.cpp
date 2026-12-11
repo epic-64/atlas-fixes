@@ -100,6 +100,7 @@ struct {
     IdleFade staminaFade;
     Presence oxygen, torpor;
     Presence cold, freezing, hot, overheating, levelUp, wet, combat, indoors;
+    Presence starving, dehydrated, suffocating, encumbered;
     Presence hotbar;
     std::array<Presence, state::kHotbarSlots> equipped;
     std::unordered_map<std::string, float> buffAge;  // seconds each shown buff has been up
@@ -232,6 +233,7 @@ struct Need {
     Rgb color;
     float emphasis;  // 0 = calm (dimmed), 1 = needs attention
     float alpha;     // presence (conditional needs fade in/out)
+    bool hurting = false;  // the game says it's doing damage (starvation, dehydration, ...)
 };
 
 Need DepletingNeed(const char* glyph, float frac, Rgb base) {
@@ -497,6 +499,11 @@ void Draw(const state::Snapshot& s) {
     };
     needs[3].alpha = g.oxygen.alpha;
     needs[4].alpha = g.torpor.alpha;
+    using SS = state::StatusState;
+    needs[0].hurting = p.In(SS::Starvation);
+    needs[1].hurting = p.In(SS::Dehydration);
+    needs[2].hurting = p.In(SS::Encumbered);
+    needs[3].hurting = p.In(SS::Suffocation);
 
     float cx = left + radius;
     float cy = y - radius;
@@ -504,6 +511,19 @@ void Draw(const state::Snapshot& s) {
         if (n.alpha < 0.01f) continue;
         float a = A * n.alpha * (0.55f + 0.45f * n.emphasis);
         Ring(dl, ImVec2(cx, cy), radius, n.frac, n.glyph, n.color, a, S);
+        if (n.hurting) {
+            // Pulsing red halo, plus a "!" badge on the top-right of the ring.
+            float pulse = Pulse(6);
+            float halo = A * n.alpha * (0.45f + 0.55f * pulse);
+            dl->AddCircle(ImVec2(cx, cy), radius + (3 + 2 * pulse) * S, Col(kDanger, halo), 40, 2.0f * S);
+            ImVec2 bc(cx + radius * 0.72f, cy - radius * 0.72f);
+            float br = 7 * S;
+            dl->AddCircleFilled(bc, br, Col(kDanger, A * n.alpha), 20);
+            ImFont* bf = f.label;
+            ImVec2 ts = bf->CalcTextSizeA(bf->FontSize, FLT_MAX, 0, "!");
+            dl->AddText(bf, bf->FontSize, ImVec2(std::round(bc.x - ts.x / 2), std::round(bc.y - ts.y / 2)),
+                        Col(kWhite, A * n.alpha), "!");
+        }
         cx += (2 * radius + gap) * n.alpha;  // conditional chips slide in/out smoothly
     }
 
@@ -573,7 +593,6 @@ void Draw(const state::Snapshot& s) {
 
     // --- Status pills ----------------------------------------------------------------------
     // Severe temperature states replace the mild ones, so at most one pill per side shows.
-    using SS = state::StatusState;
     bool freezing = p.In(SS::Hypothermia), overheating = p.In(SS::Hyperthermia);
     char levelLabel[32], wetLabel[32];
     if (p.levelUpsAvailable > 1) snprintf(levelLabel, sizeof(levelLabel), "Level up \xC3\x97%d", p.levelUpsAvailable);
@@ -587,6 +606,11 @@ void Draw(const state::Snapshot& s) {
         Rgb color;
         Edge edge;
     } pills[] = {
+        // Things hurting you right now come first.
+        {g.dehydrated, p.In(SS::Dehydration), icons::kDroplet, "Dehydrated", kDanger, Edge::Severe},
+        {g.starving, p.In(SS::Starvation), icons::kDrumstick, "Starving", kDanger, Edge::Severe},
+        {g.suffocating, p.In(SS::Suffocation), icons::kWind, "Suffocating", kDanger, Edge::Severe},
+        {g.encumbered, p.In(SS::Encumbered), icons::kWeight, "Encumbered", kWarn, Edge::Severe},
         {g.levelUp, p.levelUpsAvailable > 0, icons::kSparkles, levelLabel, kGold, Edge::Highlight},
         {g.freezing, freezing, icons::kSnowflake, "Freezing", kCold, Edge::Severe},
         {g.cold, p.In(SS::Cold) && !freezing, icons::kThermoCold, "Cold", kCold, Edge::Normal},
