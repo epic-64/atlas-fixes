@@ -3,6 +3,7 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cwctype>
 #include <mutex>
@@ -264,6 +265,23 @@ const Caller* FindCaller(void* const* frames, USHORT count, uintptr_t& site) {
     return nullptr;
 }
 
+// The game's wetness readout is two texts on one line: "Wetness:" and the number to its
+// right ("45%"), in either order. Where "Wetness:" was lately, to catch the number.
+struct {
+    float x = 0, y = 0;
+    uint64_t frame = 0;
+    bool seen = false;
+} g_wetness;
+
+bool IsWetnessValue(const Line& l) {
+    if (!g_wetness.seen || g_stats.frames > g_wetness.frame + 2) return false;
+    if (std::fabs(l.y - g_wetness.y) > 6 || l.x <= g_wetness.x || l.x - g_wetness.x > 400) return false;
+    if (l.text.empty() || l.text.size() > 12) return false;
+    for (char ch : l.text)  // a number, maybe with a percent sign: "45", "45%", "45.0 %"
+        if (!std::isdigit(static_cast<unsigned char>(ch)) && ch != '.' && ch != ',' && ch != '%' && ch != ' ') return false;
+    return true;
+}
+
 // Works out who drew a line and what it is.
 void Classify(Line& l) {
     void* frames[12];
@@ -292,7 +310,9 @@ void Classify(Line& l) {
     bool corpseName = c && c->name == "APrimalCharacter::DrawHUD" &&
                       (ContainsFold(l.text, "(Dead)") || StartsWithFold(l.text, "Decomposes")) &&
                       config::GetBool("text:hideCorpseName", true);
-    if (StartsWithFold(l.text, "Wetness") || (c && c->itemLog) || structureInfo || corpseName ||
+    bool wetness = StartsWithFold(l.text, "Wetness");
+    if (wetness) g_wetness = {l.x, l.y, g_stats.frames, true};
+    if (wetness || IsWetnessValue(l) || (c && c->itemLog) || structureInfo || corpseName ||
         ContainsFold(l.text, "Company ID"))
         l.kind = Kind::Suppressed;
     else if (c && c->actorDrawHud) {
