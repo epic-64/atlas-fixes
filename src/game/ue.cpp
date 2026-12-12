@@ -24,6 +24,8 @@ struct {
         boolFieldMask, worldTime, classDefaultObject;
     int32_t engineGameViewport, viewportWorld, worldGameInstance, gameInstanceLocalPlayers,
         playerController, controllerPawn;
+    int32_t objIndex;        // UObjectBase::InternalIndex
+    int32_t objectChunks;    // FUObjectArray::ObjObjects + FChunkedFixedUObjectArray::Objects
     int32_t objectArrayNum;  // FUObjectArray::ObjObjects + FChunkedFixedUObjectArray::NumElements
 } off;
 
@@ -99,6 +101,8 @@ bool Resolve() {
     int32_t objObjects = Field("FUObjectArray", "ObjObjects", ok);
     int32_t numElements = Field("FChunkedFixedUObjectArray", "NumElements", ok);
     off.objectArrayNum = objObjects + numElements;
+    off.objectChunks = objObjects + Field("FChunkedFixedUObjectArray", "Objects", ok);
+    off.objIndex = Field("UObjectBase", "InternalIndex", ok);
     return ok;
 }
 
@@ -178,6 +182,16 @@ int32_t ObjectCount() {
     int32_t n = 0;
     SafeRead(g.gUObjectArray, off.objectArrayNum, n);
     return n;
+}
+
+bool IsLive(const void* object) {
+    constexpr int32_t kChunk = 0x10000, kItemSize = 0x10;  // elements per chunk, sizeof(FUObjectItem)
+    int32_t index = -1;
+    void *chunks = nullptr, *chunk = nullptr, *entry = nullptr;
+    if (!object || !SafeRead(object, off.objIndex, index) || index < 0 || index >= ObjectCount()) return false;
+    return SafeRead(g.gUObjectArray, off.objectChunks, chunks) &&
+           SafeRead(chunks, (index / kChunk) * int32_t(sizeof(void*)), chunk) &&
+           SafeRead(chunk, (index % kChunk) * kItemSize, entry) && entry == object;
 }
 
 std::string ReadFString(const void* base, int32_t offset, int maxChars) {

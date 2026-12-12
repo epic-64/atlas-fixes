@@ -47,6 +47,10 @@ void* DefaultObject(const void* cls);
 
 int32_t ObjectCount();
 
+// Whether `object` is a UObject that still exists: the engine's object table has it at its
+// own index. For pointers the game may leave behind after deleting the object.
+bool IsLive(const void* object);
+
 // Reads the FString at `base + offset` as UTF-8 (at most `maxChars` characters).
 std::string ReadFString(const void* base, int32_t offset, int maxChars = 256);
 

@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <format>
 #include <mutex>
 #include <unordered_map>
 #include <vector>
@@ -586,55 +587,62 @@ uint64_t Mix64(uint64_t h, uint64_t v) {  // FNV-1a over the value's bytes
     return h;
 }
 
+// The craft queue, the job being made first. The game keeps it in two places
+// (UPrimalInventoryComponent::TickCraftQueue): ItemCraftQueueEntries has one entry per
+// recipe with how many still wait. When an entry's turn comes, its whole count moves to the
+// item (CraftQueue) and the item to CraftingItems, while the entry stays with quantity 0
+// until they are made; ordering more of it meanwhile counts up the entry again.
+void ReadCraftQueue(void* inventory, void* controller, std::vector<state::CraftJob>& queue) {
+    std::string seen;  // the raw numbers, for the log
+    for (void* item : ReadItemArray(inventory, off.craftingItems, 64)) {
+        state::CraftJob job;
+        uint16_t count = 0;
+        if (!SafeRead(item, off.itemId, job.id) || !SafeRead(item, off.itemCraftQueue, count)) continue;
+        seen += std::format(" making {}x{}", job.id.id1, count);
+        if (count == 0) continue;
+        job.count = count;
+        if (fnGetItemIcon) job.icon = CallGetItemIcon(item, controller);
+        if (!job.icon) SafeRead(item, off.itemIcon, job.icon);
+        job.name = ue::ReadFString(item, off.name, 64);
+        if (queue.empty() && fnCraftingPercent) {
+            float p = CallItemFloat(fnCraftingPercent, item);
+            job.progress = std::clamp(p > 1.0f ? p / 100.0f : p, 0.0f, 1.0f);
+        }
+        queue.push_back(std::move(job));
+    }
+    ue::TArray<CraftQueueEntry> entries{};
+    if (off.craftQueueEntries >= 0) SafeRead(inventory, off.craftQueueEntries, entries);
+    for (int i = 0; i < std::min(entries.num, 64); ++i) {
+        CraftQueueEntry e{};
+        if (!SafeRead(entries.data, i * int32_t(sizeof(CraftQueueEntry)), e)) break;
+        seen += std::format(" waiting {}x{}{}", e.id.id1, e.quantity, e.isRepair ? " (repair)" : "");
+        if (e.quantity <= 0) continue;  // all of it is being made
+        auto it = std::find_if(queue.begin(), queue.end(), [&](const state::CraftJob& j) { return j.id == e.id; });
+        if (it != queue.end()) {
+            it->count += e.quantity;
+            continue;
+        }
+        state::CraftJob job;  // its name and icon: from the recipe, in ReadCrafting
+        job.id = e.id;
+        job.count = e.quantity;
+        queue.push_back(std::move(job));
+    }
+    static std::string last;
+    static int logged = 0;  // the first changes, to check this against the game
+    if (seen != last && logged < 30) {
+        ++logged;
+        log::Info("craft queue:{}", seen.empty() ? " empty" : seen);
+    }
+    last = std::move(seen);
+}
+
 void ReadCrafting(void* inventory, void* controller, state::Inventory& out) {
     static std::vector<CachedRecipe> cache;
     static uint64_t engramSig = 0, stockSig = 0;
     static double lastFull = -1;
     constexpr double kFullRefresh = 5.0;
 
-    // The queue first: the recipes' queued counts come from it. The whole queue is
-    // ItemCraftQueueEntries (the server sends it to us: ClientUpdateInventoryCraftQueue);
-    // CraftingItems holds only what is being made right now, which gives the progress.
-    std::vector<void*> making = ReadItemArray(inventory, off.craftingItems, 64);
-    ue::TArray<CraftQueueEntry> entries{};
-    if (off.craftQueueEntries >= 0 && SafeRead(inventory, off.craftQueueEntries, entries) && entries.num > 0) {
-        for (int i = 0; i < std::min(entries.num, 64); ++i) {
-            CraftQueueEntry e{};
-            if (!SafeRead(entries.data, i * int32_t(sizeof(CraftQueueEntry)), e) || e.quantity <= 0) continue;
-            state::CraftJob job;
-            job.id = e.id;
-            job.count = e.quantity;
-            for (void* item : making) {  // the one being made: its progress, and its look
-                state::ItemId id;
-                if (!SafeRead(item, off.itemId, id) || !(id == job.id)) continue;
-                if (fnGetItemIcon) job.icon = CallGetItemIcon(item, controller);
-                if (!job.icon) SafeRead(item, off.itemIcon, job.icon);
-                job.name = ue::ReadFString(item, off.name, 64);
-                if (out.craftQueue.empty() && fnCraftingPercent) {
-                    float p = CallItemFloat(fnCraftingPercent, item);
-                    job.progress = std::clamp(p > 1.0f ? p / 100.0f : p, 0.0f, 1.0f);
-                }
-                break;
-            }
-            out.craftQueue.push_back(std::move(job));  // the rest of its look: from the recipes, below
-        }
-    }
-    for (void* item : out.craftQueue.empty() ? making : std::vector<void*>{}) {
-        state::CraftJob job;
-        if (!SafeRead(item, off.itemId, job.id)) continue;
-        uint16_t n = 0;
-        SafeRead(item, off.itemCraftQueue, n);
-        job.count = n;
-        if (job.count <= 0) continue;
-        if (fnGetItemIcon) job.icon = CallGetItemIcon(item, controller);
-        if (!job.icon) SafeRead(item, off.itemIcon, job.icon);
-        job.name = ue::ReadFString(item, off.name, 64);
-        if (out.craftQueue.empty() && fnCraftingPercent) {
-            float p = CallItemFloat(fnCraftingPercent, item);
-            job.progress = std::clamp(p > 1.0f ? p / 100.0f : p, 0.0f, 1.0f);
-        }
-        out.craftQueue.push_back(std::move(job));
-    }
+    ReadCraftQueue(inventory, controller, out.craftQueue);  // first: the recipes' queued counts come from it
 
     // Fingerprints: the learned recipes, and what the inventory holds.
     std::vector<void*> engrams;

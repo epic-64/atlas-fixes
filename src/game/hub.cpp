@@ -22,7 +22,7 @@ constexpr int kTabs = int(state::HubTab::Count);
 
 struct {
     int32_t myHud = -1, openHub = -1;                 // APlayerController::MyHUD, AShooterHUD
-    int32_t addedToViewport = -1, closing = -1;       // UPrimalUI
+    int32_t fullScreenWidget = -1, closing = -1;      // UUserWidget, UPrimalUI
     int32_t activeType = -1, switcher = -1;           // UUI_Hub
     int32_t buttons[kTabs + 1] = {};                  // UUI_Hub tab buttons, then the close button
     int32_t widgetSlot = -1, slotParent = -1;         // UWidget::Slot, UPanelSlot::Parent
@@ -41,10 +41,8 @@ constexpr const char* kButtonFields[kTabs + 1] = {
     "CloseHubButton",
 };
 
-using ShowSubMenuFn = void*(__fastcall*)(void* hub, int type, bool flag);
-using HubFn = void(__fastcall*)(void* hub);
-ShowSubMenuFn fnShowSubMenu = nullptr;
-HubFn fnPlayTabSwitchSound = nullptr, fnCloseWithAnimation = nullptr;
+using ClickedButtonFn = void(__fastcall*)(void* hub, void* button);
+ClickedButtonFn fnClickedButton = nullptr;
 
 std::vector<void*> g_barWidgets;
 void* g_barFor = nullptr;  // the hub g_barWidgets were worked out for
@@ -89,32 +87,48 @@ std::mutex g_mutex;
 std::vector<int> g_requests;  // tab to show, or -1 to close
 constexpr int kClose = -1;
 
-bool CallShowSubMenu(void* hub, int type) {
+// The hub's own click handler, given its own button: it opens pages that aren't loaded yet,
+// asks before leaving an open trade, plays the sound and, for the close button, closes.
+bool CallClickedButton(void* hub, void* button) {
     __try {
-        if (fnPlayTabSwitchSound) fnPlayTabSwitchSound(hub);
-        fnShowSubMenu(hub, type, false);  // as the hub's own ClickedButton does
+        fnClickedButton(hub, button);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
 }
 
-bool CallClose(void* hub) {
-    __try {
-        fnCloseWithAnimation(hub);
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
+// Why the hub doesn't count as open, or null if it does.
+const char* WhyClosed(void* hub) {
+    // The HUD can keep its pointer after the hub is deleted.
+    if (!ue::IsLive(hub)) return "deleted";
+    if (!ue::IsA(hub, "UI_Hub")) return "not a UI_Hub";
+    uint8_t closing = 0;
+    if (!SafeRead(hub, off.closing, closing) || closing) return "closing";
+    // On screen: FullScreenWidget (a TWeakPtr: object, reference controller) is alive, the
+    // test UUserWidget::AddToViewport makes itself. (UPrimalUI::bAddedToViewportClient
+    // isn't it: AddToViewport doesn't set it.)
+    void *widget = nullptr, *controller = nullptr;
+    int32_t sharedRefs = 0;
+    if (!SafeRead(hub, off.fullScreenWidget, widget) || !widget ||
+        !SafeRead(hub, off.fullScreenWidget + int32_t(sizeof(void*)), controller) || !controller ||
+        !SafeRead(controller, 0, sharedRefs) || sharedRefs <= 0)
+        return "not on screen";
+    return nullptr;
 }
 
 void* OpenHub() {
     void *hud = nullptr, *hub = nullptr;
-    if (!SafeRead(ue::LocalPlayerController(), off.myHud, hud) || !SafeRead(hud, off.openHub, hub)) return nullptr;
-    uint8_t added = 0, closing = 0;
-    if (!SafeRead(hub, off.addedToViewport, added) || !added) return nullptr;
-    if (SafeRead(hub, off.closing, closing) && closing) return nullptr;
-    return hub;
+    if (!SafeRead(ue::LocalPlayerController(), off.myHud, hud) || !SafeRead(hud, off.openHub, hub) || !hub) return nullptr;
+    const char* why = WhyClosed(hub);
+    static const char* lastWhy = "";
+    static int logged = 0;  // the first few changes, to see what it makes of the hub
+    if (why != lastWhy && logged < 20) {
+        ++logged;
+        log::Info("hub: {}", why ? why : "open");
+    }
+    lastWhy = why;
+    return why ? nullptr : hub;
 }
 
 void* ParentOf(void* widget) {
@@ -186,7 +200,7 @@ void FindBar(void* hub) {
 bool Init() {
     off.myHud = pdb::Offset("APlayerController", "MyHUD");
     off.openHub = pdb::Offset("AShooterHUD", "CurrentlyOpenedHubUI");
-    off.addedToViewport = pdb::Offset("UPrimalUI", "bAddedToViewportClient");
+    off.fullScreenWidget = pdb::Offset("UUserWidget", "FullScreenWidget");
     off.closing = pdb::Offset("UPrimalUI", "bIsClosing");
     off.activeType = pdb::Offset("UUI_Hub", "ActiveSubMenuType");
     off.switcher = pdb::Offset("UUI_Hub", "SubMenuSwitcher");
@@ -195,13 +209,11 @@ bool Init() {
     off.slotParent = pdb::Offset("UPanelSlot", "Parent");
     off.playerState = pdb::Offset("AController", "PlayerState");
     off.freeEngramPoints = pdb::Offset("AShooterPlayerState", "FreeEngramPoints");
-    fnShowSubMenu = reinterpret_cast<ShowSubMenuFn>(pdb::Address("UUI_Hub::ShowSubMenu", 2));
-    fnPlayTabSwitchSound = reinterpret_cast<HubFn>(pdb::Address("UUI_Hub::PlayTabSwitchSound", 0));
-    fnCloseWithAnimation = reinterpret_cast<HubFn>(pdb::Address("UUI_Hub::CloseWithAnimation", 0));
+    fnClickedButton = reinterpret_cast<ClickedButtonFn>(pdb::Address("UUI_Hub::ClickedButton", 1));
     fnSetVisibility = reinterpret_cast<SetVisibilityFn>(pdb::Address("UWidget::SetVisibility", 1));
     offVisibility = pdb::Offset("UWidget", "Visiblity");  // sic, the engine's spelling
-    bool ok = off.myHud >= 0 && off.openHub >= 0 && off.addedToViewport >= 0 && off.activeType >= 0 &&
-              off.widgetSlot >= 0 && off.slotParent >= 0 && fnShowSubMenu && fnCloseWithAnimation;
+    bool ok = off.myHud >= 0 && off.openHub >= 0 && off.fullScreenWidget >= 0 && off.closing >= 0 && off.activeType >= 0 &&
+              off.widgetSlot >= 0 && off.slotParent >= 0 && fnClickedButton;
     if (!ok) log::Error("hub: required symbols missing");
     return ok;
 }
@@ -248,12 +260,12 @@ void Update() {
         requests.swap(g_requests);
     }
     if (requests.empty()) return;
-    void* hub = OpenHub();
-    if (!hub) return;
     for (int r : requests) {
-        bool ok = r == kClose ? CallClose(hub) : CallShowSubMenu(hub, r);
+        void *hub = OpenHub(), *button = nullptr;  // each time: a click may close the hub
+        if (!hub) return;
+        bool ok = SafeRead(hub, off.buttons[r == kClose ? kTabs : r], button) && IsWidget(button) &&
+                  CallClickedButton(hub, button);
         if (!ok) log::Error("hub: {} failed", r == kClose ? "closing" : "switching tab");
-        if (r == kClose) break;
     }
 }
 
