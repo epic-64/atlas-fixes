@@ -510,19 +510,20 @@ void DrawSingleRow(ImDrawList* dl, const state::Player& p, float A, float S, ImV
         Rgb c = lowest || highest ? kDanger : Mix(kVitamin[v], kWarn, 0.7f);
         float frac = Frac(p, VitaminA + v);
         const char* glyph = kVitaminGlyphs[v];
-        const float bw = 34 * S, bh = 5 * S, lr = 10 * S, lw = 2 * lr + 5 * S;
+        const float bw = 34 * S, bh = 5 * S, lw = iconS + 6 * S;
         bool deadly = lowest || highest;
-        items.push_back({2, lw + bw, g.vitaminFlag[v].alpha, [=, &f](float x, float cy, float a) {
-                             ImVec2 lc(x + lr, cy);
-                             dl->AddCircleFilled(lc, lr, Col(kPanel, 0.6f * a), 24);
-                             dl->AddCircle(lc, lr - 1 * S, Col(c, 0.7f * a), 24, 1.5f * S);
-                             Icon(dl, glyph, lc, 13 * S, Col(kVitamin[v], a));
-                             if (deadly) DangerMark(dl, lc, lr, a, S);
+        // A bare icon, like the statuses beside it; the state is the bar's outline.
+        items.push_back({2, lw + bw, g.vitaminFlag[v].alpha, [=](float x, float cy, float a) {
+                             ImVec2 ic(x + iconS / 2, cy);
+                             Icon(dl, glyph, ic, iconS, Col(kVitamin[v], a));
+                             if (deadly) DangerMark(dl, ic, iconS / 2 + 2 * S, a, S);
                              ImVec2 b0(x + lw, std::round(cy - bh / 2)), b1(x + lw + bw, b0.y + bh);
                              dl->AddRectFilled(b0, b1, Col({0, 0, 0}, 0.45f * a), bh / 2);
                              if (frac > 0.002f)
                                  dl->AddRectFilled(b0, ImVec2(b0.x + std::max(bh, bw * frac), b1.y), Col(kVitamin[v], a),
                                                    bh / 2);
+                             dl->AddRect(ImVec2(b0.x - 2 * S, b0.y - 2 * S), ImVec2(b1.x + 2 * S, b1.y + 2 * S), Col(c, a),
+                                         bh / 2 + 2 * S, 0, 1.5f * S);
                          }});
     }
 
