@@ -28,7 +28,7 @@ struct {
     int32_t canLevelValue = -1, dontUseValue = -1, hideValue = -1, experience = -1;
     int32_t authorityGameMode = -1, statMultiplier = -1;  // UWorld, AShooterGameMode
     // Crafting
-    int32_t craftRequirements = -1, itemCraftQueue = -1, craftingItems = -1;
+    int32_t craftRequirements = -1, itemCraftQueue = -1, craftingItems = -1, craftQueueEntries = -1;
     // The game's own stats panel: UUI_Inventory -> UInventoryStatsPanel -> character panel,
     // which has one UStatWidget per stat it offers (null or collapsed for the others).
     int32_t uiStatsPanel = -1, playerStatsPanel = -1, statWidgets = -1, widgetVisibility = -1;
@@ -451,6 +451,7 @@ bool Init() {
     off.craftRequirements = pdb::Offset("UPrimalItem", "BaseCraftingResourceRequirements");
     off.itemCraftQueue = pdb::Offset("UPrimalItem", "CraftQueue");
     off.craftingItems = pdb::Offset("UPrimalInventoryComponent", "CraftingItems");
+    off.craftQueueEntries = pdb::Offset("UPrimalInventoryComponent", "ItemCraftQueueEntries");
     fnCraftItem = reinterpret_cast<CraftItemFn>(pdb::Address("AShooterPlayerController::ServerCraftItem", 2));
     fnClearCraftQueue = reinterpret_cast<ClearCraftQueueFn>(
         pdb::Address("AShooterPlayerController::ServerInventoryClearCraftQueue_Implementation", 1));
@@ -544,6 +545,18 @@ const TypeInfo& InfoOf(void* cls) {
 //   fingerprint of its items and quantities, taken every tick);
 // - everything every few seconds anyway, for whatever the fingerprints miss.
 // The craft queue is read every tick: it's short and its progress bar moves.
+// UPrimalInventoryComponent::ItemCraftQueueEntries element (FItemCraftQueueEntry, 0x20).
+struct CraftQueueEntry {
+    state::ItemId id;       // +0x00 the recipe (engram item), or the item to repair
+    int32_t quantity;       // +0x08
+    uint8_t isRepair;       // +0x0C
+    int32_t groupId;        // +0x10
+    uint8_t ignoreInventory;  // +0x14
+    float repairPercentage;   // +0x18
+    float repairSpeed;        // +0x1C
+};
+static_assert(sizeof(CraftQueueEntry) == 0x20);
+
 struct CachedRecipe {
     void* item = nullptr;  // the engram
     state::Recipe recipe;
@@ -561,8 +574,34 @@ void ReadCrafting(void* inventory, void* controller, state::Inventory& out) {
     static double lastFull = -1;
     constexpr double kFullRefresh = 5.0;
 
-    // The queue first: the recipes' queued counts come from it.
-    for (void* item : ReadItemArray(inventory, off.craftingItems, 64)) {
+    // The queue first: the recipes' queued counts come from it. The whole queue is
+    // ItemCraftQueueEntries (the server sends it to us: ClientUpdateInventoryCraftQueue);
+    // CraftingItems holds only what is being made right now, which gives the progress.
+    std::vector<void*> making = ReadItemArray(inventory, off.craftingItems, 64);
+    ue::TArray<CraftQueueEntry> entries{};
+    if (off.craftQueueEntries >= 0 && SafeRead(inventory, off.craftQueueEntries, entries) && entries.num > 0) {
+        for (int i = 0; i < std::min(entries.num, 64); ++i) {
+            CraftQueueEntry e{};
+            if (!SafeRead(entries.data, i * int32_t(sizeof(CraftQueueEntry)), e) || e.quantity <= 0) continue;
+            state::CraftJob job;
+            job.id = e.id;
+            job.count = e.quantity;
+            for (void* item : making) {  // the one being made: its progress, and its look
+                state::ItemId id;
+                if (!SafeRead(item, off.itemId, id) || !(id == job.id)) continue;
+                if (fnGetItemIcon) job.icon = CallGetItemIcon(item, controller);
+                if (!job.icon) SafeRead(item, off.itemIcon, job.icon);
+                job.name = ue::ReadFString(item, off.name, 64);
+                if (out.craftQueue.empty() && fnCraftingPercent) {
+                    float p = CallItemFloat(fnCraftingPercent, item);
+                    job.progress = std::clamp(p > 1.0f ? p / 100.0f : p, 0.0f, 1.0f);
+                }
+                break;
+            }
+            out.craftQueue.push_back(std::move(job));  // the rest of its look: from the recipes, below
+        }
+    }
+    for (void* item : out.craftQueue.empty() ? making : std::vector<void*>{}) {
         state::CraftJob job;
         if (!SafeRead(item, off.itemId, job.id)) continue;
         uint16_t n = 0;
@@ -660,6 +699,16 @@ void ReadCrafting(void* inventory, void* controller, state::Inventory& out) {
             ++logged;
             log::Info("crafting: {} of {} recipes in {:.2f} ms", rebuild ? "read" : "refreshed counts", cache.size(),
                       double(t1.QuadPart - t0.QuadPart) * 1000.0 / double(freq.QuadPart));
+        }
+    }
+
+    for (state::CraftJob& job : out.craftQueue) {  // queued recipes not being made yet
+        if (!job.name.empty() && job.icon) continue;
+        for (const CachedRecipe& c : cache) {
+            if (!(c.recipe.id == job.id)) continue;
+            if (!job.icon) job.icon = c.recipe.icon;
+            if (job.name.empty()) job.name = c.recipe.name;
+            break;
         }
     }
 
