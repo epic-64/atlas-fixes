@@ -120,6 +120,10 @@ struct InventoryItem {
     bool canEquip = false;
     bool canUse = false;         // usable from the inventory (eat, drink, place...)
     bool canSlot = false;        // can go on the hotbar
+    // The hotbar slots it may go on now (bit i = slot i). Some kinds (weapons) are limited
+    // in number: at the limit, only onto a slot that holds one of its kind (a swap).
+    uint16_t hotbarSlots = 0;
+    std::string slotType;        // that kind, if limited ("Weapon"...), for saying why not
     bool blueprint = false;
 };
 

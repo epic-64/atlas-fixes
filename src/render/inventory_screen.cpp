@@ -118,6 +118,27 @@ void DefaultAction(const InventoryItem& it) {
     else if (it.canUse) Do(inventory::Op::Use, it);
 }
 
+// Why an item can't go on every hotbar slot ("" if it can), e.g. at the weapon limit.
+std::string HotbarLimit(const InventoryItem& it) {
+    constexpr uint16_t kAll = (1u << state::kHotbarSlots) - 1;
+    if (!it.canSlot || it.hotbarSlots == kAll) return {};
+    std::string kind = it.slotType.empty() ? "item" : it.slotType;
+    for (char& c : kind) c = char(std::tolower(static_cast<unsigned char>(c)));
+    return it.hotbarSlots ? "Hotbar " + kind + " limit reached: swap it for one" : "Hotbar " + kind + " limit reached";
+}
+
+// The "Slot 1..0" entries of a hotbar menu, only the allowed ones enabled.
+void HotbarMenuItems(const InventoryItem& it) {
+    if (std::string why = HotbarLimit(it); !why.empty()) ImGui::TextDisabled("%s", why.c_str());
+    for (int i = 0; i < state::kHotbarSlots; ++i) {
+        char k[16];
+        snprintf(k, sizeof(k), "Slot %d", (i + 1) % 10);
+        bool allowed = (it.hotbarSlots >> i) & 1;
+        if (ImGui::MenuItem(k, nullptr, it.hotbarSlot == i, allowed)) Do(inventory::Op::SetHotbar, it, i);
+    }
+}
+
+
 const char* DefaultActionName(const InventoryItem& it) {
     if (it.equipped) return "Take off";
     if (it.canEquip && it.equipSlot != EquipSlot::None) return "Wear";
@@ -216,11 +237,7 @@ void ContextMenu(const InventoryItem& it) {
     }
     if (!it.equipped && it.canSlot) {
         if (ImGui::BeginMenu("Put on hotbar")) {
-            for (int i = 0; i < state::kHotbarSlots; ++i) {
-                char k[16];
-                snprintf(k, sizeof(k), "Slot %d", (i + 1) % 10);
-                if (ImGui::MenuItem(k, nullptr, it.hotbarSlot == i)) Do(inventory::Op::SetHotbar, it, i);
-            }
+            HotbarMenuItems(it);
             ImGui::EndMenu();
         }
         if (it.hotbarSlot >= 0 && ImGui::MenuItem("Take off hotbar")) Do(inventory::Op::ClearHotbar, it);
@@ -397,11 +414,7 @@ void Details(const InventoryItem* it, ImVec2 a, ImVec2 b, float A, float S) {
     }
     ImGui::PushStyleColor(ImGuiCol_PopupBg, ImVec4(kPanel.r, kPanel.g, kPanel.b, 0.97f));
     if (ImGui::BeginPopup("hotbar")) {
-        for (int i = 0; i < state::kHotbarSlots; ++i) {
-            char k[16];
-            snprintf(k, sizeof(k), "Slot %d", (i + 1) % 10);
-            if (ImGui::MenuItem(k)) Do(inventory::Op::SetHotbar, *it, i);
-        }
+        HotbarMenuItems(*it);
         ImGui::EndPopup();
     }
     ImGui::PopStyleColor();
@@ -1251,17 +1264,30 @@ void Draw(const state::Snapshot& s) {
             for (const InventoryItem& it : inv.items)
                 if (it.hotbarSlot >= 0 && it.hotbarSlot < state::kHotbarSlots) slots[it.hotbarSlot] = &it;
             const ImGuiPayload* dragging = ImGui::GetDragDropPayload();
-            bool canDrop = dragging && dragging->IsDataType(kPayload) && !static_cast<const Payload*>(dragging->Data)->equipped;
+            const InventoryItem* dragged =
+                dragging && dragging->IsDataType(kPayload) ? Find(inv, static_cast<const Payload*>(dragging->Data)->id) : nullptr;
+            if (dragged && dragged->equipped) dragged = nullptr;
+            if (dragged) {  // say so if it can't go everywhere
+                if (std::string why = HotbarLimit(*dragged); !why.empty()) {
+                    float lx = hx + f.label->CalcTextSizeA(f.label->FontSize, FLT_MAX, 0, "Hotbar").x + 14 * S;
+                    dl->AddText(f.label, f.label->FontSize, ImVec2(lx, hotY - f.label->FontSize - 6 * S), Col(kWarn, A), why.c_str());
+                }
+            }
             for (int i = 0; i < state::kHotbarSlots; ++i) {
                 ImVec2 a(hx + i * (hotCell + hotGap), hotY), b(a.x + hotCell, a.y + hotCell);
                 ImGui::PushID(200 + i);
                 bool hovered = SlotInput("hot", a, b, slots[i], S);
                 bool targeted = false;
-                if (const Payload* p = AcceptPayload(targeted))
-                    if (!p->equipped) inventory::Request({inventory::Op::SetHotbar, p->id, i});
+                const bool canDrop = dragged && ((dragged->hotbarSlots >> i) & 1);
+                if (const Payload* p = AcceptPayload(targeted)) {
+                    const InventoryItem* item = Find(inv, p->id);
+                    if (item && !item->equipped && ((item->hotbarSlots >> i) & 1))
+                        inventory::Request({inventory::Op::SetHotbar, p->id, i});
+                }
                 if (slots[i]) ItemSlot(dl, a, b, *slots[i], hovered, g.selected == slots[i]->id, A, S, false);
                 else EmptySlot(dl, a, b, nullptr, canDrop, A, S);
                 if (slots[i] && targeted && canDrop) dl->AddRect(a, b, Col(kXp, 0.9f * A), 8 * S, 0, 2.0f * S);
+                if (targeted && dragged && !canDrop) dl->AddRect(a, b, Col(kDanger, 0.9f * A), 8 * S, 0, 2.0f * S);
                 char k[4];
                 snprintf(k, sizeof(k), "%d", (i + 1) % 10);
                 ShadowText(dl, f.label, ImVec2(a.x + 5 * S, a.y + 2 * S), Col(kWhite, 0.5f * A), A, k);
@@ -1280,7 +1306,7 @@ void Draw(const state::Snapshot& s) {
         if (const InventoryItem* it = Find(inv, g.hovered); it && !it->equipped && it->canSlot && !g_typing) {
             for (int i = 0; i < state::kHotbarSlots; ++i) {
                 ImGuiKey key = i == 9 ? ImGuiKey_0 : ImGuiKey(ImGuiKey_1 + i);  // keys 1..9, then 0
-                if (ImGui::IsKeyPressed(key, false))
+                if (ImGui::IsKeyPressed(key, false) && (it->hotbarSlot == i || ((it->hotbarSlots >> i) & 1)))
                     inventory::Request({it->hotbarSlot == i ? inventory::Op::ClearHotbar : inventory::Op::SetHotbar, it->id, i});
             }
         }

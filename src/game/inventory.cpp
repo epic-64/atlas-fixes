@@ -28,6 +28,7 @@ struct {
     int32_t canLevelValue = -1, dontUseValue = -1, hideValue = -1, experience = -1;
     int32_t authorityGameMode = -1, statMultiplier = -1;  // UWorld, AShooterGameMode
     // Crafting
+    int32_t slotTypeName = -1;  // UPrimalItem::ItemSlotTypeName (FName)
     int32_t craftRequirements = -1, itemCraftQueue = -1, craftingItems = -1, craftQueueEntries = -1;
     // The game's own stats panel: UUI_Inventory -> UInventoryStatsPanel -> character panel,
     // which has one UStatWidget per stat it offers (null or collapsed for the others).
@@ -85,7 +86,7 @@ RemovePawnItemFn fnRemovePawnItem = nullptr;
 SplitItemStackFn fnSplitItemStack = nullptr;
 AddItemToSlotFn fnAddItemToSlot = nullptr;
 RemoveItemFromSlotFn fnRemoveItemFromSlot = nullptr;
-uintptr_t addrLocalUse = 0, addrHubClose = 0;
+uintptr_t addrLocalUse = 0, addrHubClose = 0, addrAllowSlotting = 0;
 IsViewingInventoryUIFn fnIsViewingInventoryUI = nullptr;
 GetItemWeightFn fnGetItemWeight = nullptr;
 CanSpoilFn fnCanSpoil = nullptr;
@@ -103,6 +104,8 @@ std::vector<Action> g_queue;  // guarded by g_mutex
 std::atomic<bool> g_replacing{false};
 
 std::atomic<bool> g_gameScreen{false};  // the player switched to the game's screen (crafting)
+
+int g_allowSlottingSlot = -1;  // vtable slot of UPrimalItem::AllowSlotting
 
 int FindVirtualSlot(const void* object, uintptr_t function) {
     void** vtable = nullptr;
@@ -266,6 +269,19 @@ bool CallRemovePawnItem(void* controller, uint64_t id, bool onlyIfEquipped) {
 bool CallSplit(void* inventory, uint64_t id, int amount) {
     __try {
         fnSplitItemStack(inventory, id, amount);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// UPrimalItem::AllowSlotting(inventory, bool, ignoreSlot): what the game's screen asks
+// before putting an item on the hotbar (bCanSlot, and the per-kind limit, not counting
+// ignoreSlot). The server doesn't ask, it just doesn't slot it.
+bool CallAllowSlotting(void* item, int slot, void* inventory, int ignoreSlot, bool& allowed) {
+    __try {
+        void** vtable = *static_cast<void***>(item);
+        allowed = reinterpret_cast<bool(__fastcall*)(void*, void*, bool, int)>(vtable[slot])(item, inventory, false, ignoreSlot);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
@@ -489,6 +505,8 @@ bool Init() {
         reinterpret_cast<RemoveItemFromSlotFn>(pdb::Address("UPrimalInventoryComponent::ServerRemoveItemFromSlot", 1));
     addrLocalUse = pdb::Address("UPrimalItem::LocalUse", 1);
     addrHubClose = pdb::Address("UUI_Hub::CloseWithAnimation", 0);
+    addrAllowSlotting = pdb::Address("UPrimalItem::AllowSlotting", 3);
+    off.slotTypeName = pdb::Offset("UPrimalItem", "ItemSlotTypeName");
     fnIsViewingInventoryUI =
         reinterpret_cast<IsViewingInventoryUIFn>(pdb::Address("AShooterPlayerController::IsViewingInventoryUI", 0));
     fnGetItemWeight = reinterpret_cast<GetItemWeightFn>(pdb::Address("UPrimalItem::GetItemWeight", 2));
@@ -721,6 +739,32 @@ void ReadCrafting(void* inventory, void* controller, state::Inventory& out) {
     }
 }
 
+// Which hotbar slots `item` may go on now, as the game's own screen decides it.
+void HotbarSlots(void* item, void* inventory, const ue::TArray<void*>& slotArray, state::InventoryItem& it) {
+    constexpr uint16_t kAll = (1u << state::kHotbarSlots) - 1;
+    if (!it.canSlot) return;
+    if (it.hotbarSlot >= 0) {  // moving it along the hotbar
+        it.hotbarSlots = kAll;
+        return;
+    }
+    if (g_allowSlottingSlot == -1) g_allowSlottingSlot = FindVirtualSlot(item, addrAllowSlotting);
+    bool allowed = true;
+    if (g_allowSlottingSlot < 0 || !CallAllowSlotting(item, g_allowSlottingSlot, inventory, -1, allowed) || allowed) {
+        it.hotbarSlots = kAll;  // (unknown: let the server decide)
+        return;
+    }
+    // At its kind's limit: only in place of something, where that frees a place for it.
+    int n = std::clamp(slotArray.num, 0, state::kHotbarSlots);
+    for (int i = 0; i < n; ++i) {
+        void* s = nullptr;
+        if (!SafeRead(slotArray.data, i * int32_t(sizeof(void*)), s) || !s) continue;
+        if (CallAllowSlotting(item, g_allowSlottingSlot, inventory, i, allowed) && allowed) it.hotbarSlots |= uint16_t(1u << i);
+    }
+    ue::FName type{};
+    if (off.slotTypeName >= 0 && SafeRead(item, off.slotTypeName, type)) it.slotType = ue::NameToString(type);
+    if (it.slotType == "None") it.slotType.clear();
+}
+
 void Read(state::Inventory& out) {
     g_replacing = false;
     if (!fnIsViewingInventoryUI || off.inventoryItems < 0) return;
@@ -767,6 +811,7 @@ void Read(state::Inventory& out) {
             it.equipped = equipped;
             it.inHand = item == held;
             it.hotbarSlot = slotOf(item);
+            if (!equipped) HotbarSlots(item, inventory, slotArray, it);
             list.push_back(std::move(it));
         }
     };

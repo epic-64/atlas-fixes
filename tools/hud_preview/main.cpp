@@ -145,7 +145,8 @@ af::state::Snapshot MakeScenario(const std::string& name) {
         // {name, category, type, slot, qty, max, weight, durability, spoil left, spoil time, quality, hotbar}
         struct I { const char* name; const char* cat; T type; E slot; int qty, max; float w, dur, spoil, spoilT; uint32_t q; int hot; };
         uint32_t id = 1;
-        for (I i : {I{"Sword", "Weapon", T::Weapon, E::None, 1, 1, 6, 0.82f, -1, 0, 0xFF5DA9F0u, 0},
+        for (I i : {I{"Spear", "Weapon", T::Weapon, E::None, 1, 1, 3, 0.9f, -1, 0, 0, -1},  // off the hotbar, at the limit
+                    I{"Sword", "Weapon", T::Weapon, E::None, 1, 1, 6, 0.82f, -1, 0, 0xFF5DA9F0u, 0},
                     I{"Pistol", "Weapon", T::Weapon, E::None, 1, 1, 4, 0.34f, -1, 0, 0, 1},
                     I{"Bow", "Weapon", T::Weapon, E::None, 1, 1, 2, 0.0f, -1, 0, 0, 2},
                     I{"Arrow", "Ammo", T::Ammo, E::None, 47, 100, 1.4f, -1, -1, 0, 0, 3},
@@ -186,8 +187,18 @@ af::state::Snapshot MakeScenario(const std::string& name) {
             it.canSlot = true;
             it.canUse = i.type == T::Consumable || i.type == T::Structure || i.type == T::Weapon;
             it.canEquip = i.type == T::Equipment;
+            it.hotbarSlots = 0x3FF;
             inv.items.push_back(it);
         }
+        // Weapons at the hotbar limit: off the hotbar, they may only swap with one on it.
+        uint16_t weaponSlots = 0;
+        for (auto& it : inv.items)
+            if (it.type == T::Weapon && it.hotbarSlot >= 0) weaponSlots |= uint16_t(1u << it.hotbarSlot);
+        for (auto& it : inv.items)
+            if (it.type == T::Weapon && it.hotbarSlot < 0) {
+                it.hotbarSlots = weaponSlots;
+                it.slotType = "Weapon";
+            }
         // Levelling: {stat, points, gain}; the "percent" stats gain a fraction.
         for (auto [st, pts, gain] : {std::tuple{0, 6, 10.0f}, std::tuple{1, 4, 10.0f}, std::tuple{3, 0, 20.0f},
                                      std::tuple{4, 2, 10.0f}, std::tuple{5, 1, 10.0f}, std::tuple{7, 9, 10.0f},
