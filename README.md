@@ -77,7 +77,7 @@ The icons are Lucide (ISC), embedded in the DLL. Text uses Windows' Segoe UI Sem
 
 ## Inventory screen (preview)
 
-`src/render/inventory_screen.cpp` is our own inventory screen; it doesn't follow the game's layout. It's off by default: switch it on in the overlay's **Inventory** tab. It shows while the game's inventory (a page of the hub) is open on your own items, and the whole game page is hidden meanwhile (the hub's tabs stay). With a chest or creature open, the game's screen shows as usual. F8 brings back the game's screen, as it does for the HUD.
+`src/render/inventory_screen.cpp` is our own inventory screen; it doesn't follow the game's layout. It's off by default: switch it on in the overlay's **Inventory** tab. It shows while the game's inventory (a page of the hub) is open on your own items, and the whole game page is hidden meanwhile (the hub's tabs stay). At a crafting station it becomes the station screen (below); with a chest or creature open, the game's screen shows as usual. F8 brings back the game's screen, as it does for the HUD.
 
 One centred panel:
 - **Header:** Items / Character / Crafting tabs, item count and a weight bar, amber near capacity and red when over. Closing the inventory goes back to ours.
@@ -101,11 +101,17 @@ One centred panel:
 
 Mouse: double-click does the item's main action (wear, take off, use, place). Right-click opens the rest. Drag something worn onto the grid to take it off. Keys 1 to 0 over an item put it on that hotbar slot, or take it off if it's already there.
 
+**Crafting stations** (campfire, smithy...: any `APrimalStructureItemContainer` that burns fuel or has recipes of its own; shops and stations with a separate fuel slot keep the game's screen):
+- **What to make:** the station's recipes you've learned (`AShooterPlayerState::HasEngram`, as the game's list decides it), what it makes by itself (`bAutoCraftBlueprint`), and blueprints put inside. The number is how many you can make with what's inside and what you carry.
+- **The recipe:** what it needs, how much is inside and on you, how many to make, and Make. Make first moves what's missing from your inventory into the station, then queues it there. For what the station makes by itself, it only puts the ingredients in.
+- **The station:** fire and fuel time, light/put out (`ServerMultiUse` with entry 0x258), add fuel, its items or yours (click moves a stack to the other side, right-click half or one), Take finished (everything that's neither fuel nor an ingredient there), and its queue.
+- **Game's screen** switches to the game's own, with a switch back.
+
 Actions run on the game thread through the calls the game's own screen makes (`src/game/inventory.cpp`): `UPrimalItem::LocalUse`, `ServerEquipPawnItem`, `ServerRemovePawnItem`, `ServerSplitItemStack`, `ServerAddItemToSlot` and `ServerRemoveItemFromSlot`. Clicks over our panel are ours, and the rest (the hub's tabs) go to the game. Keys go to the game unless you're typing in the search box or pressing 1 to 0 over an item.
 
 The game's page is hidden through its root canvas (`Inventory/CanvasPanel_0` in the HUD tab), only while ours is up. The page widget itself stays, so it keeps keyboard focus and its keys still close it.
 
-Preview it offline: `build\Release\hud_preview.exe bg.png out.png inventory [mouse x] [mouse y]`.
+Preview it offline: `build\Release\hud_preview.exe bg.png out.png inventory [mouse x] [mouse y]` (also `station`, `station-out`, `station-smithy`).
 
 ## Roadmap
 

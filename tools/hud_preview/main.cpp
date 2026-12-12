@@ -92,7 +92,8 @@ af::state::Snapshot MakeScenario(const std::string& name) {
         in.started = started++;
         p.itemLog.push_back(in);
     }
-    if (name == "inventory" || name == "character" || name == "character-nopoints" || name == "crafting") {
+    if (name == "inventory" || name == "character" || name == "character-nopoints" || name == "crafting" ||
+        name.starts_with("station")) {
         s.hub.open = s.hub.ours = true;
         s.hub.active = 0;
         s.hub.skillPoints = 4;
@@ -240,6 +241,59 @@ af::state::Snapshot MakeScenario(const std::string& name) {
             it.qualityColor = q;
             inv.equipped.push_back(it);
         }
+    }
+    if (name.starts_with("station")) {  // a lit campfire; "station-out": without fuel; "station-smithy"
+        const bool smithy = name == "station-smithy", out = name == "station-out";
+        auto& st = s.inventory.station;
+        s.inventory.remote = st.open = true;
+        st.name = smithy ? "Smithy" : "Campfire";
+        st.usesFuel = st.canToggle = !smithy;
+        st.active = !smithy && !out;
+        st.fuelLeft = smithy || out ? 0.0f : 112.0f;
+        st.maxItems = smithy ? 60 : 16;
+        st.fuelName = "Wood";
+        st.fuelItem = {9, 7};
+        st.fuelCarried = 212;
+        struct R {
+            const char* name; float t; int make; bool automatic;
+            std::vector<std::tuple<const char*, int, int, int>> ing;  // need, inside, carried
+        };
+        std::vector<R> list;
+        if (smithy) {
+            list = {{"Metal Pick", 12, 7, false, {{"Metal Ingot", 2, 6, 9}, {"Wood", 4, 3, 212}}},
+                    {"Sword", 20, 1, false, {{"Metal Ingot", 14, 6, 9}, {"Wood", 2, 3, 212}, {"Hide", 4, 0, 33}}},
+                    {"Cannon", 60, 0, false, {{"Metal Ingot", 240, 6, 9}, {"Wood", 80, 3, 212}}}};
+            for (int i = 0; i < 14; ++i) list.push_back({"Smithy recipe with a long name", 8, i % 3, false, {{"Metal Ingot", 3, 6, 9}}});
+        } else {
+            list = {{"Cooked Meat", 20, 5, true, {{"Raw Meat", 1, 4, 5}}},
+                    {"Cooked Fish", 15, 0, true, {{"Raw Fish", 1, 0, 0}}},
+                    {"Charcoal", 30, 53, false, {{"Wood", 4, 3, 212}}}};
+        }
+        uint32_t id = 900;
+        for (const R& r : list) {
+            af::state::Recipe rec;
+            rec.id = {id++, 7};
+            rec.name = r.name;
+            rec.craftTime = r.t;
+            rec.canMake = r.make;
+            rec.automatic = r.automatic;
+            for (auto [n, need, have, carried] : r.ing) rec.ingredients.push_back({nullptr, n, need, have, carried});
+            st.recipes.push_back(rec);
+        }
+        struct I { const char* name; int qty; bool finished; };
+        for (I i : {I{"Wood", out ? 0 : 3, false}, I{smithy ? "Metal Ingot" : "Raw Meat", smithy ? 6 : 4, false},
+                    I{smithy ? "Nails" : "Cooked Meat", 2, true}}) {
+            if (i.qty == 0) continue;
+            af::state::InventoryItem it;
+            it.id = {id++, 7};
+            it.name = i.name;
+            it.quantity = i.qty;
+            it.maxQuantity = 100;
+            it.finished = i.finished;
+            st.items.push_back(it);
+        }
+        if (!out) st.queue.push_back({{900, 7}, nullptr, list[0].name, 2, false, 0.4f});
+        if (smithy) st.queue.push_back({{901, 7}, nullptr, "Sword", 1});
     }
     // Health, Stamina, Torpidity, Oxygen, Food, Water, Temperature, Weight
     auto set = [&](af::state::StatusState st) { p.states |= uint64_t(1) << int(st); };

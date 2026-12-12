@@ -43,6 +43,13 @@ enum class Op {
     Craft,        // craft recipe `item`, `slot` times
     Repair,       // repair it with resources from the inventory
     ClearQueue,   // cancel everything in the craft queue
+    // At the open crafting station:
+    StationToggle,      // light it or put it out
+    StationPut,         // move `slot` of carried stack `item` into it
+    StationTake,        // move `slot` of its stack `item` to the player
+    StationTakeAll,     // take everything that's finished
+    StationCraft,       // make its recipe `item`, `slot` times, putting in what's missing first
+    StationClearQueue,  // cancel everything in its craft queue
 };
 
 struct Action {

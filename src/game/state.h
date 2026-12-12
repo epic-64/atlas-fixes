@@ -114,7 +114,8 @@ struct Ingredient {
     const void* icon = nullptr;  // UTexture2D*, as in HotbarSlot
     std::string name;
     int need = 0;  // for one craft
-    int have = 0;  // in the inventory (any accepted type)
+    int have = 0;  // in the inventory (any accepted type); at a station, what's inside it
+    int carried = 0;  // at a station: what the player carries
 };
 
 // Whether an item can be repaired right now, or why not.
@@ -156,6 +157,7 @@ struct InventoryItem {
     bool blueprint = false;
     Repair repair = Repair::No;
     std::vector<Ingredient> repairNeeds;  // for a full repair; only when Ready or Missing
+    bool finished = false;  // in a station: neither its fuel nor an ingredient there
 };
 
 // A recipe the player has learned (an engram in their inventory), for the crafting tab.
@@ -170,6 +172,7 @@ struct Recipe {
     int canMake = 0;             // crafts the inventory's resources allow (the game's count)
     bool needsStation = false;   // can't be crafted in the player's own inventory
     int queued = 0;              // in the craft queue
+    bool automatic = false;      // the station makes it by itself once the ingredients are in
     std::vector<Ingredient> ingredients;
 };
 
@@ -191,10 +194,29 @@ struct StatLevel {
     float gain = 0;         // what the next point adds to its max
 };
 
-// The game's inventory screen, while it shows the player's own inventory.
+// A crafting station (campfire, smithy...) whose inventory is open.
+struct Station {
+    bool open = false;
+    const void* key = nullptr;  // tells stations apart
+    std::string name;
+    bool usesFuel = false;
+    bool canToggle = false;   // it can be lit and put out (or switched on and off)
+    bool active = false;      // it's lit
+    float fuelLeft = 0;       // seconds the fuel inside lasts
+    std::string fuelName;     // a fuel the player carries, "" if none
+    ItemId fuelItem;
+    int fuelCarried = 0;      // in that stack
+    std::vector<InventoryItem> items;
+    int maxItems = 0;
+    std::vector<Recipe> recipes;  // canMake counts what's inside and what's carried
+    std::vector<CraftJob> queue;
+};
+
+// The game's inventory screen, while it shows the player's own inventory or a station's.
 struct Inventory {
     bool open = false;    // the game's inventory screen is up
-    bool remote = false;  // ... with another inventory (chest, creature): ours stays out
+    bool remote = false;  // ... with another inventory: ours stays out unless it's a station
+    Station station;
     bool ours = false;    // our screen is switched on for it
     bool gameScreen = false;  // ... but the player switched to the game's (crafting); no items then
     std::vector<InventoryItem> items;     // carried, not worn, in the game's order

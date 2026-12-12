@@ -38,6 +38,7 @@ inline constexpr char kFish[] = "\xEE\x8E\xA6";  // U+E3A6
 inline constexpr char kClock[] = "\xEE\x82\x87";        // U+E087 clock
 inline constexpr char kAnvil[] = "\xEE\x96\x80";        // U+E580 anvil
 inline constexpr char kPlus[] = "\xEE\x84\xBD";         // U+E13D plus
+inline constexpr char kMinus[] = "\xEE\x84\x9C";        // U+E11C minus
 inline constexpr char kStar[] = "\xEE\x85\xB6";         // U+E176 star
 
 }  // namespace af::icons

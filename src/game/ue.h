@@ -51,6 +51,10 @@ int32_t ObjectCount();
 // own index. For pointers the game may leave behind after deleting the object.
 bool IsLive(const void* object);
 
+// The object a TWeakObjectPtr field points to, or null. The serial number isn't checked: a
+// stale pointer can name a newer object, so check the result's class.
+void* ReadWeakObject(const void* base, int32_t offset);
+
 // Reads the FString at `base + offset` as UTF-8 (at most `maxChars` characters).
 std::string ReadFString(const void* base, int32_t offset, int maxChars = 256);
 

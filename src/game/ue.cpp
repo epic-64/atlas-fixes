@@ -194,6 +194,16 @@ bool IsLive(const void* object) {
            SafeRead(chunk, (index % kChunk) * kItemSize, entry) && entry == object;
 }
 
+void* ReadWeakObject(const void* base, int32_t offset) {
+    constexpr int32_t kChunk = 0x10000, kItemSize = 0x10;
+    int32_t index = -1;  // FWeakObjectPtr: object index, then serial number
+    void *chunks = nullptr, *chunk = nullptr, *entry = nullptr;
+    if (!base || !SafeRead(base, offset, index) || index < 0 || index >= ObjectCount()) return nullptr;
+    SafeRead(g.gUObjectArray, off.objectChunks, chunks) && SafeRead(chunks, (index / kChunk) * int32_t(sizeof(void*)), chunk) &&
+        SafeRead(chunk, (index % kChunk) * kItemSize, entry);
+    return entry;
+}
+
 std::string ReadFString(const void* base, int32_t offset, int maxChars) {
     FString s{};
     if (!SafeRead(base, offset, s) || !s.chars.data || s.chars.num <= 1) return {};

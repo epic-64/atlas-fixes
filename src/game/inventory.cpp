@@ -34,6 +34,10 @@ struct {
     int32_t craftRequirements = -1, itemCraftQueue = -1, craftingItems = -1, craftQueueEntries = -1;
     // The game's own stats panel: UUI_Inventory -> UInventoryStatsPanel -> character panel,
     // which has one UStatWidget per stat it offers (null or collapsed for the others).
+    // Crafting stations: the opened screen's remote panel, and the structure
+    int32_t remotePanel = -1, panelInventory = -1, panelTrading = -1;
+    int32_t structureName = -1, boxName = -1, fuelTypes = -1, fuelIntervals = -1, fuelPerInterval = -1;
+    int32_t fuelMultiplier = -1, fuelTimeCache = -1, stationEngram = -1, itemEngram = -1, playerState = -1;
     int32_t uiStatsPanel = -1, playerStatsPanel = -1, statWidgets = -1, widgetVisibility = -1;
 } off;
 
@@ -89,6 +93,19 @@ MaxCraftsFn fnMaxCrafts = nullptr;
 CraftInInventoryFn fnCraftInInventory = nullptr;
 ItemFloatFn fnTimeToCraft = nullptr, fnCraftingPercent = nullptr, fnRepairingPercent = nullptr;
 std::atomic<bool> g_craftVisible{false};
+
+// Crafting stations. The transfer thunks take an amount, which the server clamps to 1..stack.
+using GetOwnerFn = void*(__fastcall*)(void* component);
+using HasEngramFn = bool(__fastcall*)(void* playerState, void* itemClass);
+using MultiUseFn = void(__fastcall*)(void* controller, void* object, int index);
+using TransferToFn = void(__fastcall*)(void* controller, void* remote, uint64_t id, bool altAction, int amount, const ue::FString* folder);
+using TransferFromFn = void(__fastcall*)(void* controller, void* remote, uint64_t id, int amount, int toIndex, bool equip, bool altAction);
+GetOwnerFn fnGetOwner = nullptr;
+HasEngramFn fnHasEngram = nullptr;
+MultiUseFn fnMultiUse = nullptr;
+TransferToFn fnTransferTo = nullptr;
+TransferFromFn fnTransferFrom = nullptr;
+constexpr int kUseToggleActivation = 0x258;  // APrimalStructureItemContainer::TryMultiUse
 
 EquipPawnItemFn fnEquipPawnItem = nullptr;
 RemovePawnItemFn fnRemovePawnItem = nullptr;
@@ -285,6 +302,42 @@ float CallItemFloat(ItemFloatFn fn, void* item) {
     }
 }
 
+void* CallGetOwner(void* component) {
+    __try {
+        return fnGetOwner(component);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return nullptr;
+    }
+}
+
+bool CallHasEngram(void* playerState, void* cls) {
+    __try {
+        return fnHasEngram(playerState, cls);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+bool CallMultiUse(void* controller, void* object, int index) {
+    __try {
+        fnMultiUse(controller, object, index);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+bool CallTransfer(void* controller, void* remote, uint64_t id, int amount, bool in) {
+    static const ue::FString kNoFolder{};
+    __try {
+        if (in) fnTransferTo(controller, remote, id, false, amount, &kNoFolder);
+        else fnTransferFrom(controller, remote, id, amount, -1, false, false);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
 bool CallEquip(void* controller, uint64_t id) {
     __try {
         fnEquipPawnItem(controller, id);
@@ -473,6 +526,11 @@ void ReadLevelling(void* pawn, void* inventoryUi, state::Inventory& out) {
 
 }  // namespace
 
+bool StationsResolved() {
+    return off.remotePanel >= 0 && off.panelInventory >= 0 && off.fuelTypes >= 0 && off.craftRequirements >= 0 && fnGetOwner &&
+           fnHasEngram && fnMultiUse && fnTransferTo && fnTransferFrom && fnCraftItem;
+}
+
 bool Init() {
     off.myHud = pdb::Offset("APlayerController", "MyHUD");
     off.openInventory = pdb::Offset("AShooterHUD", "CurrentOpenedInventory");
@@ -522,6 +580,28 @@ bool Init() {
     off.repairingWord = pdb::Offset("UPrimalItem", "bIsRepairing");
     if (!fnRepairItem || !fnMeetRepair || !addrCanRepair) log::Error("inventory: repairing unresolved");
     if (!fnCraftItem || !fnMaxCrafts || off.craftRequirements < 0) log::Error("inventory: crafting unresolved");
+
+    off.remotePanel = pdb::Offset("UUI_Inventory", "RemoteInventoryPanel");
+    off.panelInventory = pdb::Offset("UInventoryPanelWidget", "InventoryComp");
+    off.panelTrading = pdb::Offset("UInventoryPanelWidget", "bIsTradingInventory");
+    off.structureName = pdb::Offset("APrimalTargetableActor", "DescriptiveName");
+    off.boxName = pdb::Offset("APrimalStructureItemContainer", "BoxName");
+    off.fuelTypes = pdb::Offset("APrimalStructureItemContainer", "ActiveRequiresFuelItems");
+    off.fuelIntervals = pdb::Offset("APrimalStructureItemContainer", "FuelItemsConsumeInterval");
+    off.fuelPerInterval = pdb::Offset("APrimalStructureItemContainer", "FuelConsumptionAmountAtEachInterval");
+    off.fuelMultiplier = pdb::Offset("APrimalStructureItemContainer", "FuelConsumptionIntervalsMultiplier");
+    off.fuelTimeCache = pdb::Offset("APrimalStructureItemContainer", "CurrentFuelTimeCache");
+    off.stationEngram = pdb::Offset("APrimalStructureItemContainer", "EngramRequirementClassOverride");
+    off.itemEngram = pdb::Offset("UPrimalItem", "EngramRequirementItemClassOverride");
+    off.playerState = pdb::Offset("AController", "PlayerState");
+    fnGetOwner = reinterpret_cast<GetOwnerFn>(pdb::Address("UActorComponent::GetOwner", 0));
+    fnHasEngram = reinterpret_cast<HasEngramFn>(pdb::Address("AShooterPlayerState::HasEngram", 1));
+    fnMultiUse = reinterpret_cast<MultiUseFn>(pdb::Address("AShooterPlayerController::ServerMultiUse", 2));
+    fnTransferTo = reinterpret_cast<TransferToFn>(
+        pdb::Address("AShooterPlayerController::ServerTransferToRemoteInventory", 5));
+    fnTransferFrom = reinterpret_cast<TransferFromFn>(
+        pdb::Address("AShooterPlayerController::ServerTransferFromRemoteInventory", 6));
+    if (!StationsResolved()) log::Error("inventory: crafting stations unresolved; they keep the game's screen");
 
     off.status = pdb::Offset("APrimalCharacter", "MyCharacterStatusComponent");
     off.pointsApplied = pdb::Offset("UPrimalCharacterStatusComponent", "NumberOfLevelUpPointsApplied");
@@ -707,10 +787,40 @@ void ReadCraftQueue(void* inventory, void* controller, std::vector<state::CraftJ
     last = std::move(seen);
 }
 
-void ReadCrafting(void* inventory, void* controller, state::Inventory& out) {
-    static std::vector<CachedRecipe> cache;
-    static uint64_t engramSig = 0, stockSig = 0;
-    static double lastFull = -1;
+struct RecipeCache {
+    std::vector<CachedRecipe> recipes;
+    uint64_t engramSig = 0, stockSig = 0;
+    double lastFull = -1;
+};
+
+// What reading a station's recipes needs besides its inventory.
+struct StationContext {
+    void* structure;
+    void* bag;  // the player's inventory
+    bool active;
+};
+
+// Whether a station's recipe shows, as the game's own list decides it
+// (UPrimalInventoryComponent::GetDataListEntries): the player has learned it. What the
+// station makes by itself, and blueprints put inside, always show.
+bool StationRecipeKnown(void* item, void* structure, void* controller) {
+    if (!Flag(item, "bIsEngram") || Flag(item, "bAutoCraftBlueprint")) return true;
+    void *cls = nullptr, *state = nullptr;
+    if (!SafeRead(structure, off.stationEngram, cls) || !cls) SafeRead(item, off.itemEngram, cls);
+    if (!cls) cls = ue::ClassOf(item);
+    return SafeRead(controller, off.playerState, state) && state && CallHasEngram(state, cls);
+}
+
+int CountOf(const std::vector<std::pair<void*, int>>& stock, void* type, bool exact) {
+    int n = 0;
+    for (auto& [cls, q] : stock)
+        if (exact ? cls == type : ue::IsChildOf(cls, type)) n += q;
+    return n;
+}
+
+void ReadCrafting(void* inventory, void* controller, RecipeCache& rc, const StationContext* station,
+                  const std::vector<state::CraftJob>& craftQueue, std::vector<state::Recipe>& out) {
+    auto& [cache, engramSig, stockSig, lastFull] = rc;
     constexpr double kFullRefresh = 5.0;
 
     // Fingerprints: the learned recipes, and what the inventory holds.
@@ -718,8 +828,9 @@ void ReadCrafting(void* inventory, void* controller, state::Inventory& out) {
     std::vector<std::pair<void*, int>> stock;  // class, quantity
     uint64_t newEngramSig = 0xCBF29CE484222325ull, newStockSig = 0xCBF29CE484222325ull;
     for (void* item : ReadItemArray(inventory, off.inventoryItems, 4000)) {
-        if (Flag(item, "bIsEngram")) {
-            if (Flag(item, "bHideFromInventoryDisplay")) continue;
+        const bool engram = Flag(item, "bIsEngram"), automatic = station && Flag(item, "bAutoCraftBlueprint");
+        if (engram || automatic || (station && Flag(item, "bIsBlueprint"))) {
+            if (!automatic && Flag(item, "bHideFromInventoryDisplay")) continue;
             engrams.push_back(item);
             newEngramSig = Mix64(newEngramSig, uint64_t(uintptr_t(item)));
             continue;
@@ -728,6 +839,17 @@ void ReadCrafting(void* inventory, void* controller, state::Inventory& out) {
         SafeRead(item, off.quantity, q);
         stock.emplace_back(ue::ClassOf(item), std::max(q, 1));
         newStockSig = Mix64(Mix64(newStockSig, uint64_t(uintptr_t(item))), uint64_t(uint32_t(q)));
+    }
+    std::vector<std::pair<void*, int>> carried;
+    if (station) {
+        newStockSig = Mix64(newStockSig, station->active);  // some only work while lit
+        for (void* item : ReadItemArray(station->bag, off.inventoryItems, 4000)) {
+            if (Flag(item, "bIsEngram")) continue;
+            int q = 0;
+            SafeRead(item, off.quantity, q);
+            carried.emplace_back(ue::ClassOf(item), std::max(q, 1));
+            newStockSig = Mix64(Mix64(newStockSig, uint64_t(uintptr_t(item))), uint64_t(uint32_t(q)));
+        }
     }
 
     double now = ue::WorldTime();
@@ -742,6 +864,7 @@ void ReadCrafting(void* inventory, void* controller, state::Inventory& out) {
         engramSig = newEngramSig;
         cache.clear();
         for (void* item : engrams) {
+            if (station && !StationRecipeKnown(item, station->structure, controller)) continue;
             CachedRecipe c;
             c.item = item;
             state::Recipe& r = c.recipe;
@@ -754,7 +877,7 @@ void ReadCrafting(void* inventory, void* controller, state::Inventory& out) {
             uint8_t type = 0;
             if (SafeRead(item, off.itemType, type) && type < uint8_t(state::ItemType::Count)) r.type = state::ItemType(type);
             if (fnTimeToCraft) r.craftTime = CallItemFloat(fnTimeToCraft, item);
-            if (fnCraftInInventory) r.needsStation = !CallCraftInInventory(item, inventory);
+            r.automatic = station && Flag(item, "bAutoCraftBlueprint");
             ue::TArray<CraftRequirement> reqs{};
             if (SafeRead(item, off.craftRequirements, reqs) && reqs.num > 0 && reqs.num < 32) {
                 for (int i = 0; i < reqs.num; ++i) {
@@ -777,13 +900,18 @@ void ReadCrafting(void* inventory, void* controller, state::Inventory& out) {
         stockSig = newStockSig;
         for (CachedRecipe& c : cache) {
             if (fnMaxCrafts) c.recipe.canMake = std::max(0, CallMaxCrafts(c.item, inventory, controller));
+            if (fnCraftInInventory) c.recipe.needsStation = !CallCraftInInventory(c.item, inventory);
+            int both = 1 << 20;  // crafts that what's inside and what's carried allow together
             for (size_t i = 0; i < c.ingredientTypes.size(); ++i) {
                 auto [type, exact] = c.ingredientTypes[i];
-                int have = 0;
-                for (auto& [cls, q] : stock)
-                    if (exact ? cls == type : ue::IsChildOf(cls, type)) have += q;
-                c.recipe.ingredients[i].have = have;
+                state::Ingredient& ing = c.recipe.ingredients[i];
+                ing.have = CountOf(stock, type, exact);
+                ing.carried = CountOf(carried, type, exact);
+                // What's inside already cooks by itself: only the carried ones are up for adding.
+                both = std::min(both, (ing.carried + (c.recipe.automatic ? 0 : ing.have)) / ing.need);
             }
+            if (station && !c.ingredientTypes.empty())
+                c.recipe.canMake = c.recipe.automatic ? both : std::max(both, c.recipe.canMake);
         }
     }
     if (refresh) {
@@ -798,11 +926,11 @@ void ReadCrafting(void* inventory, void* controller, state::Inventory& out) {
     }
 
 
-    out.recipes.reserve(cache.size());
+    out.reserve(cache.size());
     for (const CachedRecipe& c : cache) {
-        out.recipes.push_back(c.recipe);
-        state::Recipe& r = out.recipes.back();
-        for (const state::CraftJob& job : out.craftQueue)
+        out.push_back(c.recipe);
+        state::Recipe& r = out.back();
+        for (const state::CraftJob& job : craftQueue)
             if (job.id == r.id) r.queued += job.count;
     }
 }
@@ -885,6 +1013,163 @@ void ReadRepair(void* item, const std::vector<std::pair<void*, int>>& stock, sta
     }
 }
 
+// The structure whose inventory is open next to the player's, if it's one we show.
+struct OpenStation {
+    void *inventory = nullptr, *structure = nullptr;
+};
+OpenStation FindOpenStation(void* widget) {
+    OpenStation s;
+    void* panel = nullptr;
+    bool trading = false;
+    if (!StationsResolved() || !SafeRead(widget, off.remotePanel, panel)) return {};
+    if (off.panelTrading >= 0 && SafeRead(panel, off.panelTrading, trading) && trading) return {};
+    s.inventory = ue::ReadWeakObject(panel, off.panelInventory);
+    if (!s.inventory || !ue::IsA(s.inventory, "PrimalInventoryComponent")) return {};
+    s.structure = CallGetOwner(s.inventory);
+    if (!s.structure || !ue::IsA(s.structure, "PrimalStructureItemContainer")) return {};
+    // Shops, and stations with a separate fuel slot, keep the game's screen.
+    if (Flag(s.structure, "bIsPlayerShopStruct") || Flag(s.structure, "bMustEquipFuel")) return {};
+    return s;
+}
+
+void* OpenedInventoryWidget(void* controller) {
+    void *hud = nullptr, *widget = nullptr;
+    if (!SafeRead(controller, off.myHud, hud) || !SafeRead(hud, off.openInventory, widget)) return nullptr;
+    return widget;
+}
+
+// Reads the station; false if it isn't one (a chest: no fuel and nothing to make).
+bool ReadStation(const OpenStation& open, void* bag, void* controller, double now, state::Station& out) {
+    static RecipeCache cache;
+    static const void* cachedFor = nullptr;
+    if (cachedFor != open.inventory) cache = {};
+    out.key = cachedFor = open.inventory;
+    ue::TArray<void*> fuels{};
+    ue::TArray<float> intervals{};
+    SafeRead(open.structure, off.fuelTypes, fuels);
+    SafeRead(open.structure, off.fuelIntervals, intervals);
+    const int fuelCount = std::clamp(fuels.num, 0, 32);
+    out.usesFuel = fuelCount > 0;
+    out.active = Flag(open.structure, "bContainerActivated");
+    out.canToggle = Flag(open.structure, "bCanToggleActivation") && !Flag(open.structure, "bPreventToggleActivation");
+
+    ReadCraftQueue(open.inventory, controller, out.queue);
+    StationContext context{open.structure, bag, out.active};
+    ReadCrafting(open.inventory, controller, cache, &context, out.queue, out.recipes);
+    bool makes = false;  // blueprints lying in a chest don't make it a station
+    for (const CachedRecipe& c : cache.recipes) makes |= c.recipe.automatic || Flag(c.item, "bIsEngram");
+    if (!out.usesFuel && !makes) return false;
+
+    out.name = ue::ReadFString(open.structure, off.boxName, 64);
+    if (out.name.empty()) out.name = ue::ReadFString(open.structure, off.structureName, 64);
+    if (out.name.empty()) out.name = "Crafting station";
+    SafeRead(open.inventory, off.maxItems, out.maxItems);
+
+    // Fuel: the time left on the piece burning now, plus what's inside.
+    float multiplier = 1, perInterval = 1;
+    double burning = 0;
+    SafeRead(open.structure, off.fuelMultiplier, multiplier);
+    SafeRead(open.structure, off.fuelPerInterval, perInterval);
+    if (out.active && SafeRead(open.structure, off.fuelTimeCache, burning) && burning > 0 && burning < 1e6) out.fuelLeft = float(burning);
+    auto fuelIndex = [&](void* cls) {
+        for (int i = 0; i < fuelCount; ++i) {
+            void* type = nullptr;
+            if (SafeRead(fuels.data, i * int32_t(sizeof(void*)), type) && type && ue::IsChildOf(cls, type)) return i;
+        }
+        return -1;
+    };
+    for (void* item : ReadItemArray(open.inventory, off.inventoryItems, 4000)) {
+        if (Flag(item, "bAutoCraftBlueprint")) continue;
+        state::InventoryItem it;
+        if (!ReadItem(item, controller, now, it)) continue;
+        void* cls = ue::ClassOf(item);
+        int fuel = fuelIndex(cls);
+        float interval = 0;
+        if (fuel >= 0 && fuel < intervals.num && SafeRead(intervals.data, fuel * int32_t(sizeof(float)), interval))
+            out.fuelLeft += float(std::max(it.quantity, 1)) / std::max(perInterval, 1.0f) * interval * multiplier;
+        bool ingredient = it.blueprint;
+        for (const CachedRecipe& c : cache.recipes)
+            for (auto& [type, exact] : c.ingredientTypes) ingredient |= exact ? cls == type : ue::IsChildOf(cls, type);
+        it.finished = fuel < 0 && !ingredient;
+        out.items.push_back(std::move(it));
+    }
+    int best = fuelCount;  // the fuel to offer: the structure's first kind that's carried
+    for (void* item : out.usesFuel ? ReadItemArray(bag, off.inventoryItems, 4000) : std::vector<void*>{}) {
+        if (Flag(item, "bIsEngram")) continue;
+        int fuel = fuelIndex(ue::ClassOf(item));
+        if (fuel < 0 || fuel >= best) continue;
+        best = fuel;
+        SafeRead(item, off.itemId, out.fuelItem);
+        SafeRead(item, off.quantity, out.fuelCarried);
+        out.fuelName = ue::ReadFString(item, off.name, 64);
+    }
+
+    static const void* logged = nullptr;
+    if (logged != open.inventory) {  // once per opened station, to check this against the game
+        logged = open.inventory;
+        int engrams = 0, automatic = 0;
+        for (const CachedRecipe& c : cache.recipes) ++(c.recipe.automatic ? automatic : engrams);
+        log::Info("station {} \"{}\": {} recipes, {} automatic, {} items, fuel kinds {} ({:.0f}s left), lit {}, can toggle {}",
+                  ue::ClassName(open.structure), out.name, engrams, automatic, out.items.size(), fuelCount, out.fuelLeft, out.active,
+                  out.canToggle);
+    }
+    return true;
+}
+
+// Makes a station's recipe: puts in what's missing from the player's inventory, then queues
+// it. What the station makes by itself only needs the putting in.
+bool StationCraft(const OpenStation& station, void* bag, void* controller, state::ItemId id, int count) {
+    void* recipe = nullptr;
+    for (void* item : ReadItemArray(station.inventory, off.inventoryItems, 4000)) {
+        state::ItemId other;
+        if (SafeRead(item, off.itemId, other) && other == id) recipe = item;
+    }
+    if (!recipe) return false;
+    const bool automatic = Flag(recipe, "bAutoCraftBlueprint");
+    struct Stack {
+        state::ItemId id;
+        void* cls;
+        int quantity;
+    };
+    auto stacks = [](void* inventory) {
+        std::vector<Stack> out;
+        for (void* item : ReadItemArray(inventory, off.inventoryItems, 4000)) {
+            Stack s{{}, ue::ClassOf(item), 0};
+            if (Flag(item, "bIsEngram") || Flag(item, "bIsBlueprint") || Flag(item, "bAutoCraftBlueprint")) continue;
+            if (!SafeRead(item, off.itemId, s.id) || !SafeRead(item, off.quantity, s.quantity)) continue;
+            s.quantity = std::max(s.quantity, 1);
+            out.push_back(s);
+        }
+        return out;
+    };
+    std::vector<Stack> inside = stacks(station.inventory), carried = stacks(bag);
+    ue::TArray<CraftRequirement> reqs{};
+    if (!SafeRead(recipe, off.craftRequirements, reqs) || reqs.num < 0 || reqs.num >= 32) return false;
+    bool ok = true;
+    int moved = 0;
+    for (int i = 0; i < reqs.num; ++i) {
+        CraftRequirement req{};
+        if (!SafeRead(reqs.data, i * int32_t(sizeof(CraftRequirement)), req) || !req.type) continue;
+        if (!req.visible && req.groupId != 0) continue;  // a hidden alternative
+        auto fits = [&](const Stack& s) { return req.exact ? s.cls == req.type : ue::IsChildOf(s.cls, req.type); };
+        int missing = std::max(1, int(req.amount + 0.5f)) * count;
+        for (const Stack& s : inside)
+            if (!automatic && fits(s)) missing -= s.quantity;
+        for (Stack& s : carried) {
+            if (missing <= 0) break;
+            if (s.quantity <= 0 || !fits(s)) continue;
+            int n = std::min(missing, s.quantity);
+            ok &= CallTransfer(controller, station.inventory, Pack(s.id), n, true);
+            missing -= n;
+            s.quantity -= n;
+            moved += n;
+        }
+    }
+    for (int i = 0; ok && !automatic && i < count; ++i) ok = CallCraft(controller, station.inventory, Pack(id));
+    log::Info("station: make recipe {} x{}: put in {} items{}", id.id1, count, moved, ok ? "" : " (a call failed)");
+    return ok;
+}
+
 void ReadQueue(std::vector<state::CraftJob>& queue) {
     void *controller = ue::LocalPlayerController(), *inventory = OwnInventory();
     if (controller && inventory && off.craftingItems >= 0) ReadCraftQueue(inventory, controller, queue);
@@ -895,27 +1180,34 @@ void Read(state::Inventory& out) {
     if (!fnIsViewingInventoryUI || off.inventoryItems < 0) return;
     if (!config::UiEnabled() || !config::GetBool("inventory:enabled", false)) return;  // switched off
     void* controller = ue::LocalPlayerController();
-    void *hud = nullptr, *widget = nullptr;
-    if (!SafeRead(controller, off.myHud, hud) || !SafeRead(hud, off.openInventory, widget)) return;
+    void* widget = OpenedInventoryWidget(controller);
+    if (!widget) return;
     if (!CallIsViewingInventoryUI(controller)) {
         g_gameScreen = false;  // the next time it opens, ours comes first
         return;
     }
     out.open = true;
     out.remote = Flag(widget, "bHasRemoteInventory");
-    if (out.remote) return;  // the game's screen handles that one
+    void* inventory = OwnInventory();
+    double now = ue::WorldTime();
+    if (out.remote) {
+        OpenStation station = FindOpenStation(widget);
+        if (!station.inventory || !inventory || !ReadStation(station, inventory, controller, now, out.station)) {
+            out.station = {};
+            return;  // a chest, creature...: the game's screen handles that one
+        }
+        out.station.open = true;
+    }
     out.ours = true;
     out.gameScreen = g_gameScreen;
     if (out.gameScreen) return;  // the game's screen is up instead (for crafting)
     g_replacing = true;
 
     ReadLevelling(ue::LocalPawn(), widget, out);
-    void* inventory = OwnInventory();
     if (!inventory) return;
     SafeRead(inventory, off.maxItems, out.maxItems);
     void *weapon = nullptr, *held = nullptr;
     if (SafeRead(ue::LocalPawn(), off.currentWeapon, weapon)) SafeRead(weapon, off.weaponItem, held);
-    double now = ue::WorldTime();
 
     // Hotbar slots keep their index: ReadItemArray drops empty ones, so look them up raw.
     ue::TArray<void*> slotArray{};
@@ -956,7 +1248,8 @@ void Read(state::Inventory& out) {
         }
     };
     readList(off.inventoryItems, false, out.items);
-    if (g_craftVisible) ReadCrafting(inventory, controller, out);
+    static RecipeCache ownRecipes;
+    if (g_craftVisible && !out.station.open) ReadCrafting(inventory, controller, ownRecipes, nullptr, out.craftQueue, out.recipes);
     if (off.equippedItems >= 0) readList(off.equippedItems, true, out.equipped);
 }
 
@@ -983,6 +1276,30 @@ void Update() {
     if (!controller || !inventory) return;
 
     for (const Action& a : queue) {
+        if (a.op >= Op::StationToggle) {
+            OpenStation station = FindOpenStation(OpenedInventoryWidget(controller));
+            if (!station.inventory || !CallIsViewingInventoryUI(controller)) continue;  // closed meanwhile
+            bool ok = false;
+            switch (a.op) {
+            case Op::StationToggle: ok = CallMultiUse(controller, station.structure, kUseToggleActivation); break;
+            case Op::StationPut:
+            case Op::StationTake:
+                ok = a.slot > 0 && CallTransfer(controller, station.inventory, Pack(a.item), a.slot, a.op == Op::StationPut);
+                break;
+            case Op::StationTakeAll: {
+                state::Station now;
+                ok = ReadStation(station, inventory, controller, ue::WorldTime(), now);
+                for (const state::InventoryItem& it : now.items)
+                    if (ok && it.finished) ok = CallTransfer(controller, station.inventory, Pack(it.id), std::max(it.quantity, 1), false);
+                break;
+            }
+            case Op::StationCraft: ok = StationCraft(station, inventory, controller, a.item, std::clamp(a.slot, 1, 100)); break;
+            case Op::StationClearQueue: ok = fnClearCraftQueue && CallClearCraftQueue(controller, station.inventory); break;
+            default: break;
+            }
+            if (!ok) log::Error("inventory: station action {} on item {}/{} failed", int(a.op), a.item.id1, a.item.id2);
+            continue;
+        }
         if (a.op == Op::ClearQueue) {
             if (!fnClearCraftQueue || !CallClearCraftQueue(controller, inventory)) log::Error("inventory: clearing the craft queue failed");
             continue;
