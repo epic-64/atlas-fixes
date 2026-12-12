@@ -3,6 +3,7 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
@@ -156,6 +157,20 @@ void ComputeIconCentres(ImFontAtlas* atlas) {
     }
 }
 
+// Moves a font's glyphs so its capitals sit in the middle of the line. Segoe has more room
+// above the capitals than below, so anything that centres the line box (as every ImGui
+// widget does: buttons, search boxes, dropdowns) would put the text too low. Whole pixels,
+// to keep it sharp.
+void CentreCapitals(ImFont* font) {
+    const ImFontGlyph* h = font->FindGlyphNoFallback('H');
+    if (!h) return;
+    float shift = std::round((font->FontSize - h->Y0 - h->Y1) / 2);
+    for (ImFontGlyph& gl : font->Glyphs) {
+        gl.Y0 += shift;
+        gl.Y1 += shift;
+    }
+}
+
 }  // namespace
 
 void Build(void* dllModule, float scale, float hudSize) {
@@ -202,6 +217,8 @@ void Build(void* dllModule, float scale, float hudSize) {
         g_set.icons = g_set.text;
     }
     atlas->Build();
+    for (ImFont* font : atlas->Fonts)
+        if (!haveIcons || font != g_set.icons) CentreCapitals(font);
     if (haveIcons) ComputeIconCentres(atlas);
     log::Info("fonts built at scale {:.2f}, HUD {:.2f}", scale, g_set.hudScale);
 }

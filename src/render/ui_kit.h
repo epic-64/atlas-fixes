@@ -50,6 +50,10 @@ float Pulse(float speed);
 void Icon(ImDrawList* dl, const char* glyph, ImVec2 center, float size, ImU32 color);
 // Text with a soft drop shadow, for labels drawn over icons.
 void ShadowText(ImDrawList* dl, ImFont* font, ImVec2 pos, ImU32 color, float alpha, const char* text);
+// The y to draw text at so that its capitals are centred on `cy`. A font's line box has more
+// room above the capitals than below them, so centring the box puts the text too low.
+float CentredTextY(ImFont* font, float size, float cy);
+inline float CentredTextY(ImFont* font, float cy) { return CentredTextY(font, font->FontSize, cy); }
 // A game texture filling the box, or the name's first letter if the texture isn't available.
 void GameIcon(ImDrawList* dl, const void* utexture, const std::string& name, ImVec2 a, ImVec2 b, ImU32 tint,
               float alpha);

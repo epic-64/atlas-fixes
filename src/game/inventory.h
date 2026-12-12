@@ -11,7 +11,12 @@ namespace af::inventory {
 bool Init();  // resolve offsets and functions; after ue::Resolve()
 
 // Game thread, from state::Update: fills `out` while the game's inventory screen is open.
+// out.craftQueue must hold this tick's queue already (ReadQueue).
 void Read(state::Inventory& out);
+
+// Game thread: what the player's own inventory is crafting and repairing, the job being done
+// first. Read all the time: the HUD shows it too.
+void ReadQueue(std::vector<state::CraftJob>& queue);
 
 // Our screen replaces the game's right now: it's open on the player's own inventory, the
 // replacement is switched on ("inventory:enabled" and the UI master switch), and the player
@@ -36,6 +41,7 @@ enum class Op {
     ClearHotbar,  // take it off the hotbar
     LevelUp,      // spend a level-up point on stat `slot` (EPrimalCharacterStatusValue)
     Craft,        // craft recipe `item`, `slot` times
+    Repair,       // repair it with resources from the inventory
     ClearQueue,   // cancel everything in the craft queue
 };
 

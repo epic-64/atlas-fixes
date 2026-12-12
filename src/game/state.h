@@ -66,6 +66,23 @@ struct ItemNotice {
     double started = 0;          // game's StartedTime: identifies the entry across ticks
 };
 
+// FItemNetID: identifies an item in its inventory, and is what the game's item calls take.
+struct ItemId {
+    uint32_t id1 = 0, id2 = 0;
+    bool operator==(const ItemId&) const = default;
+    bool Valid() const { return id1 || id2; }
+};
+
+// What the inventory is crafting, in queue order; the first one is in progress.
+struct CraftJob {
+    ItemId id;
+    const void* icon = nullptr;
+    std::string name;
+    int count = 0;
+    bool repair = false;  // repairing the item `id`, not making one
+    float progress = 0;  // 0..1, of the one being made
+};
+
 struct Player {
     bool valid = false;
     std::string pawnClass;
@@ -82,21 +99,33 @@ struct Player {
     std::array<HotbarSlot, kHotbarSlots> hotbar{};
     std::vector<Buff> buffs;
     std::vector<ItemNotice> itemLog;
+    std::vector<CraftJob> craftQueue;  // the player's own inventory
 
     bool In(StatusState s) const { return (states >> int(s)) & 1; }
     bool In(int state) const { return (states >> state) & 1; }
 };
 
-// FItemNetID: identifies an item in its inventory, and is what the game's item calls take.
-struct ItemId {
-    uint32_t id1 = 0, id2 = 0;
-    bool operator==(const ItemId&) const = default;
-    bool Valid() const { return id1 || id2; }
-};
-
 // EPrimalItemType::Type and EPrimalEquipmentType::Type.
 enum class ItemType : int { Consumable, Equipment, Weapon, Ammo, Structure, Resource, Skin, Attachment, Artifact, Count };
 enum class EquipSlot : int { Hat, Shirt, Pants, Boots, Gloves, Saddle, Trophy, Costume, Shield, Fuel, None };
+
+// One ingredient of a recipe.
+struct Ingredient {
+    const void* icon = nullptr;  // UTexture2D*, as in HotbarSlot
+    std::string name;
+    int need = 0;  // for one craft
+    int have = 0;  // in the inventory (any accepted type)
+};
+
+// Whether an item can be repaired right now, or why not.
+enum class Repair : int {
+    No,       // whole, or not repairable at all
+    Ready,
+    Missing,  // not enough resources
+    Worn,     // the game only repairs carried items
+    Station,  // only at a crafting station
+    Queued,   // being repaired, or waiting for it
+};
 
 // An item in the player's own inventory (or worn), for the inventory screen.
 struct InventoryItem {
@@ -125,14 +154,8 @@ struct InventoryItem {
     uint16_t hotbarSlots = 0;
     std::string slotType;        // that kind, if limited ("Weapon"...), for saying why not
     bool blueprint = false;
-};
-
-// One ingredient of a recipe.
-struct Ingredient {
-    const void* icon = nullptr;  // UTexture2D*, as in HotbarSlot
-    std::string name;
-    int need = 0;  // for one craft
-    int have = 0;  // in the inventory (any accepted type)
+    Repair repair = Repair::No;
+    std::vector<Ingredient> repairNeeds;  // for a full repair; only when Ready or Missing
 };
 
 // A recipe the player has learned (an engram in their inventory), for the crafting tab.
@@ -148,15 +171,6 @@ struct Recipe {
     bool needsStation = false;   // can't be crafted in the player's own inventory
     int queued = 0;              // in the craft queue
     std::vector<Ingredient> ingredients;
-};
-
-// What the inventory is crafting, in queue order; the first one is in progress.
-struct CraftJob {
-    ItemId id;
-    const void* icon = nullptr;
-    std::string name;
-    int count = 0;
-    float progress = 0;  // 0..1, of the one being made
 };
 
 // The game's hub: the full-screen menu with the Inventory / Skills / ... tabs.

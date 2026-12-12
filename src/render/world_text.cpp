@@ -13,6 +13,7 @@
 
 #include "game/canvas_text.h"
 #include "render/fonts.h"
+#include "render/ui_kit.h"
 
 namespace af::world_text {
 namespace {
@@ -182,11 +183,10 @@ void DrawBlock(ImDrawList* dl, const Block& block, float sx, float sy, float S) 
                                   Col({0.60f, 0.62f, 0.68f}, 0.95f * alpha), 5 * S, ImDrawFlags_RoundCornersBottom);
                 ImVec2 ks = TextSize(f.promptKey, r.a);
                 dl->AddText(f.promptKey, f.promptKey->FontSize,
-                            ImVec2(std::round(x + (kw - ks.x) / 2), std::round(y + (pkeyH - 2.5f * S - ks.y) / 2)),
+                            ImVec2(std::round(x + (kw - ks.x) / 2), ui::CentredTextY(f.promptKey, y + (pkeyH - 2.5f * S) / 2)),
                             Col({0.08f, 0.09f, 0.11f}, alpha), r.a.c_str());
-                ImVec2 as = TextSize(f.prompt, r.b);
                 Rgb ac = Whitish(r.color) ? kWhite : Mix(r.color, kWhite, 0.35f);
-                Shadowed(dl, f.prompt, ImVec2(x + kw + pgap, std::round(y + (pkeyH - as.y) / 2)), Col(ac, 0.95f * alpha),
+                Shadowed(dl, f.prompt, ImVec2(x + kw + pgap, ui::CentredTextY(f.prompt, y + pkeyH / 2)), Col(ac, 0.95f * alpha),
                          alpha, r.b.c_str());
                 break;
             }
@@ -194,14 +194,14 @@ void DrawBlock(ImDrawList* dl, const Block& block, float sx, float sy, float S) 
                 ImVec2 ns = TextSize(f.text, r.a);
                 float cy = y + r.h / 2;
                 Rgb nc = Whitish(r.color) ? kWhite : Mix(r.color, kWhite, 0.25f);
-                Shadowed(dl, f.text, ImVec2(x, std::round(cy - ns.y / 2)), Col(nc, alpha), alpha, r.a.c_str());
+                Shadowed(dl, f.text, ImVec2(x, ui::CentredTextY(f.text, cy)), Col(nc, alpha), alpha, r.a.c_str());
                 x += ns.x;
                 if (!r.b.empty()) {
                     x += chipGap;
                     ImVec2 ls = TextSize(f.label, r.b);
                     float ch = ls.y + 4 * S;
                     dl->AddRectFilled(ImVec2(x, cy - ch / 2), ImVec2(x + ls.x + 2 * keyPad, cy + ch / 2), Col(kLevel, 0.18f * alpha), ch / 2);
-                    dl->AddText(f.label, f.label->FontSize, ImVec2(x + keyPad, std::round(cy - ls.y / 2)), Col(kLevel, alpha), r.b.c_str());
+                    dl->AddText(f.label, f.label->FontSize, ImVec2(x + keyPad, ui::CentredTextY(f.label, cy)), Col(kLevel, alpha), r.b.c_str());
                     x += ls.x + 2 * keyPad;
                 }
                 if (!r.c.empty()) {

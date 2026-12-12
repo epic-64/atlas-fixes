@@ -47,6 +47,12 @@ void Icon(ImDrawList* dl, const char* glyph, ImVec2 center, float size, ImU32 co
     dl->PopTextureID();
 }
 
+float CentredTextY(ImFont* font, float size, float cy) {
+    float mid = size / 2;  // of the capitals, from the top of the line
+    if (const ImFontGlyph* h = font->FindGlyph('H')) mid = (h->Y0 + h->Y1) / 2 * size / font->FontSize;
+    return std::round(cy - mid);
+}
+
 void ShadowText(ImDrawList* dl, ImFont* font, ImVec2 pos, ImU32 color, float alpha, const char* text) {
     pos = ImVec2(std::round(pos.x), std::round(pos.y));
     dl->AddText(font, font->FontSize, ImVec2(pos.x + 1, pos.y + 1), Col({0, 0, 0}, 0.75f * alpha), text);
@@ -63,7 +69,7 @@ void GameIcon(ImDrawList* dl, const void* utexture, const std::string& name, ImV
     char letter[2] = {char(std::toupper(static_cast<unsigned char>(name[0]))), 0};
     ImFont* font = fonts::Get().text;
     ImVec2 ts = font->CalcTextSizeA(font->FontSize, FLT_MAX, 0, letter);
-    ShadowText(dl, font, ImVec2((a.x + b.x - ts.x) / 2, (a.y + b.y - ts.y) / 2), Col(kWhite, 0.8f * alpha), alpha,
+    ShadowText(dl, font, ImVec2((a.x + b.x - ts.x) / 2, CentredTextY(font, (a.y + b.y) / 2)), Col(kWhite, 0.8f * alpha), alpha,
                letter);
 }
 

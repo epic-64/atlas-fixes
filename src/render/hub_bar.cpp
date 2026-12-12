@@ -108,7 +108,7 @@ void Draw(const state::Snapshot& s) {
             Rgb ink = on ? kWhite : Mix(kWhite, kPanel, hovered ? 0.05f : 0.25f);
             Icon(dl, kTabs[i].glyph, ImVec2(a.x + padX + iconW / 2, cy), 19 * S, Col(on ? kXp : ink, A));
             float tx = a.x + padX + iconW + iconGap;
-            dl->AddText(font, font->FontSize, ImVec2(tx, std::round(cy - font->FontSize / 2)), Col(ink, A), kTabs[i].label);
+            dl->AddText(font, font->FontSize, ImVec2(tx, CentredTextY(font, cy)), Col(ink, A), kTabs[i].label);
 
             // Unspent skill points: a gold count on the Skills tab.
             if (i == size_t(state::HubTab::Skills) && hub.skillPoints > 0) {
@@ -118,7 +118,7 @@ void Draw(const state::Snapshot& s) {
                 float r = std::max(ts.x, ts.y * 0.8f) / 2 + 3 * S;
                 ImVec2 c(b.x - r + 2 * S, a.y + r - 4 * S);
                 dl->AddCircleFilled(c, r, Col(kGold, A), 20);
-                dl->AddText(small, small->FontSize * 0.85f, ImVec2(std::round(c.x - ts.x / 2), std::round(c.y - ts.y / 2)),
+                dl->AddText(small, small->FontSize * 0.85f, ImVec2(std::round(c.x - ts.x / 2), CentredTextY(small, small->FontSize * 0.85f, c.y)),
                             Col(kPanel, A), n);
             }
             x += widths[i] + gap;

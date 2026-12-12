@@ -56,6 +56,7 @@ Anything with nothing to report fades out: full health and full stamina fold awa
 - **A red edge vignette** at low health.
 - **Top left: the hotbar.** It shows the item icons, number keys, stack counts and durability. The item in hand is outlined.
 - **Bottom left: buffs and debuffs**, level with the bottom of the vitals. Each has its icon, a time-left bar, its timer on top and a stack count. A tile pulses in its last 10 s.
+- **Crafting and repairs:** while something is being made, the HUD shows what, its progress and how many are left (in the single row: its icon and a bar at the right end; a hammer marks repairs). This replaces the game's icon at the bottom right.
 - **Next to the crosshair: the item log**, showing pickups and removals ("+12 Wood"), so gathering reads at a glance.
 
 **Text in the world** (prompts, names, hints) keeps the game's own font and colours, drawn at 85% of its size (Text tab, "Game text size"). Only the unneeded parts are removed. A nameplate shows just the name: no level ("Wild Male Pig", not "Wild Male Pig - Lvl 9") and none of the lines under it, but prompts stay. The harvest hint ("Equip Fists or Torch ...") moves from the top of the screen to just below the crosshair. Our own style for this text is still there as an option in the Text tab.
@@ -82,7 +83,8 @@ One centred panel:
 - **Header:** Items / Character / Crafting tabs, item count and a weight bar, amber near capacity and red when over. Closing the inventory goes back to ours.
 - **Left, worn:** head, body, hands, legs, feet and shield, each with the item's name. Drop an item from the grid on its slot to wear it.
 - **Middle, items:** a grid with filters (weapons, armour, use, resources, structures), search and sorting (newest, name, type, weight). Each slot shows the icon, stack count, hotbar key, durability bar, spoil bar and quality edge.
-- **Right, details:** the item under the cursor, or the selected one: large icon, type, weight, durability, spoil time and description, with buttons for what you can do with it (use, wear, split, hotbar, drop).
+- **Right, details:** the item under the cursor, or the selected one: large icon, type, weight, durability, spoil time and description, with buttons for what you can do with it (use, wear, split, hotbar, repair, drop).
+- **Repair** (damaged items, in the details and the right-click menu): the details list what a full repair takes against what you have. The entry is greyed out with the reason when it can't be done: not enough resources, worn (the game only repairs carried items), or only at a crafting station. Repairs go through `AShooterPlayerController::ServerRepairItem` and wait in the craft queue.
 - **Bottom, hotbar:** the ten slots. Drop an item on one to put it there.
 
 **Tab bar:** the game's row of tabs at the top of its menu screens (Inventory, Skills, Company, Tame Groups, Discoveries, Tutorials, Atlas) is replaced by ours, on every tab: icons, the active tab highlighted, unspent skill points on Skills (`AShooterPlayerState::FreeEngramPoints`), and a close button. Clicks go to the hub's own handler, `UUI_Hub::ClickedButton`, with the game's (hidden) button. The hub counts as open while its `FullScreenWidget` is alive and `bIsClosing` is clear. The game's bar is found without hard-coded paths: from each of its buttons, the highest ancestor that doesn't also hold the page area (`SubMenuSwitcher`) is collapsed. Switch: `hub:enabled` (default on; also in the settings panel's Inventory tab, and off with F8).

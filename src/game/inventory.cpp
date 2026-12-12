@@ -30,6 +30,7 @@ struct {
     int32_t authorityGameMode = -1, statMultiplier = -1;  // UWorld, AShooterGameMode
     // Crafting
     int32_t slotTypeName = -1;  // UPrimalItem::ItemSlotTypeName (FName)
+    int32_t craftAmounts = -1, repairRequirements = -1, repairMultiplier = -1, repairingWord = -1;
     int32_t craftRequirements = -1, itemCraftQueue = -1, craftingItems = -1, craftQueueEntries = -1;
     // The game's own stats panel: UUI_Inventory -> UInventoryStatsPanel -> character panel,
     // which has one UStatWidget per stat it offers (null or collapsed for the others).
@@ -76,10 +77,17 @@ using MaxCraftsFn = int(__fastcall*)(void* item, void* inventory, void* controll
 using CraftInInventoryFn = bool(__fastcall*)(void* item, void* inventory);
 using ItemFloatFn = float(__fastcall*)(void* item);
 CraftItemFn fnCraftItem = nullptr;
+// Repairing: the controller's RPC takes the same arguments as crafting. The server queues it
+// in the craft queue, and only looks among the carried items, not the worn ones.
+CraftItemFn fnRepairItem = nullptr;
+// UPrimalItem::MeetRepairingRequirements(inventory, bool, percent): null inventory = the
+// item's own, 0 = a full repair, as the game's screen asks.
+using MeetRepairFn = bool(__fastcall*)(void* item, void* inventory, bool countQueued, float percent);
+MeetRepairFn fnMeetRepair = nullptr;
 ClearCraftQueueFn fnClearCraftQueue = nullptr;
 MaxCraftsFn fnMaxCrafts = nullptr;
 CraftInInventoryFn fnCraftInInventory = nullptr;
-ItemFloatFn fnTimeToCraft = nullptr, fnCraftingPercent = nullptr;
+ItemFloatFn fnTimeToCraft = nullptr, fnCraftingPercent = nullptr, fnRepairingPercent = nullptr;
 std::atomic<bool> g_craftVisible{false};
 
 EquipPawnItemFn fnEquipPawnItem = nullptr;
@@ -87,7 +95,7 @@ RemovePawnItemFn fnRemovePawnItem = nullptr;
 SplitItemStackFn fnSplitItemStack = nullptr;
 AddItemToSlotFn fnAddItemToSlot = nullptr;
 RemoveItemFromSlotFn fnRemoveItemFromSlot = nullptr;
-uintptr_t addrLocalUse = 0, addrHubClose = 0, addrAllowSlotting = 0;
+uintptr_t addrLocalUse = 0, addrHubClose = 0, addrAllowSlotting = 0, addrCanRepair = 0;
 IsViewingInventoryUIFn fnIsViewingInventoryUI = nullptr;
 GetItemWeightFn fnGetItemWeight = nullptr;
 CanSpoilFn fnCanSpoil = nullptr;
@@ -211,6 +219,34 @@ bool CallCraft(void* controller, void* inventory, uint64_t id) {
     __try {
         fnCraftItem(controller, inventory, id);
         return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+bool CallRepair(void* controller, void* inventory, uint64_t id) {
+    __try {
+        fnRepairItem(controller, inventory, id);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// UPrimalItem::CanRepair(anywhere): damaged and repairable. With `anywhere` false, also that
+// its inventory may do it (some items need a crafting station).
+bool CallCanRepair(void* item, int slot, bool anywhere) {
+    __try {
+        void** vtable = *static_cast<void***>(item);
+        return reinterpret_cast<bool(__fastcall*)(void*, bool)>(vtable[slot])(item, anywhere);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+bool CallMeetRepair(void* item) {
+    __try {
+        return fnMeetRepair(item, nullptr, true, 0.0f);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
@@ -476,6 +512,15 @@ bool Init() {
     fnCraftInInventory = reinterpret_cast<CraftInInventoryFn>(pdb::Address("UPrimalItem::CanCraftInInventory", 1));
     fnTimeToCraft = reinterpret_cast<ItemFloatFn>(pdb::Address("UPrimalItem::GetTimeToCraftBlueprint", 0));
     fnCraftingPercent = reinterpret_cast<ItemFloatFn>(pdb::Address("UPrimalItem::GetCraftingPercent", 0));
+    fnRepairItem = reinterpret_cast<CraftItemFn>(pdb::Address("AShooterPlayerController::ServerRepairItem", 2));
+    fnMeetRepair = reinterpret_cast<MeetRepairFn>(pdb::Address("UPrimalItem::MeetRepairingRequirements", 3));
+    fnRepairingPercent = reinterpret_cast<ItemFloatFn>(pdb::Address("UPrimalItem::GetRepairingPercent", 0));
+    addrCanRepair = pdb::Address("UPrimalItem::CanRepair", 1);
+    off.craftAmounts = pdb::Offset("UPrimalItem", "CraftingResourceRequirements");
+    off.repairRequirements = pdb::Offset("UPrimalItem", "OverrideRepairingRequirements");
+    off.repairMultiplier = pdb::Offset("UPrimalItem", "RepairResourceRequirementMultiplier");
+    off.repairingWord = pdb::Offset("UPrimalItem", "bIsRepairing");
+    if (!fnRepairItem || !fnMeetRepair || !addrCanRepair) log::Error("inventory: repairing unresolved");
     if (!fnCraftItem || !fnMaxCrafts || off.craftRequirements < 0) log::Error("inventory: crafting unresolved");
 
     off.status = pdb::Offset("APrimalCharacter", "MyCharacterStatusComponent");
@@ -587,6 +632,13 @@ uint64_t Mix64(uint64_t h, uint64_t v) {  // FNV-1a over the value's bytes
     return h;
 }
 
+// bIsRepairing is bit 3 of its bitfield word; DbgHelp doesn't report bit positions, so this
+// one is from the game's own reads (`test byte ptr [rcx+50h],8`).
+bool IsRepairing(void* item) {
+    uint8_t bits = 0;
+    return off.repairingWord >= 0 && SafeRead(item, off.repairingWord, bits) && (bits & 8);
+}
+
 // The craft queue, the job being made first. The game keeps it in two places
 // (UPrimalInventoryComponent::TickCraftQueue): ItemCraftQueueEntries has one entry per
 // recipe with how many still wait. When an entry's turn comes, its whole count moves to the
@@ -599,13 +651,15 @@ void ReadCraftQueue(void* inventory, void* controller, std::vector<state::CraftJ
         uint16_t count = 0;
         if (!SafeRead(item, off.itemId, job.id) || !SafeRead(item, off.itemCraftQueue, count)) continue;
         seen += std::format(" making {}x{}", job.id.id1, count);
-        if (count == 0) continue;
-        job.count = count;
+        job.repair = IsRepairing(item);
+        if (job.repair) seen += "(repair)";
+        if (count == 0 && !job.repair) continue;
+        job.count = job.repair ? 1 : count;
         if (fnGetItemIcon) job.icon = CallGetItemIcon(item, controller);
         if (!job.icon) SafeRead(item, off.itemIcon, job.icon);
         job.name = ue::ReadFString(item, off.name, 64);
-        if (queue.empty() && fnCraftingPercent) {
-            float p = CallItemFloat(fnCraftingPercent, item);
+        if (ItemFloatFn percent = job.repair ? fnRepairingPercent : fnCraftingPercent; queue.empty() && percent) {
+            float p = CallItemFloat(percent, item);
             job.progress = std::clamp(p > 1.0f ? p / 100.0f : p, 0.0f, 1.0f);
         }
         queue.push_back(std::move(job));
@@ -616,16 +670,33 @@ void ReadCraftQueue(void* inventory, void* controller, std::vector<state::CraftJ
         CraftQueueEntry e{};
         if (!SafeRead(entries.data, i * int32_t(sizeof(CraftQueueEntry)), e)) break;
         seen += std::format(" waiting {}x{}{}", e.id.id1, e.quantity, e.isRepair ? " (repair)" : "");
-        if (e.quantity <= 0) continue;  // all of it is being made
+        if (e.quantity <= 0 && !e.isRepair) continue;  // all of it is being made (repairs have no count)
         auto it = std::find_if(queue.begin(), queue.end(), [&](const state::CraftJob& j) { return j.id == e.id; });
         if (it != queue.end()) {
-            it->count += e.quantity;
+            if (!e.isRepair) it->count += e.quantity;
             continue;
         }
-        state::CraftJob job;  // its name and icon: from the recipe, in ReadCrafting
+        state::CraftJob job;  // its name and icon: below
         job.id = e.id;
-        job.count = e.quantity;
+        job.repair = e.isRepair != 0;
+        job.count = job.repair ? 1 : e.quantity;
         queue.push_back(std::move(job));
+    }
+    // Waiting jobs only have an id; recipes (engrams) and items are both in the inventory.
+    size_t unnamed = std::count_if(queue.begin(), queue.end(), [](const state::CraftJob& j) { return j.name.empty(); });
+    if (unnamed > 0) {
+        for (void* item : ReadItemArray(inventory, off.inventoryItems, 4000)) {
+            state::ItemId id;
+            if (!SafeRead(item, off.itemId, id)) continue;
+            for (state::CraftJob& job : queue) {
+                if (!job.name.empty() || !(job.id == id)) continue;
+                if (fnGetItemIcon) job.icon = CallGetItemIcon(item, controller);
+                if (!job.icon) SafeRead(item, off.itemIcon, job.icon);
+                job.name = ue::ReadFString(item, off.name, 64);
+                --unnamed;
+            }
+            if (unnamed == 0) break;
+        }
     }
     static std::string last;
     static int logged = 0;  // the first changes, to check this against the game
@@ -641,8 +712,6 @@ void ReadCrafting(void* inventory, void* controller, state::Inventory& out) {
     static uint64_t engramSig = 0, stockSig = 0;
     static double lastFull = -1;
     constexpr double kFullRefresh = 5.0;
-
-    ReadCraftQueue(inventory, controller, out.craftQueue);  // first: the recipes' queued counts come from it
 
     // Fingerprints: the learned recipes, and what the inventory holds.
     std::vector<void*> engrams;
@@ -728,15 +797,6 @@ void ReadCrafting(void* inventory, void* controller, state::Inventory& out) {
         }
     }
 
-    for (state::CraftJob& job : out.craftQueue) {  // queued recipes not being made yet
-        if (!job.name.empty() && job.icon) continue;
-        for (const CachedRecipe& c : cache) {
-            if (!(c.recipe.id == job.id)) continue;
-            if (!job.icon) job.icon = c.recipe.icon;
-            if (job.name.empty()) job.name = c.recipe.name;
-            break;
-        }
-    }
 
     out.recipes.reserve(cache.size());
     for (const CachedRecipe& c : cache) {
@@ -771,6 +831,63 @@ void HotbarSlots(void* item, void* inventory, const ue::TArray<void*>& slotArray
     ue::FName type{};
     if (off.slotTypeName >= 0 && SafeRead(item, off.slotTypeName, type)) it.slotType = ue::NameToString(type);
     if (it.slotType == "None") it.slotType.clear();
+}
+
+// Whether a damaged item can be repaired here and now, and what it takes. The amounts are the
+// game's (UPrimalItem::IterateRepairingRequirements): what making it costs, or its own repair
+// cost if it has one, times its multiplier and the share of durability that's gone.
+void ReadRepair(void* item, const std::vector<std::pair<void*, int>>& stock, state::InventoryItem& it) {
+    if (it.durability < 0 || it.durability >= 1 || !fnRepairItem || !fnMeetRepair || !addrCanRepair) return;
+    static int slot = -1;
+    if (slot == -1) slot = FindVirtualSlot(item, addrCanRepair);
+    if (slot < 0) return;
+    if (IsRepairing(item)) {
+        it.repair = state::Repair::Queued;
+        return;
+    }
+    if (!CallCanRepair(item, slot, true)) return;
+    if (it.equipped) {
+        it.repair = state::Repair::Worn;
+        return;
+    }
+    if (!CallCanRepair(item, slot, false)) {
+        it.repair = state::Repair::Station;
+        return;
+    }
+    it.repair = CallMeetRepair(item) ? state::Repair::Ready : state::Repair::Missing;
+
+    bool own = Flag(item, "bOverrideRepairingRequirements");
+    float multiplier = 1;
+    ue::TArray<CraftRequirement> reqs{};
+    ue::TArray<int32_t> amounts{};
+    SafeRead(item, off.repairMultiplier, multiplier);
+    if (!SafeRead(item, own ? off.repairRequirements : off.craftRequirements, reqs) || reqs.num <= 0 || reqs.num >= 32) return;
+    if (!own && !SafeRead(item, off.craftAmounts, amounts)) return;
+    for (int i = 0; i < reqs.num; ++i) {
+        CraftRequirement req{};
+        if (!SafeRead(reqs.data, i * int32_t(sizeof(CraftRequirement)), req) || !req.type) continue;
+        if (!req.visible && req.groupId != 0) continue;  // a hidden alternative
+        float base = req.amount;
+        if (!own) {
+            int32_t amount = 0;
+            if (i >= amounts.num || !SafeRead(amounts.data, i * int32_t(sizeof(int32_t)), amount)) continue;
+            base = float(amount);
+        }
+        state::Ingredient ing;
+        ing.need = int(std::ceil(base * multiplier * (1 - it.durability)));
+        if (ing.need <= 0) continue;
+        const TypeInfo& info = InfoOf(req.type);
+        ing.name = info.name;
+        ing.icon = info.icon;
+        for (auto& [cls, q] : stock)
+            if (req.exact ? cls == req.type : ue::IsChildOf(cls, req.type)) ing.have += q;
+        it.repairNeeds.push_back(std::move(ing));
+    }
+}
+
+void ReadQueue(std::vector<state::CraftJob>& queue) {
+    void *controller = ue::LocalPlayerController(), *inventory = OwnInventory();
+    if (controller && inventory && off.craftingItems >= 0) ReadCraftQueue(inventory, controller, queue);
 }
 
 void Read(state::Inventory& out) {
@@ -812,6 +929,18 @@ void Read(state::Inventory& out) {
         return -1;
     };
 
+    // What's carried, by class, for the repair costs.
+    std::vector<std::pair<void*, int>> stock;
+    for (void* item : ReadItemArray(inventory, off.inventoryItems, 4000)) {
+        if (Flag(item, "bIsEngram")) continue;
+        int q = 0;
+        SafeRead(item, off.quantity, q);
+        void* cls = ue::ClassOf(item);
+        auto entry = std::find_if(stock.begin(), stock.end(), [&](const auto& s) { return s.first == cls; });
+        if (entry == stock.end()) stock.emplace_back(cls, std::max(q, 1));
+        else entry->second += std::max(q, 1);
+    }
+
     auto readList = [&](int32_t offset, bool equipped, std::vector<state::InventoryItem>& list) {
         for (void* item : ReadItemArray(inventory, offset, 4000)) {
             state::InventoryItem it;
@@ -819,6 +948,9 @@ void Read(state::Inventory& out) {
             it.equipped = equipped;
             it.inHand = item == held;
             it.hotbarSlot = slotOf(item);
+            ReadRepair(item, stock, it);
+            for (const state::CraftJob& job : out.craftQueue)
+                if (job.repair && job.id == it.id) it.repair = state::Repair::Queued;
             if (!equipped) HotbarSlots(item, inventory, slotArray, it);
             list.push_back(std::move(it));
         }
@@ -899,6 +1031,7 @@ void Update() {
             }
             break;
         }
+        case Op::Repair: ok = fnRepairItem && CallRepair(controller, inventory, id); break;
         case Op::Equip: ok = fnEquipPawnItem && CallEquip(controller, id); break;
         case Op::Unequip: ok = fnRemovePawnItem && CallRemovePawnItem(controller, id, true); break;
         case Op::Drop: ok = fnRemovePawnItem && CallRemovePawnItem(controller, id, false); break;

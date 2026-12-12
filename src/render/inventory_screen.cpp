@@ -166,7 +166,7 @@ void Badge(ImDrawList* dl, ImVec2 corner, const char* text, Rgb color, float alp
     float r = std::max(ts.x, ts.y * 0.8f) / 2 + 3 * S;
     ImVec2 c(corner.x + r + 2 * S, corner.y + r + 2 * S);
     dl->AddCircleFilled(c, r, Col(color, alpha), 20);
-    dl->AddText(font, size, ImVec2(std::round(c.x - ts.x / 2), std::round(c.y - ts.y / 2)), Col(kPanel, A), text);
+    dl->AddText(font, size, ImVec2(std::round(c.x - ts.x / 2), CentredTextY(font, size, c.y)), Col(kPanel, A), text);
 }
 
 // One item slot: icon, quantity, hotbar key, durability and spoil bars, quality edge.
@@ -214,13 +214,25 @@ void EmptySlot(ImDrawList* dl, ImVec2 a, ImVec2 b, const char* label, bool targe
     if (!label || !*label) return;
     ImFont* font = ScreenFonts().label;
     ImVec2 ts = font->CalcTextSizeA(font->FontSize, FLT_MAX, 0, label);
-    dl->AddText(font, font->FontSize, ImVec2(std::round((a.x + b.x - ts.x) / 2), std::round((a.y + b.y - ts.y) / 2)),
+    dl->AddText(font, font->FontSize, ImVec2(std::round((a.x + b.x - ts.x) / 2), CentredTextY(font, (a.y + b.y) / 2)),
                 Col(kWhite, 0.28f * A), label);
 }
 
 void FormatWeight(char* out, size_t n, float w) {
     if (w >= 100) snprintf(out, n, "%.0f", w);
     else snprintf(out, n, "%.1f", w);
+}
+
+// What the repair entry says: "Repair", or why it can't be done now. Null: nothing to repair.
+const char* RepairLabel(const InventoryItem& it) {
+    switch (it.repair) {
+    case state::Repair::Ready: return "Repair";
+    case state::Repair::Missing: return "Repair (not enough resources)";
+    case state::Repair::Worn: return "Repair (take it off first)";
+    case state::Repair::Station: return "Repair (at a crafting station)";
+    case state::Repair::Queued: return "Repairing...";
+    default: return nullptr;
+    }
 }
 
 void ContextMenu(const InventoryItem& it) {
@@ -242,13 +254,18 @@ void ContextMenu(const InventoryItem& it) {
         }
         if (it.hotbarSlot >= 0 && ImGui::MenuItem("Take off hotbar")) Do(inventory::Op::ClearHotbar, it);
     }
+    if (const char* repair = RepairLabel(it))
+        if (ImGui::MenuItem(repair, nullptr, false, it.repair == state::Repair::Ready)) Do(inventory::Op::Repair, it);
     ImGui::Separator();
     if (ImGui::MenuItem("Drop")) Do(inventory::Op::Drop, it);
 }
 
+// Padding of the context menus: they open from grids that set theirs to zero.
+const ImVec2 kMenuPadding(12, 10);
+
 // An invisible button over a slot: hover, select, double-click, context menu, drag source.
 // Returns true while hovered.
-bool SlotInput(const char* id, ImVec2 a, ImVec2 b, const InventoryItem* it, float) {
+bool SlotInput(const char* id, ImVec2 a, ImVec2 b, const InventoryItem* it, float S) {
     ImGui::SetCursorScreenPos(a);
     ImGui::InvisibleButton(id, ImVec2(b.x - a.x, b.y - a.y), ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
     bool hovered = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
@@ -256,11 +273,13 @@ bool SlotInput(const char* id, ImVec2 a, ImVec2 b, const InventoryItem* it, floa
     if (hovered) g.hovered = it->id;
     if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) g.selected = it->id;
     if (hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) DefaultAction(*it);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(kMenuPadding.x * S, kMenuPadding.y * S));
     if (ImGui::BeginPopupContextItem("ctx")) {
         g.selected = it->id;
         ContextMenu(*it);
         ImGui::EndPopup();
     }
+    ImGui::PopStyleVar();
     if (ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceNoPreviewTooltip)) {
         Payload p{it->id, it->equipped, it->equipSlot};
         ImGui::SetDragDropPayload(kPayload, &p, sizeof(p));
@@ -301,7 +320,7 @@ bool Chip(const char* label, bool on, float S, ImFont* font = nullptr) {
     ImVec2 b(a.x + size.x, a.y + size.y);
     dl->AddRectFilled(a, b, Col(on ? Mix(kPanel, kXp, 0.35f) : kPanel, on ? 0.95f : (hovered ? 0.9f : 0.6f)), size.y / 2);
     dl->AddRect(a, b, Col(on ? kXp : kWhite, on ? 0.8f : 0.12f), size.y / 2, 0, 1.0f * S);
-    dl->AddText(font, font->FontSize, ImVec2(std::round(a.x + (size.x - ts.x) / 2), std::round(a.y + (size.y - ts.y) / 2)),
+    dl->AddText(font, font->FontSize, ImVec2(std::round(a.x + (size.x - ts.x) / 2), CentredTextY(font, a.y + size.y / 2)),
                 Col(kWhite, on ? 1.0f : 0.75f), label);
     return clicked;
 }
@@ -321,10 +340,41 @@ bool ActionButton(const char* label, bool primary, float width, float S) {
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(hover.r, hover.g, hover.b, 1));
     Rgb active = Mix(base, kWhite, 0.2f);
     ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(active.r, active.g, active.b, 1));
-    bool clicked = ImGui::Button(label, ImVec2(width, 0));
+    ImGui::PushID(label);  // the label is drawn by us: ImGui centres the line box, not the capitals
+    bool clicked = ImGui::Button("##action", ImVec2(width, 0));
+    ImGui::PopID();
+    ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
+    ImFont* font = ImGui::GetFont();
+    float size = ImGui::GetFontSize(), tw = font->CalcTextSizeA(size, FLT_MAX, 0, label).x;
+    ImGui::GetWindowDrawList()->AddText(font, size, ImVec2(std::round((a.x + b.x - tw) / 2), CentredTextY(font, size, (a.y + b.y) / 2)),
+                                        ImGui::GetColorU32(ImGuiCol_Text), label);
     ImGui::PopStyleColor(3);
     ImGui::PopStyleVar(2);
     return clicked;
+}
+
+// Needed resources as rows: icon, name, and what you have against what it takes (red when
+// short). Returns the y below them.
+float IngredientRows(ImDrawList* dl, const std::vector<state::Ingredient>& list, float x, float y, float w, float A, float S) {
+    const fonts::Set& f = ScreenFonts();
+    for (const state::Ingredient& ing : list) {
+        bool enough = ing.have >= ing.need;
+        ImVec2 ia(x, y), ib(x + 28 * S, y + 28 * S);
+        dl->AddRectFilled(ia, ib, Col(kPanel, 0.8f * A), 6 * S);
+        GameIcon(dl, ing.icon, ing.name, ImVec2(ia.x + 3 * S, ia.y + 3 * S), ImVec2(ib.x - 3 * S, ib.y - 3 * S), Col(kWhite, A), A);
+        char cnt[32];
+        snprintf(cnt, sizeof(cnt), "%d / %d", ing.have, ing.need);
+        float cw = f.text->CalcTextSizeA(f.text->FontSize, FLT_MAX, 0, cnt).x;
+        float ty = CentredTextY(f.text, y + 14 * S);
+        dl->AddText(f.text, f.text->FontSize, ImVec2(x + w - cw, ty), Col(enough ? kWhite : kDanger, (enough ? 0.85f : 1.0f) * A), cnt);
+        std::string name = ing.name;
+        float maxW = w - 40 * S - cw - 10 * S;
+        while (name.size() > 3 && f.text->CalcTextSizeA(f.text->FontSize, FLT_MAX, 0, name.c_str()).x > maxW)
+            name = name.substr(0, name.size() - 4) + "...";
+        dl->AddText(f.text, f.text->FontSize, ImVec2(x + 40 * S, ty), Col(kWhite, 0.9f * A), name.c_str());
+        y += 34 * S;
+    }
+    return y;
 }
 
 // The details column: the item large, what it is, its numbers, and what you can do with it.
@@ -377,6 +427,12 @@ void Details(const InventoryItem* it, ImVec2 a, ImVec2 b, float A, float S) {
         ImGui::SetCursorScreenPos(ImVec2(x, ImGui::GetCursorScreenPos().y));
         ImGui::TextColored(ImVec4(c.r, c.g, c.b, 1), it->quantity > 1 ? "Next spoils in %s" : "Spoils in %s", t);
     }
+    if (!it->repairNeeds.empty() && (it->repair == state::Repair::Ready || it->repair == state::Repair::Missing)) {
+        float ry = ImGui::GetCursorScreenPos().y + 8 * S;
+        SectionLabel(dl, ImVec2(x, ry), "Repair needs", A);
+        ry = IngredientRows(dl, it->repairNeeds, x, ry + f.label->FontSize + 6 * S, w, A, S);
+        ImGui::SetCursorScreenPos(ImVec2(x, ry - 8 * S));
+    }
     if (!it->description.empty()) {
         ImGui::PushFont(f.label);
         ImGui::SetCursorScreenPos(ImVec2(x, ImGui::GetCursorScreenPos().y + 10 * S));
@@ -395,12 +451,16 @@ void Details(const InventoryItem* it, ImVec2 a, ImVec2 b, float A, float S) {
         actions.push_back({"Split one off", 2});
     }
     if (!it->equipped && it->canSlot) actions.push_back({it->hotbarSlot >= 0 ? "Take off hotbar" : "Put on hotbar...", 3});
+    if (const char* repair = RepairLabel(*it)) actions.push_back({repair, 5});
     actions.push_back({"Drop", 4});
     float bh = ImGui::GetFontSize() + 14 * S, by = b.y - pad - actions.size() * (bh + 6 * S) + 6 * S;
     for (size_t i = 0; i < actions.size(); ++i) {
         ImGui::SetCursorScreenPos(ImVec2(x, by + i * (bh + 6 * S)));
         auto [label, kind] = actions[i];
-        if (!ActionButton(label, kind == 0, w, S)) continue;
+        ImGui::BeginDisabled(kind == 5 && it->repair != state::Repair::Ready);
+        bool clicked = ActionButton(label, kind == 0, w, S);
+        ImGui::EndDisabled();
+        if (!clicked) continue;
         switch (kind) {
         case 0: DefaultAction(*it); break;
         case 1: Do(inventory::Op::SplitHalf, *it); break;
@@ -409,6 +469,7 @@ void Details(const InventoryItem* it, ImVec2 a, ImVec2 b, float A, float S) {
             if (it->hotbarSlot >= 0) Do(inventory::Op::ClearHotbar, *it);
             else ImGui::OpenPopup("hotbar");
             break;
+        case 5: Do(inventory::Op::Repair, *it); break;
         default: Do(inventory::Op::Drop, *it); break;
         }
     }
@@ -491,7 +552,7 @@ void DrawCharacter(const state::Snapshot& s, ImVec2 a, ImVec2 b, float A, float 
         char lvl[16];
         snprintf(lvl, sizeof(lvl), "%d", p.level);
         ImVec2 ts = f.title->CalcTextSizeA(f.title->FontSize, FLT_MAX, 0, lvl);
-        dl->AddText(f.title, f.title->FontSize, ImVec2(std::round(c.x - ts.x / 2), std::round(c.y - ts.y / 2)), Col(kWhite, A), lvl);
+        dl->AddText(f.title, f.title->FontSize, ImVec2(std::round(c.x - ts.x / 2), CentredTextY(f.title, c.y)), Col(kWhite, A), lvl);
 
         float tx = c.x + r + 18 * S;
         dl->AddText(f.heading, f.heading->FontSize, ImVec2(tx, c.y - f.heading->FontSize - 2 * S), Col(kWhite, A), "Level");
@@ -510,7 +571,7 @@ void DrawCharacter(const state::Snapshot& s, ImVec2 a, ImVec2 b, float A, float 
             dl->AddRectFilled(pa, pb, Col(Mix(kPanel, kGold, 0.25f), 0.95f * A), 17 * S);
             dl->AddRect(pa, pb, Col(kGold, (0.55f + 0.45f * Pulse(3)) * A), 17 * S, 0, 1.5f * S);
             Icon(dl, icons::kStar, ImVec2(pa.x + 20 * S, (pa.y + pb.y) / 2), 16 * S, Col(kGold, A));
-            dl->AddText(f.text, f.text->FontSize, ImVec2(pa.x + 36 * S, std::round((pa.y + pb.y - pts_s.y) / 2)),
+            dl->AddText(f.text, f.text->FontSize, ImVec2(pa.x + 36 * S, CentredTextY(f.text, (pa.y + pb.y) / 2)),
                         Col(kWhite, A), pts);
             y += 34 * S + 26 * S;
         } else {
@@ -603,16 +664,16 @@ void DrawCharacter(const state::Snapshot& s, ImVec2 a, ImVec2 b, float A, float 
             // Points spent, the next point's gain, and the button.
             char pts[16], gain[24];
             snprintf(pts, sizeof(pts), "%d", lv.points);
-            dl->AddText(f.text, f.text->FontSize, ImVec2(b.x - 230 * S, cy - f.text->FontSize / 2), Col(kWhite, 0.8f * A), pts);
+            dl->AddText(f.text, f.text->FontSize, ImVec2(b.x - 230 * S, CentredTextY(f.text, cy)), Col(kWhite, 0.8f * A), pts);
             // CanLevelUp is also false while there are no points to spend (it checks for the
             // experience), so a stat only counts as maxed when there are points and it's refused.
             bool maxed = canSpend && !lv.canLevel;
             if (!maxed) {
                 FormatGain(gain, sizeof(gain), st, lv.gain);
-                dl->AddText(f.text, f.text->FontSize, ImVec2(b.x - 150 * S, cy - f.text->FontSize / 2),
+                dl->AddText(f.text, f.text->FontSize, ImVec2(b.x - 150 * S, CentredTextY(f.text, cy)),
                             Col(canSpend ? kGold : kWhite, (canSpend ? 1.0f : 0.45f) * A), gain);
             } else {
-                dl->AddText(f.label, f.label->FontSize, ImVec2(b.x - 150 * S, cy - f.label->FontSize / 2),
+                dl->AddText(f.label, f.label->FontSize, ImVec2(b.x - 150 * S, CentredTextY(f.label, cy)),
                             Col(kWhite, 0.35f * A), "maxed");
             }
             ImGui::PushID(st.index);
@@ -730,27 +791,10 @@ void RecipeDetails(const Recipe* r, ImVec2 a, ImVec2 b, float A, float S) {
     // Ingredients.
     SectionLabel(dl, ImVec2(x, y), "Needs", A);
     y += f.label->FontSize + 8 * S;
-    const float row = 34 * S;
-    for (const state::Ingredient& ing : r->ingredients) {
-        bool enough = ing.have >= ing.need;
-        ImVec2 ia(x, y), ib(x + 28 * S, y + 28 * S);
-        dl->AddRectFilled(ia, ib, Col(kPanel, 0.8f * A), 6 * S);
-        GameIcon(dl, ing.icon, ing.name, ImVec2(ia.x + 3 * S, ia.y + 3 * S), ImVec2(ib.x - 3 * S, ib.y - 3 * S), Col(kWhite, A), A);
-        char cnt[32];
-        snprintf(cnt, sizeof(cnt), "%d / %d", ing.have, ing.need);
-        ImVec2 cs = f.text->CalcTextSizeA(f.text->FontSize, FLT_MAX, 0, cnt);
-        float cy = y + 14 * S;
-        dl->AddText(f.text, f.text->FontSize, ImVec2(x + w - cs.x, cy - cs.y / 2), Col(enough ? kWhite : kDanger, (enough ? 0.85f : 1.0f) * A), cnt);
-        std::string name = ing.name;
-        float maxW = w - 40 * S - cs.x - 10 * S;
-        while (name.size() > 3 && f.text->CalcTextSizeA(f.text->FontSize, FLT_MAX, 0, name.c_str()).x > maxW)
-            name = name.substr(0, name.size() - 4) + "...";
-        dl->AddText(f.text, f.text->FontSize, ImVec2(x + 40 * S, cy - f.text->FontSize / 2), Col(kWhite, 0.9f * A), name.c_str());
-        y += row;
-    }
+    y = IngredientRows(dl, r->ingredients, x, y, w, A, S);
     if (r->ingredients.empty()) {
         dl->AddText(f.label, f.label->FontSize, ImVec2(x, y), Col(kWhite, 0.58f * A), "Nothing");
-        y += row;
+        y += 34 * S;
     }
 
     if (!r->description.empty()) {
@@ -897,6 +941,7 @@ void DrawCrafting(const state::Snapshot& s, ImVec2 a, ImVec2 b, float detailsW, 
             bool can = r.canMake > 0 && !r.needsStation;
             if (hovered && can && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) Craft(r, 1);
             ImGui::PushStyleColor(ImGuiCol_PopupBg, ImVec4(kPanel.r, kPanel.g, kPanel.b, 0.97f));
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(kMenuPadding.x * S, kMenuPadding.y * S));
             if (ImGui::BeginPopupContextItem("ctx")) {
                 g.selectedRecipe = r.id;
                 if (ImGui::MenuItem("Craft", nullptr, false, can)) Craft(r, 1);
@@ -906,6 +951,7 @@ void DrawCrafting(const state::Snapshot& s, ImVec2 a, ImVec2 b, float detailsW, 
                 if (ImGui::MenuItem(all, nullptr, false, can)) Craft(r, std::min(r.canMake, 100));
                 ImGui::EndPopup();
             }
+            ImGui::PopStyleVar();
             ImGui::PopStyleColor();
             RecipeSlot(gdl, ca, cb, r, hovered, g.selectedRecipe == r.id, A, S);
             ImGui::PopID();
@@ -947,8 +993,9 @@ void DrawCrafting(const state::Snapshot& s, ImVec2 a, ImVec2 b, float detailsW, 
             dl->AddRect(ja, jb, Col(i == 0 ? kXp : kWhite, (i == 0 ? 0.6f : 0.08f) * A), 8 * S, 0, 1.0f * S);
             float p = qCell * 0.14f;
             GameIcon(dl, job.icon, job.name, ImVec2(ja.x + p, ja.y + p * 0.8f), ImVec2(jb.x - p, jb.y - p * 1.2f), Col(kWhite, A), A);
-            char q[16];
-            snprintf(q, sizeof(q), "%d", job.count);
+            char q[16] = "";  // a repair has no count: a hammer says what it is
+            if (job.repair) Icon(dl, icons::kHammer, ImVec2(jb.x - 12 * S, ja.y + 12 * S), 15 * S, Col(kGold, A));
+            else snprintf(q, sizeof(q), "%d", job.count);
             ImVec2 ts = f.label->CalcTextSizeA(f.label->FontSize, FLT_MAX, 0, q);
             ShadowText(dl, f.label, ImVec2(jb.x - 5 * S - ts.x, jb.y - 4 * S - ts.y), Col(kWhite, 0.95f * A), A, q);
             if (i == 0) SlotBar(dl, ja, jb, jb.y - 7 * S, job.progress, kXp, A, S);
@@ -963,7 +1010,7 @@ void DrawCrafting(const state::Snapshot& s, ImVec2 a, ImVec2 b, float detailsW, 
                 FormatDuration(t, sizeof(t), r->craftTime * (1 - job.progress));
                 snprintf(line, sizeof(line), "%s  \xC2\xB7  %.0f%%  \xC2\xB7  %s left", job.name.c_str(), job.progress * 100, t);
             } else {
-                snprintf(line, sizeof(line), "%s  \xC2\xB7  %.0f%%", job.name.c_str(), job.progress * 100);
+                snprintf(line, sizeof(line), "%s%s  \xC2\xB7  %.0f%%", job.repair ? "Repairing " : "", job.name.c_str(), job.progress * 100);
             }
             float lx = a.x + f.label->CalcTextSizeA(f.label->FontSize, FLT_MAX, 0, "Crafting").x + 14 * S;
             dl->AddText(f.label, f.label->FontSize, ImVec2(lx, ly), Col(kWhite, 0.75f * A), line);
@@ -1064,7 +1111,7 @@ void Draw(const state::Snapshot& s) {
     {
         const float headH = 32 * S, chipH = std::round(f.text->FontSize + 11 * S);
         const char* title = g.tab == Tab::Character ? "Character" : g.tab == Tab::Crafting ? "Crafting" : "Inventory";
-        dl->AddText(f.title, f.title->FontSize, ImVec2(x0, std::round(y + (headH - f.title->FontSize) / 2)),
+        dl->AddText(f.title, f.title->FontSize, ImVec2(x0, CentredTextY(f.title, y + headH / 2)),
                     Col(kWhite, A), title);
         // Tabs start at a fixed place, so they don't move when the title changes.
         float tw = f.title->CalcTextSizeA(f.title->FontSize, FLT_MAX, 0, "Character").x;
@@ -1092,12 +1139,12 @@ void Draw(const state::Snapshot& s) {
         ImVec2 wts = f.text->CalcTextSizeA(f.text->FontSize, FLT_MAX, 0, w);
         ImVec2 cts = f.label->CalcTextSizeA(f.label->FontSize, FLT_MAX, 0, count);
         float wx = right - wts.x;
-        dl->AddText(f.text, f.text->FontSize, ImVec2(wx, std::round(cy - wts.y / 2)), Col(over ? kDanger : kWhite, (over ? 1.0f : 0.9f) * A), w);
+        dl->AddText(f.text, f.text->FontSize, ImVec2(wx, CentredTextY(f.text, cy)), Col(over ? kDanger : kWhite, (over ? 1.0f : 0.9f) * A), w);
         float bw = 180 * S, bh = 6 * S, bx = wx - 12 * S - bw, by = cy - bh / 2;
         dl->AddRectFilled(ImVec2(bx, by), ImVec2(bx + bw, by + bh), Col({0, 0, 0}, 0.5f * A), bh / 2);
         if (frac > 0.003f) dl->AddRectFilled(ImVec2(bx, by), ImVec2(bx + std::max(bh, bw * frac), by + bh), Col(color, A), bh / 2);
         Icon(dl, icons::kWeight, ImVec2(bx - 14 * S, cy), 16 * S, Col(color, A));
-        dl->AddText(f.label, f.label->FontSize, ImVec2(bx - 34 * S - cts.x, cy - cts.y / 2), Col(kWhite, 0.55f * A), count);
+        dl->AddText(f.label, f.label->FontSize, ImVec2(bx - 34 * S - cts.x, CentredTextY(f.label, cy)), Col(kWhite, 0.55f * A), count);
         y += headH + 14 * S;
         dl->AddLine(ImVec2(x0, y), ImVec2(right, y), Col(kWhite, 0.07f * A), 1.0f * S);
         y += 16 * S;

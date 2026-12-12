@@ -314,6 +314,8 @@ void Update(float) {
     s.controllerClass = ue::ClassName(ue::LocalPlayerController());
     ReadPlayer(s.player);
     s.showHud = s.player.valid && ReadShowHud();
+    if (s.player.valid) inventory::ReadQueue(s.player.craftQueue);
+    s.inventory.craftQueue = s.player.craftQueue;
     inventory::Read(s.inventory);
     hub::Read(s.hub);
 

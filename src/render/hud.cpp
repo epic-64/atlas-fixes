@@ -6,6 +6,7 @@
 #include <cfloat>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <functional>
 #include <string>
 #include <unordered_map>
@@ -87,6 +88,9 @@ struct {
     Presence food, water, weight, oxygen, torpor;  // need rings show only when actionable
     Presence cold, freezing, hot, overheating, levelUp, wet, combat, indoors, injured;
     Presence hotbar;
+    Presence crafting;
+    state::CraftJob craftJob;  // the job shown; kept while it fades out
+    int craftCount = 0;        // items left to make, over all jobs
     std::array<Presence, state::kHotbarSlots> equipped;
     std::unordered_map<std::string, float> buffAge;  // seconds each shown buff has been up
     std::unordered_map<double, float> noticeAge;     // per item-log entry (keyed by its start time)
@@ -177,7 +181,7 @@ float Pill(ImDrawList* dl, ImVec2 pos, float h, const char* glyph, const char* l
         return w;
     }
     Icon(dl, glyph, ImVec2(pos.x + padL + iconW / 2, pos.y + h / 2), iconW, Col(color, alpha));
-    ImVec2 tp(pos.x + padL + iconW + gapW, pos.y + (h - ts.y) / 2);
+    ImVec2 tp(pos.x + padL + iconW + gapW, CentredTextY(font, pos.y + h / 2));
     dl->AddText(font, fs, tp, Col(kWhite, 0.92f * alpha), label);
     return w;
 }
@@ -248,7 +252,7 @@ void DangerMark(ImDrawList* dl, ImVec2 c, float r, float alpha, float S) {
     ImFont* bf = HudFonts().label;
     float fs = bf->FontSize * std::min(1.0f, br / (7 * S));
     ImVec2 ts = bf->CalcTextSizeA(fs, FLT_MAX, 0, "!");
-    dl->AddText(bf, fs, ImVec2(std::round(bc.x - ts.x / 2), std::round(bc.y - ts.y / 2)), Col(kWhite, alpha), "!");
+    dl->AddText(bf, fs, ImVec2(std::round(bc.x - ts.x / 2), CentredTextY(bf, fs, bc.y)), Col(kWhite, alpha), "!");
 }
 
 // ---------------------------------------------------------------------------------------
@@ -435,9 +439,9 @@ void DrawItemLog(ImDrawList* dl, const state::Player& p, float A, float S, ImVec
         float x = a.x + padX, cy = (a.y + b.y) / 2;
         GameIcon(dl, n.icon, n.item, ImVec2(x, cy - icon / 2), ImVec2(x + icon, cy + icon / 2), Col(kWhite, NA), NA);
         x += icon + 8 * S;
-        ShadowText(dl, f.text, ImVec2(x, cy - as.y / 2), Col(accent, NA), NA, amount);
+        ShadowText(dl, f.text, ImVec2(x, CentredTextY(f.text, cy)), Col(accent, NA), NA, amount);
         x += as.x + 6 * S;
-        ShadowText(dl, f.text, ImVec2(x, cy - ns.y / 2), Col(kWhite, 0.92f * NA), NA, n.item.c_str());
+        ShadowText(dl, f.text, ImVec2(x, CentredTextY(f.text, cy)), Col(kWhite, 0.92f * NA), NA, n.item.c_str());
         bottom -= (rowH + gap) * std::min(in, out);  // rows ease in and close up as they go
     }
 }
@@ -570,14 +574,42 @@ void DrawSingleRow(ImDrawList* dl, const state::Player& p, float A, float S, ImV
                                  }
                                  Icon(dl, glyph, ImVec2(x + iconS / 2, cy), iconS, Col(c, a));
                                  if (!label.empty())
-                                     ShadowText(dl, f.label, ImVec2(x + iconS + 4 * S, cy - ts.y / 2),
+                                     ShadowText(dl, f.label, ImVec2(x + iconS + 4 * S, CentredTextY(f.label, cy)),
                                                 Col(kWhite, 0.9f * a), a, label.c_str());
                              }});
         }
     }
 
+    // Group 4: what's being crafted or repaired: its icon, a progress bar, how many are left.
+    {
+        const state::CraftJob job = g.craftJob;
+        char left[16] = "";
+        if (g.craftCount > 1) snprintf(left, sizeof(left), "\xC3\x97%d", g.craftCount);
+        std::string label = left;
+        const float is = 26 * S, bw = 40 * S, bh = 5 * S, gapW = 6 * S;
+        float w = is + gapW + bw;
+        if (job.repair) w += gapW + iconS;
+        if (!label.empty()) w += gapW + f.label->CalcTextSizeA(f.label->FontSize, FLT_MAX, 0, label.c_str()).x;
+        items.push_back({4, w, g.crafting.alpha, [=, &f](float x, float cy, float a) {
+                             GameIcon(dl, job.icon, job.name, ImVec2(x, cy - is / 2), ImVec2(x + is, cy + is / 2), Col(kWhite, a), a);
+                             x += is + gapW;
+                             ImVec2 b0(x, std::round(cy - bh / 2)), b1(x + bw, b0.y + bh);
+                             dl->AddRectFilled(b0, b1, Col({0, 0, 0}, 0.45f * a), bh / 2);
+                             dl->AddRectFilled(b0, b1, Col(kWhite, 0.10f * a), bh / 2);
+                             if (job.progress > 0.002f)
+                                 dl->AddRectFilled(b0, ImVec2(b0.x + std::max(bh, bw * job.progress), b1.y), Col(kXp, a), bh / 2);
+                             x += bw + gapW;
+                             if (job.repair) {
+                                 Icon(dl, icons::kHammer, ImVec2(x + iconS / 2, cy), iconS, Col(kGold, a));
+                                 x += iconS + gapW;
+                             }
+                             if (!label.empty())
+                                 ShadowText(dl, f.label, ImVec2(x, CentredTextY(f.label, cy)), Col(kWhite, 0.9f * a), a, label.c_str());
+                         }});
+    }
+
     // Three sections: needs and vitamins on the left, vitals in the middle with the health
-    // bar pinned to the screen centre, statuses on the right. Sections and the sub-groups
+    // bar pinned to the screen centre, statuses and crafting on the right. Sections and the sub-groups
     // inside them are split by hairlines; empty ones fold away.
     const float gap = 10 * S, sepW = 22 * S;
     std::vector<const Item*> left, centre, right;
@@ -586,7 +618,7 @@ void DrawSingleRow(ImDrawList* dl, const state::Player& p, float A, float S, ImV
             if (it.group == grp) left.push_back(&it);
     for (const Item& it : items) {
         if (it.group == 0) centre.push_back(&it);
-        if (it.group == 3) right.push_back(&it);
+        if (it.group >= 3) right.push_back(&it);
     }
     auto presence = [](const std::vector<const Item*>& seq) {
         float a = 0;
@@ -677,6 +709,13 @@ void Draw(const state::Snapshot& s) {
     g.weight.Update(Frac(p, Weight) >= 0.75f || p.In(SS::Encumbered), dt);
     g.oxygen.Update(p.current[Oxygen] < p.max[Oxygen] - 0.5f, dt);
     g.torpor.Update(p.current[Torpidity] > 0.5f, dt);
+
+    g.crafting.Update(!p.craftQueue.empty(), dt);
+    if (!p.craftQueue.empty()) {
+        g.craftJob = p.craftQueue.front();
+        g.craftCount = 0;
+        for (const state::CraftJob& job : p.craftQueue) g.craftCount += job.count;
+    }
 
     float A = g.hudAlpha;
     if (A < 0.01f) return;
@@ -780,7 +819,7 @@ void Draw(const state::Snapshot& s) {
         char text[32];
         snprintf(text, sizeof(text), "%.0f", std::ceil(p.current[Health]));
         ImVec2 ts = f.text->CalcTextSizeA(f.text->FontSize, FLT_MAX, 0, text);
-        ImVec2 tp(barX + barW + 10 * S, y - h / 2 - ts.y / 2);
+        ImVec2 tp(barX + barW + 10 * S, CentredTextY(f.text, y - h / 2));
         dl->AddText(f.text, f.text->FontSize, ImVec2(tp.x + 1, tp.y + 1), Col({0, 0, 0}, 0.6f * A), text);
         dl->AddText(f.text, f.text->FontSize, tp, Col(kWhite, 0.92f * A), text);
         y -= h;
@@ -826,6 +865,12 @@ void Draw(const state::Snapshot& s) {
     if (p.levelUpsAvailable > 1) snprintf(levelLabel, sizeof(levelLabel), "Level up \xC3\x97%d", p.levelUpsAvailable);
     else snprintf(levelLabel, sizeof(levelLabel), "Level up");
     snprintf(wetLabel, sizeof(wetLabel), "Wet %.0f%%", std::clamp(p.wetness, 0.0f, 1.0f) * 100);
+    char craftLabel[96];
+    snprintf(craftLabel, sizeof(craftLabel), "%s %.0f%%", g.craftJob.name.c_str(), g.craftJob.progress * 100);
+    if (g.craftCount > 1) {
+        size_t n = strlen(craftLabel);
+        snprintf(craftLabel + n, sizeof(craftLabel) - n, "  \xC3\x97%d", g.craftCount);
+    }
     struct PillDef {
         Presence& anim;
         bool active;
@@ -845,6 +890,7 @@ void Draw(const state::Snapshot& s) {
         {g.injured, p.In(SS::Injured), icons::kBone, "", kWarn, Edge::Normal},
         {g.combat, p.In(SS::CombatState), icons::kSwords, "", kCombat, Edge::Normal},
         {g.indoors, p.indoors, icons::kHouse, "Indoors", kWeight, Edge::Normal},
+        {g.crafting, !p.craftQueue.empty(), icons::kHammer, craftLabel, kXp, Edge::Normal},
     };
     // Lay the visible pills out in rows no wider than the bars (plus a little), each row
     // centred; widths scale with each pill's fade so neighbours slide smoothly.
@@ -856,7 +902,7 @@ void Draw(const state::Snapshot& s) {
     std::vector<std::vector<Placed>> rows(1);
     float rowWidth = 0;
     for (PillDef& d : pills) {
-        d.anim.Update(d.active, dt);
+        if (&d.anim != &g.crafting) d.anim.Update(d.active, dt);  // that one: above, for both layouts
         if (d.anim.alpha < 0.01f) continue;
         float w = PillWidth(d.label, S);
         if (!rows.back().empty() && rowWidth + w > maxRowW) {

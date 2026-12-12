@@ -47,6 +47,8 @@ const char* const kDefaultHidden[] = {
     "PlayerHUD/CanvasPanel_0/ItemSlotPanelChild/FeatIconWidget8",
     "PlayerHUD/CanvasPanel_0/ItemSlotPanelChild/FeatIconWidget9",
     "PlayerHUD/CanvasPanel_0/ItemSlotPanelChild/FeatIconWidget10",
+    // The crafting progress icon, bottom right: our HUD shows the craft queue itself.
+    "PlayerHUD/CanvasPanel_0/CraftingButton",
     // The game's inventory page, all of it, while ours replaces it (see kInventoryRoot). The
     // page widget itself stays, so it keeps keyboard focus: its keys still close it.
     "Inventory/CanvasPanel_0",

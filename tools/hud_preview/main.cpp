@@ -135,8 +135,9 @@ af::state::Snapshot MakeScenario(const std::string& name) {
             for (auto [n, need, have] : r.ing) rec.ingredients.push_back({nullptr, n, need, have});
             inv.recipes.push_back(rec);
         }
-        inv.craftQueue.push_back({{500, 7}, nullptr, "Wooden Club", 2, 0.62f});
-        inv.craftQueue.push_back({{506, 7}, nullptr, "Bandage", 3, 0});
+        inv.craftQueue.push_back({{500, 7}, nullptr, "Wooden Club", 2, false, 0.62f});
+        inv.craftQueue.push_back({{506, 7}, nullptr, "Bandage", 3});
+        inv.craftQueue.push_back({{4, 7}, nullptr, "Bow", 1, true});
         inv.open = inv.ours = true;
         inv.maxItems = 300;
         s.showHud = false;
@@ -188,6 +189,12 @@ af::state::Snapshot MakeScenario(const std::string& name) {
             it.canUse = i.type == T::Consumable || i.type == T::Structure || i.type == T::Weapon;
             it.canEquip = i.type == T::Equipment;
             it.hotbarSlots = 0x3FF;
+            using Rep = af::state::Repair;  // a damaged item in each state
+            if (it.name == "Sword" || it.name == "Pistol") {
+                it.repair = it.name == "Sword" ? Rep::Ready : Rep::Missing;
+                it.repairNeeds = {{nullptr, "Metal Ingot", it.name == "Sword" ? 3 : 14, 9}, {nullptr, "Wood", 2, 212}};
+            } else if (it.name == "Bow") it.repair = Rep::Queued;
+            else if (it.name == "Water Jar") it.repair = Rep::Station;
             inv.items.push_back(it);
         }
         // Weapons at the hotbar limit: off the hotbar, they may only swap with one on it.
@@ -228,6 +235,7 @@ af::state::Snapshot MakeScenario(const std::string& name) {
             it.equipSlot = slot;
             it.equipped = it.canEquip = true;
             it.durability = 0.55f;
+            it.repair = af::state::Repair::Worn;
             it.weight = 2;
             it.qualityColor = q;
             inv.equipped.push_back(it);
@@ -266,6 +274,16 @@ af::state::Snapshot MakeScenario(const std::string& name) {
     } else if (name == "lefty") {  // middle empty, only needs
         float v[] = {100, 100, 0, 100, 30, 85, 50, 60};
         for (int i = 0; i < 8; ++i) p.current[i] = v[i];
+    } else if (name == "crafting-hud" || name == "repair-hud") {  // full bars, a job running
+        float v[] = {name == "repair-hud" ? 70.0f : 100.0f, 100, 0, 100, 90, 85, 50, 60};
+        for (int i = 0; i < 8; ++i) p.current[i] = v[i];
+        if (name == "repair-hud") {
+            set(SS::Cold);
+            p.craftQueue.push_back({{4, 7}, nullptr, "Bow", 1, true, 0.35f});
+        } else {
+            p.craftQueue.push_back({{500, 7}, nullptr, "Wooden Club", 2, false, 0.62f});
+            p.craftQueue.push_back({{506, 7}, nullptr, "Bandage", 3});
+        }
     } else if (name == "calm") {  // nothing to report: full bars, needs fine, no statuses
         float v[] = {100, 100, 0, 100, 90, 85, 50, 60};
         for (int i = 0; i < 8; ++i) p.current[i] = v[i];
@@ -362,11 +380,13 @@ int wmain(int argc, wchar_t** argv) {
     float mouseX = argc > 5 ? float(_wtof(argv[4])) : -FLT_MAX, mouseY = argc > 5 ? float(_wtof(argv[5])) : -FLT_MAX;
     // Optional drag: press at the mouse position on frame 60, move to <x2> <y2> over 30
     // frames, release on frame 100 (to test drag and drop; actions are printed).
-    bool drag = argc > 7;
+    // Or "right" in their place: a right click, to see the context menu.
+    bool drag = argc > 7, right = argc == 7 && std::wstring(argv[6]) == L"right";
     float dragX = drag ? float(_wtof(argv[6])) : 0, dragY = drag ? float(_wtof(argv[7])) : 0;
     for (int i = 0; i < kFrames; ++i) {
         float t = drag ? std::clamp((i - 65) / 30.0f, 0.0f, 1.0f) : 0.0f;
         io.AddMousePosEvent(mouseX + (dragX - mouseX) * t, mouseY + (dragY - mouseY) * t);
+        if (right && (i == 60 || i == 62)) io.AddMouseButtonEvent(1, i == 60);
         if (drag && i == 60) io.AddMouseButtonEvent(0, true);
         if (drag && i == 100) io.AddMouseButtonEvent(0, false);
         ImGui_ImplDX11_NewFrame();
