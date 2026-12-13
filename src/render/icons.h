@@ -44,5 +44,16 @@ inline constexpr char kLock[] = "\xEE\x84\x8B";         // U+E10B lock
 inline constexpr char kSearch[] = "\xEE\x85\x91";       // U+E151 search
 inline constexpr char kArchive[] = "\xEE\x81\x81";      // U+E041 archive
 inline constexpr char kCheck[] = "\xEE\x81\xAC";        // U+E06C check
+inline constexpr char kShip[] = "\xEE\x8E\xBA";         // U+E3BA ship
+inline constexpr char kBed[] = "\xEE\x8B\x83";          // U+E2C3 bed-single
+inline constexpr char kMapPin[] = "\xEE\x84\x91";       // U+E111 map-pin
+inline constexpr char kGem[] = "\xEE\x89\x82";          // U+E242 gem
+inline constexpr char kFlag[] = "\xEE\x83\x91";         // U+E0D1 flag
+inline constexpr char kGlobe[] = "\xEE\x83\xA8";        // U+E0E8 globe
+inline constexpr char kLandmark[] = "\xEE\x88\xBA";     // U+E23A landmark
+inline constexpr char kLocate[] = "\xEE\x87\x9B";       // U+E1DB locate-fixed
+inline constexpr char kTrash[] = "\xEE\x86\x8E";        // U+E18E trash-2
+inline constexpr char kNotebook[] = "\xEE\x96\x97";     // U+E597 notebook-tabs
+inline constexpr char kMapPinPlus[] = "\xEE\x98\x93";   // U+E613 map-pin-plus
 
 }  // namespace af::icons

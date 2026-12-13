@@ -209,6 +209,10 @@ void Draw(const state::Snapshot& s) {
             bool skills = config::GetBool("skills:enabled", true);
             if (ImGui::Checkbox("Our skills screen", &skills)) config::SetBool("skills:enabled", skills);
             ImGui::TextDisabled("Replaces the game's skill trees.");
+            ImGui::Spacing();
+            bool atlas = config::GetBool("atlas:enabled", true);
+            if (ImGui::Checkbox("Our atlas", &atlas)) config::SetBool("atlas:enabled", atlas);
+            ImGui::TextDisabled("Replaces the game's world map with a sea chart and a logbook.");
             ImGui::EndTabItem();
         }
         if (ImGui::BeginTabItem("Gameplay")) {

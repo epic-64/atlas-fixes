@@ -283,6 +283,33 @@ struct Inventory {
     std::vector<CraftJob> craftQueue;
 };
 
+// The world map (the hub's Atlas tab). Positions are in regions from the world's top left
+// corner, see world_map.h, which has everything about the world that doesn't change.
+enum class AtlasKind : int { Ship, Bed, Marker, Treasure, Count };
+struct AtlasThing {  // one of the player's own things
+    AtlasKind kind = AtlasKind::Ship;
+    uint64_t key = 0;  // tells things of a kind apart, and stays the same
+    std::string name;
+    std::string what;  // "Sloop", or what state a bed is in; may be empty
+    float x = 0, y = 0;
+    uint32_t color = 0;  // a marker's, 0xAARRGGBB, 0 if it has none
+    int index = -1;      // a marker's place in the game's list
+};
+struct Fog {  // where the player has been: 255 there, 0 elsewhere, over the whole world
+    int w = 0, h = 0;
+    std::vector<uint8_t> seen;
+};
+struct Atlas {
+    bool open = false;  // the game's map page is up
+    bool ours = false;  // ... and hidden, for ours
+    bool here = false;  // the player's position is known
+    float x = 0, y = 0;
+    float yaw = 0;  // degrees, 0 east and 90 south
+    std::vector<AtlasThing> things;
+    std::shared_ptr<const std::vector<int>> found;  // ids of the discovery zones found, sorted
+    std::shared_ptr<const Fog> fog;                 // null: everything shows
+};
+
 struct Snapshot {
     uint64_t tick = 0;
     int32_t objectCount = 0;
@@ -293,6 +320,7 @@ struct Snapshot {
     Inventory inventory;  // only filled while the game's inventory screen is open
     Hub hub;
     Skills skills;
+    Atlas atlas;
 };
 
 bool Init();               // resolves offsets; call after ue::Resolve()

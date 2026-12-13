@@ -7,6 +7,7 @@
 #include "core/hooks.h"
 #include "core/log.h"
 #include "core/pdb.h"
+#include "game/atlas.h"
 #include "game/state.h"
 #include "game/canvas_text.h"
 #include "game/free_camera.h"
@@ -46,6 +47,7 @@ void OnGameTick(float delta) {
     af::inventory::Update();
     af::hub::Update();
     af::skills::Update();
+    af::atlas::Update();
     af::vanilla_hud::Update();
     af::canvas_text::EndFrame();
 }
@@ -73,6 +75,7 @@ DWORD WINAPI InitThread(LPVOID) {
     if (!inventory::Init()) log::Error("inventory screen unavailable");
     if (!hub::Init()) log::Error("hub tab bar unavailable");
     if (!skills::Init()) log::Error("skills screen unavailable");
+    if (!atlas::Init()) log::Error("atlas screen unavailable");
     if (!vanilla_hud::Init()) log::Error("vanilla HUD hiding unavailable");
     game_textures::Init();
 

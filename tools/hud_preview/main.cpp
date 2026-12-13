@@ -9,6 +9,7 @@
 //   hud_preview.exe <background.png> <out.png> crafting [<mouse x> <mouse y>]    (its Crafting tab)
 //   hud_preview.exe <background.png> <out.png> skills[:<skill name>] [<mouse x> <mouse y>]  (the skills screen;
 //                                              "skills?<text>" searches; see skills_sample.h for real data)
+//   hud_preview.exe <background.png> <out.png> atlas[-logbook][-course][-world]...[?<text>]  (the world map; atlas_sample.h)
 
 #include <d3d11.h>
 #include <wincodec.h>
@@ -27,6 +28,7 @@
 #include <imgui_impl_dx11.h>
 
 #include "game/state.h"
+#include "atlas_sample.h"
 #include "game_textures_stub.h"
 #include "skills_sample.h"
 #include "storage_sample.h"
@@ -34,6 +36,8 @@
 #include "render/hud.h"
 #include "render/hub_bar.h"
 #include "render/skills_screen.h"
+#include "render/atlas_screen.h"
+#include "render/map_tiles.h"
 #include "render/inventory_screen.h"
 #include "render/world_text.h"
 
@@ -483,6 +487,12 @@ int wmain(int argc, wchar_t** argv) {
     }
     if (scenario == "crafting") af::inventory_screen::ShowCrafting();
     if (scenario == "station-bag" || scenario == "station-smithy-bag") af::inventory_screen::ShowStationInventory();
+    if (scenario.starts_with("atlas")) {  // with any of: logbook, course, marker, crowd; world, far, near; "?<search>" at the end
+        af::map_tiles::Init(dev);
+        CHECK(af::preview::LoadAtlas(scenario, snap) ? S_OK : E_FAIL, "the game's world map");
+        snap.hub.open = snap.hub.ours = true;
+        snap.hub.active = int(af::state::HubTab::Atlas);
+    }
     // Start from full values so the bars animate down like real damage, then settle.
     af::state::Snapshot start = snap;
     for (size_t i = 0; i < 2; ++i) start.player.current[i] = start.player.max[i];
@@ -520,12 +530,19 @@ int wmain(int argc, wchar_t** argv) {
         af::inventory_screen::Draw(snap);
         af::skills_screen::Draw(snap);
         af::preview::ApplyLearned(snap.skills);
+        af::atlas_screen::Draw(snap);
+        af::preview::ApplyMarkers(snap.atlas);
         af::hub_bar::Draw(snap);
         ImGui::Render();
         const float clear[4] = {0, 0, 0, 1};
         ctx->OMSetRenderTargets(1, &rtv, nullptr);
         ctx->ClearRenderTargetView(rtv, clear);
         ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
+        af::map_tiles::EndFrame();
+        for (int wait = 0; i == kFrames - 10 && af::map_tiles::Loading() && wait < 1000; ++wait) {  // the map's pictures
+            Sleep(10);
+            af::map_tiles::EndFrame();
+        }
     }
 
     ctx->CopyResource(staging, rt);

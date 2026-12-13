@@ -18,6 +18,7 @@
 #include "render/fonts.h"
 #include "render/game_textures.h"
 #include "render/icons.h"
+#include "render/screen_kit.h"
 #include "render/skill_chart.h"
 #include "render/skill_tree.h"
 #include "render/ui_kit.h"
@@ -25,6 +26,7 @@
 namespace af::skills_screen {
 namespace {
 
+using namespace af::screen_kit;
 using namespace af::ui;
 using skill_tree::Card;
 using skill_tree::List;
@@ -58,66 +60,6 @@ struct {
 // Shared with the window procedure (game thread).
 std::atomic<bool> g_active{false}, g_captureAll{false}, g_typing{false};
 std::atomic<float> g_x0{0}, g_y0{0}, g_x1{0}, g_y1{0};
-
-struct Fonts {
-    ImFont *text, *label, *title, *heading;
-};
-Fonts ScreenFonts() {
-    const fonts::Set& f = fonts::Get();
-    if (!f.screenText) return {f.text, f.label, f.title, f.heading};
-    return {f.screenText, f.screenLabel, f.screenTitle, f.screenHeading};
-}
-
-// --- Text ----------------------------------------------------------------------------------
-
-float Width(ImFont* font, const std::string& text) { return font->CalcTextSizeA(font->FontSize, FLT_MAX, 0, text.c_str()).x; }
-
-// Text with its capitals centred on `cy`.
-void Text(ImDrawList* dl, ImFont* font, float x, float cy, ImU32 color, const std::string& text) {
-    dl->AddText(font, font->FontSize, ImVec2(std::round(x), CentredTextY(font, cy)), color, text.c_str());
-}
-
-std::string Shorten(ImFont* font, std::string text, float maxW) {
-    if (Width(font, text) <= maxW) return text;
-    while (text.size() > 1 && Width(font, text + "...") > maxW) {
-        while (text.size() > 1 && (static_cast<unsigned char>(text.back()) & 0xC0) == 0x80) text.pop_back();  // whole
-        text.pop_back();                                                                                      // characters
-    }
-    while (!text.empty() && (text.back() == ' ' || text.back() == ',')) text.pop_back();
-    return text + "...";
-}
-
-// Breaks at spaces and after hyphens, but not before a lone digit ("Tier 2").
-std::vector<std::string> Wrap(ImFont* font, const std::string& text, float maxW) {
-    std::vector<std::string> lines;
-    std::string line;
-    auto add = [&](std::string l) {
-        while (!l.empty() && l.back() == ' ') l.pop_back();
-        if (!l.empty()) lines.push_back(std::move(l));
-    };
-    for (size_t i = 0; i < text.size();) {
-        size_t end = i + 1;
-        for (; end < text.size(); ++end) {
-            const bool digit = std::isdigit(static_cast<unsigned char>(text[end])) && (end + 1 == text.size() || text[end + 1] == ' ');
-            if ((text[end - 1] == ' ' && !digit) || text[end - 1] == '-') break;
-        }
-        const std::string word = text.substr(i, end - i);
-        const size_t ink = word.find_last_not_of(' ') + 1;  // a space at the end may stick out
-        if (!line.empty() && Width(font, line + word.substr(0, ink)) > maxW) {
-            add(std::move(line));
-            line.clear();
-        }
-        line += word;
-        i = end;
-    }
-    add(std::move(line));
-    return lines;
-}
-
-std::string Lower(std::string s) {
-    for (char& c : s) c = char(std::tolower(static_cast<unsigned char>(c)));
-    return s;
-}
 
 // Short enough for a tab.
 std::string TabName(const std::string& name) {

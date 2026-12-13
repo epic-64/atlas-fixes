@@ -69,6 +69,8 @@ add_library(atlas_fixes SHARED
     src/game/vanilla_hud.cpp
     src/game/hub.cpp
     src/game/skills.cpp
+    src/game/atlas.cpp
+    src/game/world_map.cpp
     src/game/inventory.cpp
     src/game/canvas_text.cpp
     src/game/wild_levels.cpp
@@ -79,6 +81,9 @@ add_library(atlas_fixes SHARED
     src/render/hud.cpp
     src/render/hub_bar.cpp
     src/render/inventory_screen.cpp
+    src/render/map_tiles.cpp
+    src/render/atlas_screen.cpp
+    src/render/screen_kit.cpp
     src/render/skill_chart.cpp
     src/render/skill_tree.cpp
     src/render/skills_screen.cpp
@@ -90,7 +95,7 @@ add_library(atlas_fixes SHARED
 target_include_directories(atlas_fixes PRIVATE src)
 target_compile_definitions(atlas_fixes PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)
 target_compile_options(atlas_fixes PRIVATE /W4 /permissive- /utf-8)
-target_link_libraries(atlas_fixes PRIVATE minhook imgui d3d11 dxgi dbghelp)
+target_link_libraries(atlas_fixes PRIVATE minhook imgui d3d11 dxgi dbghelp windowscodecs ole32)
 set_target_properties(atlas_fixes PROPERTIES OUTPUT_NAME version)
 
 # Offscreen HUD preview: renders src/render/hud.cpp over a screenshot into a PNG.
@@ -98,10 +103,14 @@ add_executable(hud_preview
     tools/hud_preview/main.cpp
     src/core/config.cpp
     src/core/log.cpp
+    src/game/world_map.cpp
     src/render/fonts.cpp
     src/render/hud.cpp
     src/render/hub_bar.cpp
     src/render/inventory_screen.cpp
+    src/render/map_tiles.cpp
+    src/render/atlas_screen.cpp
+    src/render/screen_kit.cpp
     src/render/skill_chart.cpp
     src/render/skill_tree.cpp
     src/render/skills_screen.cpp
@@ -113,6 +122,7 @@ add_executable(hud_preview
     tools/hud_preview/hub_stub.cpp
     tools/hud_preview/skills_sample.cpp
     tools/hud_preview/skills_stub.cpp
+    tools/hud_preview/atlas_sample.cpp
     tools/hud_preview/storage_sample.cpp
     "${CMAKE_CURRENT_BINARY_DIR}/resources.rc")
 target_include_directories(hud_preview PRIVATE src)
