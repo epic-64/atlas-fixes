@@ -84,8 +84,7 @@ void SetVisibility(void* widget, uint8_t visibility) { fnSetVisibility(widget, &
 
 struct {
     int32_t myHud = -1, visibility = -1, widgetTree = -1, rootWidget = -1, panelSlots = -1, slotContent = -1;
-    int32_t currentWeapon = -1;                      // APrimalCharacter::CurrentWeapon
-    int32_t weaponHint = -1, weaponGamepadHint = -1;  // AShooterWeapon::(OverrideGamepad)TutorialHintString
+    int32_t topOverlay = -1, hintLabel = -1;  // AShooterHUD::MyTopOverlayHUD, UUI_HudOverlay::TutorialHintLabel
 } off;
 
 // Shared state.
@@ -154,43 +153,30 @@ struct Walker {
     }
 };
 
-// The tutorial label's text (e.g. the fists' wall of combat controls) comes from the held
-// weapon's TutorialHintString, and the label re-shows itself when it changes, so hiding the
-// label isn't enough. While it's hidden we swap the weapon's strings for empty ones and keep
-// the originals, to put back if the user turns hiding (or the master switch) off while that
-// weapon is still in hand. A weapon put away is destroyed, so then the stash is just dropped:
-// writing into it could hit freed memory (a few bytes leak instead).
+// The tutorial label, top left (the fists' wall of combat controls, how a shop works...). Its
+// text comes from what's in hand, aimed at, ridden or open, and UUI_HudOverlay's tick sets it
+// and shows the label every frame, so hiding the label isn't enough. That tick leaves it alone
+// when its pointer to the label is null, though, and nothing else uses the pointer: so it's
+// null while the label is hidden. (The label lives on in the widget tree.)
 constexpr const char* kTutorialLabel = "TopOverlay/CanvasPanel_0/TutorialHintLabel";
 
 struct {
-    void* weapon = nullptr;
-    ue::FString hint{}, gamepadHint{};
-} g_stash;
+    void *overlay = nullptr, *label = nullptr;
+} g_detached;
 
-ue::FString* WeaponString(void* weapon, int32_t offset) {
-    return reinterpret_cast<ue::FString*>(static_cast<uint8_t*>(weapon) + offset);
-}
-
-void UpdateTutorialHint(bool hide) {
-    if (off.currentWeapon < 0 || off.weaponHint < 0 || off.weaponGamepadHint < 0) return;
-    void* weapon = nullptr;
-    SafeRead(ue::LocalPawn(), off.currentWeapon, weapon);
-    if (g_stash.weapon && (g_stash.weapon != weapon || !hide)) {
-        if (g_stash.weapon == weapon) {  // still in hand: give it its text back
-            *WeaponString(weapon, off.weaponHint) = g_stash.hint;
-            *WeaponString(weapon, off.weaponGamepadHint) = g_stash.gamepadHint;
-        }
-        g_stash = {};
+void UpdateTutorialHint(void* hud, bool hide) {
+    void *overlay = nullptr, *label = nullptr;
+    if (off.topOverlay < 0 || off.hintLabel < 0) return;
+    if (!SafeRead(hud, off.topOverlay, overlay) || !overlay || !ue::IsA(overlay, "UI_HudOverlay") || !SafeRead(overlay, off.hintLabel, label)) return;
+    void** field = reinterpret_cast<void**>(static_cast<uint8_t*>(overlay) + off.hintLabel);
+    if (hide && label) {
+        g_detached = {overlay, label};
+        *field = nullptr;
+        log::Info("vanilla_hud: tutorial hints off");
+    } else if (!hide && g_detached.overlay) {
+        if (!label && g_detached.overlay == overlay && ue::IsLive(g_detached.label)) *field = g_detached.label;
+        g_detached = {};
     }
-    if (!hide || !weapon || g_stash.weapon == weapon) return;
-    ue::FString hint{}, gamepadHint{};
-    if (!SafeRead(weapon, off.weaponHint, hint) || !SafeRead(weapon, off.weaponGamepadHint, gamepadHint)) return;
-    if (hint.chars.num <= 1 && gamepadHint.chars.num <= 1) return;  // nothing to hide
-    log::Info("vanilla_hud: hiding tutorial hint of {}: \"{}\"", ue::ClassName(weapon),
-              ue::ReadFString(weapon, off.weaponHint, 60));
-    g_stash = {weapon, hint, gamepadHint};
-    *WeaponString(weapon, off.weaponHint) = ue::FString{};
-    *WeaponString(weapon, off.weaponGamepadHint) = ue::FString{};
 }
 
 void LogTree(const std::vector<Node>& nodes) {
@@ -209,11 +195,9 @@ bool Init() {
     off.rootWidget = pdb::Offset("UWidgetTree", "RootWidget");
     off.panelSlots = pdb::Offset("UPanelWidget", "Slots");
     off.slotContent = pdb::Offset("UPanelSlot", "Content");
-    off.currentWeapon = pdb::Offset("APrimalCharacter", "CurrentWeapon");
-    off.weaponHint = pdb::Offset("AShooterWeapon", "TutorialHintString");
-    off.weaponGamepadHint = pdb::Offset("AShooterWeapon", "OverrideGamepadTutorialHintString");
-    if (off.currentWeapon < 0 || off.weaponHint < 0 || off.weaponGamepadHint < 0)
-        log::Error("vanilla_hud: weapon tutorial hint offsets unresolved");
+    off.topOverlay = pdb::Offset("AShooterHUD", "MyTopOverlayHUD");
+    off.hintLabel = pdb::Offset("UUI_HudOverlay", "TutorialHintLabel");
+    if (off.topOverlay < 0 || off.hintLabel < 0) log::Error("vanilla_hud: tutorial hint label not found");
     bool ok = fnSetVisibility && off.myHud >= 0 && off.visibility >= 0 && off.widgetTree >= 0 &&
               off.rootWidget >= 0 && off.panelSlots >= 0 && off.slotContent >= 0;
     for (Root& r : g_roots) {
@@ -245,6 +229,7 @@ void Update() {
     std::vector<Node> nodes;
     std::unordered_map<void*, uint8_t> seen;
     Walker w{hidden, config::UiEnabled(), inventory::Replacing(), g_inspecting, &nodes, &seen};
+    UpdateTutorialHint(hud, config::UiEnabled() && hidden.contains(kTutorialLabel));  // before the label is collapsed below
     for (const Root& r : g_roots) {
         void* widget = nullptr;
         if (!SafeRead(hud, r.offset, widget)) continue;
@@ -259,7 +244,6 @@ void Update() {
         }
         if (!g_inspecting) nodes.resize(first);
     }
-    UpdateTutorialHint(config::UiEnabled() && hidden.contains(kTutorialLabel));
     // Forget widgets that are gone (HUD rebuilt on respawn, level change...).
     std::erase_if(g_original, [&](const auto& kv) { return !seen.contains(kv.first); });
 
