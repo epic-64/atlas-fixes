@@ -95,6 +95,7 @@ MeetRepairFn fnMeetRepair = nullptr;
 ClearCraftQueueFn fnClearCraftQueue = nullptr;
 MaxCraftsFn fnMaxCrafts = nullptr;
 CraftInInventoryFn fnCraftInInventory = nullptr;
+CraftInInventoryFn fnCraftingAllowed = nullptr;  // here the inventory is `this`, and the item the argument
 ItemFloatFn fnTimeToCraft = nullptr, fnCraftingPercent = nullptr, fnRepairingPercent = nullptr;
 std::atomic<bool> g_craftVisible{false};
 
@@ -292,8 +293,12 @@ int CallMaxCrafts(void* item, void* inventory, void* controller) {
     }
 }
 
-bool CallCraftInInventory(void* item, void* inventory) {
+// Whether the inventory is of a kind the recipe can be made in. Some take any recipe they hold
+// (the Shipyardsman); UPrimalItem::CanCraft, which decides in the end, knows, but
+// CanCraftInInventory doesn't.
+bool CallCraftInInventory(void* item, void* inventory, bool anyKind) {
     __try {
+        if (anyKind && fnCraftingAllowed) return fnCraftingAllowed(inventory, item);
         return fnCraftInInventory(item, inventory);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return true;
@@ -591,6 +596,7 @@ bool Init() {
         pdb::Address("AShooterPlayerController::ServerInventoryClearCraftQueue_Implementation", 1));
     fnMaxCrafts = reinterpret_cast<MaxCraftsFn>(pdb::Address("UPrimalItem::GetMaximumAdditionalCrafting", 2));
     fnCraftInInventory = reinterpret_cast<CraftInInventoryFn>(pdb::Address("UPrimalItem::CanCraftInInventory", 1));
+    fnCraftingAllowed = reinterpret_cast<CraftInInventoryFn>(pdb::Address("UPrimalInventoryComponent::IsCraftingAllowed", 1));
     fnTimeToCraft = reinterpret_cast<ItemFloatFn>(pdb::Address("UPrimalItem::GetTimeToCraftBlueprint", 0));
     fnCraftingPercent = reinterpret_cast<ItemFloatFn>(pdb::Address("UPrimalItem::GetCraftingPercent", 0));
     fnRepairItem = reinterpret_cast<CraftItemFn>(pdb::Address("AShooterPlayerController::ServerRepairItem", 2));
@@ -927,7 +933,8 @@ void ReadCrafting(void* inventory, void* controller, RecipeCache& rc, const Stat
         stockSig = newStockSig;
         for (CachedRecipe& c : cache) {
             if (fnMaxCrafts) c.recipe.canMake = std::max(0, CallMaxCrafts(c.item, inventory, controller));
-            if (fnCraftInInventory) c.recipe.needsStation = !CallCraftInInventory(c.item, inventory);
+            if (fnCraftInInventory)
+                c.recipe.needsStation = !CallCraftInInventory(c.item, inventory, Flag(inventory, "bForceIgnoreCraftingRequiresInventoryComponent"));
             int both = 1 << 20;  // crafts that what's inside and what's carried allow together
             for (size_t i = 0; i < c.ingredientTypes.size(); ++i) {
                 auto [type, exact] = c.ingredientTypes[i];
