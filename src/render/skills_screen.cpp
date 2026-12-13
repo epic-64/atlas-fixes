@@ -14,7 +14,6 @@
 
 #include <imgui.h>
 
-#include "core/config.h"
 #include "game/skills.h"
 #include "render/fonts.h"
 #include "render/game_textures.h"
@@ -28,7 +27,6 @@ namespace {
 
 using namespace af::ui;
 using skill_tree::Card;
-using skill_tree::Edge;
 using skill_tree::List;
 using skill_tree::Tree;
 using state::Skill;
@@ -37,13 +35,9 @@ using state::Skill;
 
 struct {
     float alpha = 0;
-    int discipline = 0;
     const void* selected = nullptr;  // a skill's class
-    bool reveal = false;             // scroll the selected card into view
     char search[64] = "";
     std::shared_ptr<const List> list;    // the one on show
-    int treeFor = -1;                    // the discipline `tree` was built for, from `list`
-    Tree tree;
     std::map<const void*, float> flash;  // just learned: 1, fading
     double asked = -10;                  // when Learn was last clicked
 } g;
@@ -164,268 +158,12 @@ CardView View(const List& list, const Card& card, int points) {
 // The skill a click on the card is about: the next rank, or the last when all are learned.
 int Main(const CardView& v) { return v.next >= 0 ? v.next : v.card->ranks.back(); }
 
-// `under`: written below the name instead of the cost (search results: the discipline).
-bool DrawCard(ImDrawList* dl, const List& list, const CardView& v, ImVec2 a, ImVec2 size, bool selected, const std::string& under,
-              float A, float S) {
-    const Fonts f = ScreenFonts();
-    const ImVec2 b(a.x + size.x, a.y + size.y);
-    const bool some = v.learned > 0, can = v.look == Look::Can, bright = some || can || v.look == Look::Dear;
-    ImGui::SetCursorScreenPos(a);
-    ImGui::PushID(v.card->ranks[0]);
-    const bool clicked = ImGui::InvisibleButton("card", size), hovered = ImGui::IsItemHovered();
-    ImGui::PopID();
-
-    const float round = 10 * S;
-    const Rgb fill = bright ? Rgb{0.070f, 0.090f, 0.114f} : Rgb{0.055f, 0.070f, 0.090f};
-    dl->AddRectFilled(a, b, Col(hovered ? Mix(fill, kWhite, 0.07f) : fill, A), round);
-    float flash = 0;
-    for (int i : v.card->ranks)
-        if (auto it = g.flash.find(list[size_t(i)].cls); it != g.flash.end()) flash = std::max(flash, it->second);
-    if (flash > 0) dl->AddRectFilled(a, b, Col(kXp, 0.45f * flash * A), round);
-    if (can) dl->AddRect(a, b, Col(kGold, A), round, 0, 2 * S);
-    else if (some) dl->AddRect(a, b, Col(kXp, A), round, 0, 2 * S);
-    else if (v.look == Look::Dear) dl->AddRect(a, b, Col(kGold, 0.45f * A), round, 0, 2 * S);
-    else dl->AddRect(a, b, Col(kWhite, 0.12f * A), round, 0, 1 * S);
-    if (selected)
-        dl->AddRect(ImVec2(a.x - 4 * S, a.y - 4 * S), ImVec2(b.x + 4 * S, b.y + 4 * S), Col(kWhite, A), round + 4 * S, 0, 2.5f * S);
-
-    const Skill& shown = list[size_t(Main(v))];
-    const float icon = 54 * S, cy = (a.y + b.y) / 2, light = bright ? 1.0f : 0.5f;
-    const ImVec2 i0(a.x + 8 * S, cy - icon / 2), i1(i0.x + icon, i0.y + icon);
-    GameIcon(dl, shown.icon, v.card->name, i0, i1, Col({light, light, light}, A), A);
-
-    // The name on up to two lines, in the smaller font if it needs more room.
-    const float tx = i1.x + 10 * S, tw = b.x - 6 * S - tx;
-    ImFont* font = f.text;
-    std::vector<std::string> lines = Wrap(font, v.card->name, tw);
-    if (lines.size() > 2 || std::any_of(lines.begin(), lines.end(), [&](const std::string& l) { return Width(font, l) > tw; })) {
-        font = f.label;
-        lines = Wrap(font, v.card->name, tw);
-    }
-    while (lines.size() > 2) {
-        lines[1] += " " + lines[2];
-        lines.erase(lines.begin() + 2);
-    }
-    const float lead = font->FontSize * 0.86f, foot = f.label->FontSize * 0.75f;
-    const float block = float(lines.size()) * lead + 5 * S + foot;
-    float y = cy - block / 2 + lead / 2;
-    for (const std::string& l : lines) {
-        Text(dl, font, tx, y, Col(kWhite, (bright ? 1.0f : 0.62f) * A), Shorten(font, l, tw));
-        y += lead;
-    }
-
-    // Below: a pip per rank, and what the next one costs.
-    const float fy = cy + block / 2 - foot / 2;
-    float x = tx;
-    if (v.card->ranks.size() > 1) {
-        const float pw = (v.card->ranks.size() > 4 ? 12 : 19) * S, ph = 7 * S;
-        for (int i : v.card->ranks) {
-            const bool have = list[size_t(i)].learned;
-            dl->AddRectFilled(ImVec2(x, fy - ph / 2), ImVec2(x + pw, fy + ph / 2),
-                              have ? Col(kXp, A) : i == v.next && can ? Col(kGold, A) : Col(kWhite, 0.17f * A), ph / 2);
-            x += pw + 4 * S;
-        }
-        x += 5 * S;
-    }
-    if (!under.empty()) {
-        Text(dl, f.label, x, fy, Col(kWhite, 0.62f * A), Shorten(f.label, under, b.x - 6 * S - x));
-    } else if (v.next < 0) {
-        Icon(dl, icons::kCheck, ImVec2(x + 8 * S, fy), 18 * S, Col(kXp, A));
-    } else {
-        Text(dl, f.label, x, fy, can ? Col(kGold, A) : Col(kWhite, 0.62f * A),
-             shown.manual ? std::to_string(shown.cost) + " pts" : std::string("Not learned"));
-    }
-    return clicked;
-}
-
 // --- Parts of the screen -----------------------------------------------------------------------
-
-void Tabs(ImDrawList* dl, const state::Skills& s, ImVec2 a, float width, float height, float A, float S) {
-    const Fonts f = ScreenFonts();
-    int count = 0;
-    for (const auto& d : s.disciplines) count += d.shown;
-    if (!count) return;
-    const float gap = 4 * S, w = (width - gap * float(count - 1)) / float(count);
-    float x = a.x;
-    for (int d = 0; d < int(s.disciplines.size()); ++d) {
-        const state::Discipline& disc = s.disciplines[size_t(d)];
-        if (!disc.shown) continue;
-        const ImVec2 t0(std::round(x), a.y), t1(std::round(x + w), a.y + height);
-        x += w + gap;
-        ImGui::SetCursorScreenPos(t0);
-        ImGui::PushID(d);
-        const bool clicked = ImGui::InvisibleButton("tab", ImVec2(t1.x - t0.x, height)), hovered = ImGui::IsItemHovered();
-        ImGui::PopID();
-        if (clicked) {
-            g.discipline = d;
-            g.selected = nullptr;
-            g.search[0] = 0;
-        }
-        const bool on = d == g.discipline && !g.search[0];
-        if (on) {
-            dl->AddRectFilled(t0, t1, Col(Mix(kPanel, kXp, 0.38f), A), 10 * S);
-            dl->AddRect(t0, t1, Col(kXp, 0.85f * A), 10 * S, 0, 1 * S);
-        } else if (hovered) {
-            dl->AddRectFilled(t0, t1, Col(kWhite, 0.07f * A), 10 * S);
-        }
-        const float ink = (disc.open ? (on || hovered ? 1.0f : 0.82f) : (on || hovered ? 0.75f : 0.5f)) * A;
-        const float cx = (t0.x + t1.x) / 2, icon = 32 * S, iy = t0.y + 8 * S;
-        if (disc.icon) GameIcon(dl, disc.icon, disc.name, ImVec2(cx - icon / 2, iy), ImVec2(cx + icon / 2, iy + icon), Col(kWhite, ink), ink);
-        else Icon(dl, icons::kStar, ImVec2(cx, iy + icon / 2), 28 * S, Col(kWhite, ink));
-        const std::string name = Shorten(f.label, TabName(disc.name), t1.x - t0.x - 6 * S);
-        Text(dl, f.label, cx - Width(f.label, name) / 2, t1.y - 17 * S, Col(kWhite, ink), name);
-
-        // How many skills could be learned right now, or a lock.
-        int ready = 0;
-        for (const Skill& k : *s.list) ready += k.discipline == d && k.available && k.cost <= s.points;
-        const ImVec2 corner(cx + icon / 2 + 16 * S, t0.y + 17 * S);
-        if (!disc.open) {
-            Icon(dl, icons::kLock, corner, 17 * S, Col(kWhite, ink));
-        } else if (ready > 0) {
-            const std::string n = std::to_string(ready);
-            const float tw = Width(f.label, n), hh = 11 * S, hw = std::max(tw / 2 + 6 * S, hh);
-            dl->AddRectFilled(ImVec2(corner.x - hw, corner.y - hh), ImVec2(corner.x + hw, corner.y + hh), Col(kGold, A), hh);
-            Text(dl, f.label, corner.x - tw / 2, corner.y, Col(kPanel, A), n);
-        }
-    }
-}
-
-// Scrolls the current child window with the wheel (sideways if that's the only way to go,
-// or with Shift) and by dragging it.
-void Pan(float S) {
-    if (!ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem)) return;
-    const ImGuiIO& io = ImGui::GetIO();
-    // With Shift held ImGui already turns the wheel into a sideways one.
-    if (io.MouseWheelH != 0) ImGui::SetScrollX(ImGui::GetScrollX() - io.MouseWheelH * 180 * S);
-    if (io.MouseWheel != 0) {
-        if (ImGui::GetScrollMaxY() > 0) ImGui::SetScrollY(ImGui::GetScrollY() - io.MouseWheel * 100 * S);
-        else ImGui::SetScrollX(ImGui::GetScrollX() - io.MouseWheel * 180 * S);
-    }
-    if (ImGui::IsMouseDragging(ImGuiMouseButton_Left, 6 * S)) {
-        ImGui::SetScrollX(ImGui::GetScrollX() - io.MouseDelta.x);
-        ImGui::SetScrollY(ImGui::GetScrollY() - io.MouseDelta.y);
-    }
-}
-
-bool BeginScroll(const char* id, ImVec2 a, ImVec2 size, float S) {
-    ImGui::SetCursorScreenPos(a);
-    ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, 10 * S);
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
-    ImGui::PushStyleColor(ImGuiCol_ScrollbarBg, ImVec4(0, 0, 0, 0));
-    return ImGui::BeginChild(id, size, ImGuiChildFlags_None,
-                             ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_HorizontalScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
-}
-
-void EndScroll() {
-    ImGui::EndChild();
-    ImGui::PopStyleColor();
-    ImGui::PopStyleVar(2);
-}
-
-void DrawTree(const state::Skills& s, const std::vector<int>& path, ImVec2 a, ImVec2 size, float A, float S) {
-    const List& list = *g.list;
-    const Tree& t = g.tree;
-    const ImVec2 card(224 * S, 76 * S);
-    const float edge = 8 * S, bar = 12 * S;  // room for the selection's outline and a scroll bar
-    const float availW = size.x - 2 * edge - card.x, availH = size.y - 2 * edge - bar - card.y;
-    const float stepX = t.columns > 1 ? std::clamp(availW / float(t.columns - 1), card.x + 36 * S, card.x + 120 * S) : 0;
-    const float stepY = t.rows > 1 ? std::clamp(availH / (t.rows - 1), card.y + 12 * S, card.y + 26 * S) : 0;
-    const float w = float(std::max(0, t.columns - 1)) * stepX + card.x + 2 * edge;
-    const float h = std::max(0.0f, t.rows - 1) * stepY + card.y + 2 * edge;
-
-    ImGui::PushID(g.discipline);  // each tree keeps its own scroll position
-    if (BeginScroll("##tree", a, size, S)) {
-        ImDrawList* dl = ImGui::GetWindowDrawList();
-        const ImVec2 start = ImGui::GetCursorScreenPos();
-        // Centred when it's smaller than the space.
-        const ImVec2 o(std::round(start.x + edge + std::max(0.0f, (size.x - w) / 2)),
-                       std::round(start.y + edge + std::max(0.0f, (size.y - bar - h) / 2)));
-        auto at = [&](const Card& c) { return ImVec2(std::round(o.x + float(c.column) * stepX), std::round(o.y + c.row * stepY)); };
-
-        // Lines, the plain ones first, so the ones that matter lie on top.
-        auto onPath = [&](int skill) { return std::find(path.begin(), path.end(), skill) != path.end(); };
-        for (int pass = 0; pass < 3; ++pass)
-            for (const Edge& e : t.edges) {
-                const Card &from = t.cards[size_t(e.from)], &to = t.cards[size_t(e.to)];
-                const int kind = onPath(e.skill) ? 2 : list[size_t(e.skill)].learned ? 1 : 0;
-                if (kind != pass) continue;
-                const ImVec2 p(at(from).x + card.x, at(from).y + card.y / 2), q(at(to).x, at(to).y + card.y / 2);
-                // One bend, right before the card or right after its parent: whichever keeps
-                // the long stretch clear of the cards in between.
-                auto blocked = [&](float row) {
-                    return std::any_of(t.cards.begin(), t.cards.end(), [&](const Card& c) {
-                        return c.column > from.column && c.column < to.column && std::fabs(c.row - row) * stepY < card.y / 2 + 2 * S;
-                    });
-                };
-                const float half = (stepX - card.x) / 2;
-                const float mx = std::round(blocked(from.row) && !blocked(to.row) ? p.x + half : q.x - half);
-                const ImU32 col = kind == 2 ? Col(kGold, A) : kind == 1 ? Col(kXp, A) : Col(kWhite, 0.24f * A);
-                const ImVec2 pts[] = {p, ImVec2(mx, p.y), ImVec2(mx, q.y), q};
-                if (std::fabs(p.y - q.y) < 1) dl->AddLine(p, q, col, (kind ? 3 : 2) * S);
-                else dl->AddPolyline(pts, 4, col, ImDrawFlags_None, (kind ? 3 : 2) * S);
-            }
-
-        for (const Card& c : t.cards) {
-            const CardView v = View(list, c, s.points);
-            const bool selected = std::any_of(c.ranks.begin(), c.ranks.end(), [&](int i) { return list[size_t(i)].cls == g.selected; });
-            const ImVec2 p = at(c);
-            if (selected && g.reveal) {  // the least scrolling that shows it
-                const float l = p.x - start.x - edge, r = p.x - start.x + card.x + edge;
-                const float u = p.y - start.y - edge, d = p.y - start.y + card.y + edge + bar;
-                ImGui::SetScrollX(std::min(std::max(ImGui::GetScrollX(), r - size.x), l));
-                ImGui::SetScrollY(std::min(std::max(ImGui::GetScrollY(), d - size.y), u));
-                g.reveal = false;
-            }
-            if (DrawCard(dl, list, v, p, card, selected, {}, A, S)) g.selected = list[size_t(Main(v))].cls;
-        }
-        Pan(S);
-        ImGui::SetCursorPos(ImVec2(0, 0));
-        ImGui::Dummy(ImVec2(std::max(1.0f, w), std::max(1.0f, h)));
-    }
-    EndScroll();
-    ImGui::PopID();
-}
 
 // Whether its name, or the name of something it lets you craft, has the (lower case) text in it.
 bool Matches(const Skill& k, const std::string& needle) {
     auto has = [&](const std::string& name) { return Lower(name).find(needle) != std::string::npos; };
     return has(k.name) || std::any_of(k.items.begin(), k.items.end(), [&](const state::SkillItem& it) { return has(it.name); });
-}
-
-// What the search found, as cards.
-void DrawResults(const state::Skills& s, ImVec2 a, ImVec2 size, float A, float S) {
-    const List& list = *g.list;
-    const Fonts f = ScreenFonts();
-    const std::string needle = Lower(g.search);
-    std::vector<Card> found;
-    for (int i = 0; i < int(list.size()); ++i)
-        if (Matches(list[size_t(i)], needle)) found.push_back({{i}, list[size_t(i)].name});
-    if (BeginScroll("##results", a, size, S)) {
-        ImDrawList* dl = ImGui::GetWindowDrawList();
-        const ImVec2 o = ImGui::GetCursorScreenPos();
-        const float edge = 8 * S, gap = 14 * S, inner = size.x - 2 * edge - 12 * S;
-        const int cols = std::max(1, int((inner + gap) / (280 * S + gap)));
-        const ImVec2 card(std::floor((inner - float(cols - 1) * gap) / float(cols)), 76 * S);
-        for (size_t i = 0; i < found.size(); ++i) {
-            const Skill& k = list[size_t(found[i].ranks[0])];
-            const ImVec2 p(o.x + edge + float(int(i) % cols) * (card.x + gap), o.y + edge + float(int(i) / cols) * (card.y + gap));
-            if (DrawCard(dl, list, View(list, found[i], s.points), p, card, k.cls == g.selected,
-                         TabName(s.disciplines[size_t(k.discipline)].name), A, S)) {
-                g.selected = k.cls;  // off to its tree
-                g.discipline = k.discipline;
-                g.search[0] = 0;
-                g.reveal = true;
-            }
-        }
-        if (found.empty()) {
-            const char* msg = "No skill by that name, and none that lets you craft it";
-            Text(dl, f.text, a.x + (size.x - Width(f.text, msg)) / 2, a.y + 60 * S, Col(kWhite, 0.62f * A), msg);
-        }
-        Pan(S);
-        ImGui::SetCursorPos(ImVec2(0, 0));
-        ImGui::Dummy(ImVec2(1, 2 * edge + float((int(found.size()) + cols - 1) / cols) * (card.y + gap)));
-    }
-    EndScroll();
 }
 
 // A big button; greyed out and dead when not enabled.
@@ -465,22 +203,6 @@ void RankChips(ImDrawList* dl, const Card& card, int selected, float x, float cy
         Text(dl, f.label, (c0.x + c1.x - Width(f.label, n)) / 2, cy, Col(kWhite, (on ? 1.0f : 0.8f) * A), n);
         x += chip + 6 * S;
     }
-}
-
-// The name, with a button per rank to look at the others.
-void DetailsName(ImDrawList* dl, int selected, float x, float cy, float width, float A, float S) {
-    const List& list = *g.list;
-    const Fonts f = ScreenFonts();
-    const Card* card = nullptr;
-    for (const Card& c : g.tree.cards)
-        if (std::find(c.ranks.begin(), c.ranks.end(), selected) != c.ranks.end()) card = &c;
-    const int ranks = card ? int(card->ranks.size()) : 1;
-    const float chipsW = ranks > 1 ? float(ranks) * (kChip + 6) * S + 12 * S : 0;
-    const std::string name = Shorten(f.heading, list[size_t(selected)].name, width - chipsW);
-    Text(dl, f.heading, x, cy, Col(kWhite, A), name);
-    if (ranks < 2) return;
-    x += Width(f.heading, name) + 18 * S;
-    RankChips(dl, *card, selected, x, cy, A, S);
 }
 
 std::string Description(const Skill& k) {
@@ -639,41 +361,10 @@ void DetailsLearn(ImDrawList* dl, const state::Snapshot& snap, int selected, con
     }
 }
 
-void Details(const state::Snapshot& snap, int selected, const std::vector<int>& path, ImVec2 a, ImVec2 b, float A, float S) {
-    const Fonts f = ScreenFonts();
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    dl->AddRectFilled(a, b, Col({0, 0, 0}, 0.32f * A), 12 * S);
-    const float pad = 18 * S, cy = (a.y + b.y) / 2;
-    if (selected < 0) {
-        const char* msg = "Select a skill to see what it does";
-        Text(dl, f.text, (a.x + b.x - Width(f.text, msg)) / 2, cy, Col(kWhite, 0.62f * A), msg);
-        return;
-    }
-    const Skill& k = (*g.list)[size_t(selected)];
-    const float icon = b.y - a.y - 2 * pad;
-    GameIcon(dl, k.icon, k.name, ImVec2(a.x + pad, a.y + pad), ImVec2(a.x + pad + icon, a.y + pad + icon), Col(kWhite, A), A);
-
-    // Columns: the text, what it unlocks, the button.
-    const float textX = a.x + pad + icon + 22 * S, learnX = b.x - pad - 330 * S;
-    const float lineX = std::round(textX + (learnX - textX) * 0.52f), textW = lineX - textX - 22 * S, nameY = a.y + pad + 12 * S;
-    DetailsName(dl, selected, textX, nameY, textW, A, S);
-    const float descY = nameY + 22 * S;
-    DetailsDescription(selected, ImVec2(textX, descY), ImVec2(textW, b.y - 10 * S - descY), S);
-    dl->AddLine(ImVec2(lineX, a.y + pad), ImVec2(lineX, b.y - pad), Col(kWhite, 0.1f * A), 1 * S);
-    DetailsUnlocks(dl, snap.skills, selected, path, ImVec2(lineX + 22 * S, a.y + pad), ImVec2(learnX - 24 * S, b.y - pad), A, S);
-    DetailsLearn(dl, snap, selected, path, learnX, b.x - pad, cy, A, S);
-}
-
 int Find(const List& list, const void* cls) {
     for (size_t i = 0; cls && i < list.size(); ++i)
         if (list[i].cls == cls) return int(i);
     return -1;
-}
-
-void EnsureTree() {
-    if (g.treeFor == g.discipline) return;
-    g.tree = skill_tree::Build(*g.list, g.discipline);
-    g.treeFor = g.discipline;
 }
 
 // A new list: light up what has been learned since the last one, and if that was the selected
@@ -683,7 +374,6 @@ void TakeList(const std::shared_ptr<const List>& list) {
         for (const Skill& k : *list)
             if (int old = k.learned ? Find(*g.list, k.cls) : -1; old >= 0 && !(*g.list)[size_t(old)].learned) g.flash[k.cls] = 1;
     g.list = list;
-    g.treeFor = -1;
     const int now = Find(*list, g.selected);
     if (now < 0 || !g.flash.contains(g.selected)) return;
     const Tree tree = skill_tree::Build(*list, (*list)[size_t(now)].discipline);
@@ -691,7 +381,6 @@ void TakeList(const std::shared_ptr<const List>& list) {
         if (std::find(c.ranks.begin(), c.ranks.end(), now) != c.ranks.end()) g.selected = (*list)[size_t(Main(View(*list, c, 0)))].cls;
 }
 
-constexpr const char* kChartKey = "skills:chart";  // the chart instead of the trees
 constexpr float kPillH = 40;
 
 float PointsWidth(const state::Skills& s, float S) {
@@ -724,59 +413,6 @@ void SearchBox(ImDrawList* dl, float x, float cy, float w, float back, float A, 
     ImGui::PopStyleColor(3);
     ImGui::PopStyleVar(2);
     Icon(dl, icons::kSearch, ImVec2(x + 23 * S, cy), 18 * S, Col(kWhite, 0.65f * A));
-}
-
-// The Trees / Chart switch, its right end at `right`. Returns its left end.
-float StyleSwitch(ImDrawList* dl, float right, float cy, float A, float S) {
-    const Fonts f = ScreenFonts();
-    constexpr const char* kNames[] = {"Trees", "Chart"};
-    const bool chart = config::GetBool(kChartKey, false);
-    float widths[2], total = 0;
-    for (int i = 0; i < 2; ++i) total += widths[i] = std::round(Width(f.text, kNames[i]) + 32 * S);
-    const float x0 = std::round(right - total), y0 = std::round(cy - kPillH * S / 2), y1 = y0 + kPillH * S;
-    dl->AddRectFilled(ImVec2(x0, y0), ImVec2(right, y1), Col(Mix(kPanel, kWhite, 0.04f), A), kPillH * S / 2);
-    dl->AddRect(ImVec2(x0, y0), ImVec2(right, y1), Col(kWhite, 0.15f * A), kPillH * S / 2, 0, 1 * S);
-    float x = x0;
-    for (int i = 0; i < 2; ++i) {
-        const ImVec2 a(x, y0), b(x + widths[i], y1);
-        const bool on = chart == (i == 1);
-        ImGui::SetCursorScreenPos(a);
-        const bool clicked = ImGui::InvisibleButton(kNames[i], ImVec2(widths[i], y1 - y0)), hovered = ImGui::IsItemHovered();
-        if (on) {
-            dl->AddRectFilled(a, b, Col(Mix(kPanel, kXp, 0.38f), A), kPillH * S / 2);
-            dl->AddRect(a, b, Col(kXp, 0.85f * A), kPillH * S / 2, 0, 1 * S);
-        }
-        Text(dl, f.text, (a.x + b.x - Width(f.text, kNames[i])) / 2, cy, Col(kWhite, (on || hovered ? 1.0f : 0.7f) * A), kNames[i]);
-        if (clicked && !on) {
-            config::SetBool(kChartKey, i == 1);
-            // Whatever is selected comes along.
-            if (int k = Find(*g.list, g.selected); k >= 0) g.discipline = (*g.list)[size_t(k)].discipline;
-            g.reveal = true;
-        }
-        x += widths[i];
-    }
-    return x0;
-}
-
-// The line below the tabs: the tree's name and progress, the switch, the search, the points.
-void Header(ImDrawList* dl, const state::Skills& s, float x0, float x1, float cy, float A, float S) {
-    const Fonts f = ScreenFonts();
-    const bool searching = g.search[0] != 0;
-    const std::string title = searching ? "Search" : s.disciplines[size_t(g.discipline)].name;
-    Text(dl, f.title, x0, cy, Col(kWhite, A), title);
-    if (!searching) {
-        int have = 0, all = 0;
-        for (const Skill& k : *g.list) {
-            all += k.discipline == g.discipline;
-            have += k.discipline == g.discipline && k.learned;
-        }
-        Text(dl, f.label, x0 + Width(f.title, title) + 16 * S, cy + 3 * S, Col(kWhite, 0.62f * A),
-             std::to_string(have) + " of " + std::to_string(all) + " learned");
-    }
-    const float left = StyleSwitch(dl, x1, cy, A, S);
-    const float points = left - 14 * S - PointsWidth(s, S);
-    PointsPill(dl, s, points, cy, A, S);
-    SearchBox(dl, points - 14 * S - 320 * S, cy, 320 * S, 0.45f, A, S);
 }
 
 // --- The star chart ------------------------------------------------------------------------------
@@ -1146,7 +782,7 @@ void ChartDetails(const state::Snapshot& snap, int selected, const Card& card, c
     ImGui::EndChild();
 }
 
-void DrawChartScreen(const state::Snapshot& snap) {
+void DrawScreen(const state::Snapshot& snap) {
     const state::Skills& s = snap.skills;
     if (sky.list != g.list) {
         sky.chart = skill_chart::Build(*g.list, s.disciplines);
@@ -1174,7 +810,6 @@ void DrawChartScreen(const state::Snapshot& snap) {
         dl->ChannelsSplit(2);
         dl->ChannelsSetCurrent(1);
         const float top = 134 * S, low = screen.y - 50 * S, left = 40 * S;
-        StyleSwitch(dl, screen.x - 40 * S, top, A, S);
         PointsPill(dl, s, left, top, A, S);
         SearchBox(dl, left, low, 340 * S, 0.93f, A, S);
         if (g.search[0]) {
@@ -1244,66 +879,7 @@ void Draw(const state::Snapshot& snap) {
     }
     if (s.list != g.list) TakeList(s.list);
     for (auto it = g.flash.begin(); it != g.flash.end();) it = (it->second -= dt / 1.2f) <= 0 ? g.flash.erase(it) : std::next(it);
-    auto shown = [&](int d) { return d >= 0 && size_t(d) < s.disciplines.size() && s.disciplines[size_t(d)].shown; };
-    for (int d = 0; !shown(g.discipline) && d < int(s.disciplines.size()); ++d)
-        if (shown(d)) g.discipline = d;
-    if (!shown(g.discipline)) return;
-    EnsureTree();
-    if (config::GetBool(kChartKey, false)) {
-        DrawChartScreen(snap);
-        return;
-    }
-
-    const Fonts f = ScreenFonts();
-    const float S = fonts::Get().scale, A = g.alpha;
-    const ImVec2 screen = ImGui::GetIO().DisplaySize;
-    const float width = std::round(std::min(screen.x - 80 * S, 1840 * S));
-    const ImVec2 p0(std::round((screen.x - width) / 2), std::round(112 * S));
-    const ImVec2 p1(p0.x + width, std::round(std::max(p0.y + 500 * S, screen.y - 36 * S)));
-
-    ImGui::SetNextWindowPos(p0);
-    ImGui::SetNextWindowSize(ImVec2(p1.x - p0.x, p1.y - p0.y));
-    ImGui::SetNextWindowBgAlpha(0);
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0);
-    ImGui::PushStyleVar(ImGuiStyleVar_Alpha, A);
-    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
-                                   ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoScrollWithMouse;
-    if (ImGui::Begin("##af_skills", nullptr, flags)) {
-        ImGui::PushFont(f.text);
-        ImDrawList* dl = ImGui::GetWindowDrawList();
-        dl->AddRectFilled(p0, p1, Col(kPanel, 0.94f * A), 16 * S);
-        dl->AddRect(p0, p1, Col(kWhite, 0.08f * A), 16 * S, 0, 1 * S);
-        const float x0 = p0.x + 24 * S, x1 = p1.x - 24 * S, in0 = p0.x + 16 * S, in1 = p1.x - 16 * S;
-
-        Tabs(dl, s, ImVec2(in0, p0.y + 14 * S), in1 - in0, 74 * S, A, S);
-        dl->AddLine(ImVec2(x0, p0.y + 99 * S), ImVec2(x1, p0.y + 99 * S), Col(kWhite, 0.08f * A), 1 * S);
-        EnsureTree();  // a tab may have been clicked
-        Header(dl, s, x0, x1, p0.y + 131 * S, A, S);
-
-        // The tree (or what the search found), and the selected skill below it.
-        auto path = [&](int i) { return i < 0 ? std::vector<int>{} : skill_tree::PathTo(*g.list, s.disciplines, i); };
-        const ImVec2 d0(in0, p1.y - (16 + 158) * S), d1(in1, p1.y - 16 * S);
-        const ImVec2 t0(in0, p0.y + 160 * S), size(in1 - in0, d0.y - 10 * S - t0.y);
-        if (g.search[0]) {
-            DrawResults(s, t0, size, A, S);
-            EnsureTree();  // ... or a result
-        } else {
-            DrawTree(s, path(Find(*g.list, g.selected)), t0, size, A, S);
-        }
-        const int selected = Find(*g.list, g.selected);
-        Details(snap, selected, path(selected), d0, d1, A, S);
-        g_captureAll = ImGui::IsAnyItemActive();
-        ImGui::PopFont();
-    }
-    ImGui::End();
-    ImGui::PopStyleVar(3);
-
-    // For the window procedure.
-    g_x0 = p0.x;
-    g_y0 = p0.y;
-    g_x1 = p1.x;
-    g_y1 = p1.y;
+    DrawScreen(snap);
 }
 
 bool Active() { return g_active; }
@@ -1317,13 +893,7 @@ bool WantsKey(unsigned int vk) {
     return g_active && g_typing && vk != 0x1B;  // Escape still closes the game's page
 }
 
-void Show(int discipline, const void* skill) {
-    g.discipline = discipline;
-    g.selected = skill;
-    g.reveal = true;
-}
-
-void UseChart(bool on) { config::SetBool(kChartKey, on); }
+void Select(const void* skill) { g.selected = skill; }
 
 void Search(const char* text) { snprintf(g.search, sizeof(g.search), "%s", text); }
 

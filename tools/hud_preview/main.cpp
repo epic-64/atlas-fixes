@@ -7,9 +7,8 @@
 //   hud_preview.exe <background.png> <out.png> character [<mouse x> <mouse y>]   (its Character tab)
 //   hud_preview.exe <background.png> <out.png> character-nopoints                 (... with no points to spend)
 //   hud_preview.exe <background.png> <out.png> crafting [<mouse x> <mouse y>]    (its Crafting tab)
-//   hud_preview.exe <background.png> <out.png> skills[:<tree>[:<skill name>]] [<mouse x> <mouse y>]  (the skills screen;
-//                                              "skills?<text>" searches; see skills_sample.h for real data;
-//                                              "chart..." in place of "skills...": as a star chart)
+//   hud_preview.exe <background.png> <out.png> skills[:<skill name>] [<mouse x> <mouse y>]  (the skills screen;
+//                                              "skills?<text>" searches; see skills_sample.h for real data)
 
 #include <d3d11.h>
 #include <wincodec.h>
@@ -442,10 +441,6 @@ int wmain(int argc, wchar_t** argv) {
     af::fonts::Build(GetModuleHandleW(nullptr), std::clamp(h / 1080.0f, 0.75f, 3.0f), 1.3f);  // hud:size default
 
     af::state::Snapshot snap = MakeScenario(scenario);
-    if (scenario.starts_with("chart")) {  // the same as "skills", as a star chart
-        af::skills_screen::UseChart(true);
-        scenario.replace(0, 5, "skills");
-    }
     std::map<const void*, std::string> icons;  // pictures to load: key, file
     auto loadIcons = [&] {
         for (auto& [key, file] : icons) {
@@ -465,20 +460,16 @@ int wmain(int argc, wchar_t** argv) {
         af::preview::LoadStorage(scenario, snap, icons);
         loadIcons();
     }
-    if (scenario.starts_with("skills")) {  // "skills", "skills:<tree>[:<skill>]", "skills?<search>"
+    if (scenario.starts_with("skills")) {  // "skills", "skills:<skill>", "skills?<search>"
         af::preview::LoadSkills(snap.skills, icons);
         snap.hub.open = snap.hub.ours = true;
         snap.hub.active = int(af::state::HubTab::Skills);
         snap.hub.skillPoints = snap.skills.points;
         loadIcons();
         if (scenario[std::min<size_t>(6, scenario.size() - 1)] == '?') af::skills_screen::Search(scenario.c_str() + 7);
-        if (scenario.size() > 7 && scenario[6] == ':') {
-            size_t colon = scenario.find(':', 7);
-            const void* selected = nullptr;
+        if (scenario.size() > 7 && scenario[6] == ':')
             for (const auto& k : *snap.skills.list)
-                if (colon != std::string::npos && k.name == scenario.substr(colon + 1)) selected = k.cls;
-            af::skills_screen::Show(std::atoi(scenario.c_str() + 7), selected);
-        }
+                if (k.name == scenario.substr(7)) af::skills_screen::Select(k.cls);
     }
     if (scenario == "character" || scenario == "character-nopoints") af::inventory_screen::ShowCharacter();
     if (scenario == "character-nopoints") {  // as the game reports it: CanLevelUp is false for all

@@ -123,15 +123,15 @@ Preview it offline: `build\Release\hud_preview.exe bg.png out.png inventory [mou
 
 ## Skills screen
 
-Our own version of the skill trees, in place of the game's page while it's open (`src/render/skills_screen.cpp`, the tree layout in `src/render/skill_tree.cpp`, reading and learning in `src/game/skills.cpp`). Switch it off under Insert > Inventory > "Our skills screen".
+Our own skills screen, in place of the game's page while it's open: every skill on one star chart (`src/render/skills_screen.cpp`, its layout in `src/render/skill_chart.cpp` and `skill_tree.cpp`, reading and learning in `src/game/skills.cpp`). Switch it off under Insert > Inventory > "Our skills screen".
 
-- **Top:** a tab per discipline, with the number of skills you could learn right now or a lock if it's still closed, then progress in this tree, a search and your unspent points. The search covers skill names and the items they unlock, in all trees; click a result to go to it in its tree.
-- **Tree:** left to right, what's needed first. The ranks of a skill (Basic, Improved, Advanced, Tier 2...) share one card with a pip per rank. Teal is learned, gold can be learned now, dim gold lacks only the points, grey lacks something else. Wide trees scroll with the wheel or by dragging.
-- **Bottom:** the selected skill: what it does, what it unlocks, and buttons for its other ranks. **Learn** learns it together with everything it still needs, including the skill that opens its discipline ("Learn 3 skills"); the way there lights up gold in the tree.
-- **Style:** the Trees / Chart switch at the top right changes between the trees and a star chart of all skills at once (`src/render/skill_chart.cpp`), and is remembered (`skills:chart`). Survivalism is a circle in the middle of the chart, where each skill that opens a discipline faces that discipline's branch. In the chart the wheel zooms, dragging moves, hovering names a skill, and clicking a discipline's label zooms to it. A star is all ranks of a skill, its ring split into one part per rank; skills still out of reach are only dots. Their icons and all names appear as you zoom in; a search lights up what it finds.
+- **Chart:** Survivalism is a circle in the middle, where each skill that opens a discipline faces that discipline's branch; branches grow outwards from what's needed first. The wheel zooms, dragging moves, hovering names a skill, and clicking a discipline's label zooms to it.
+- **Stars:** all ranks of a skill (Basic, Improved, Advanced, Tier 2...), the ring split into one part per rank. Teal is learned, gold can be learned now; skills still out of reach are only dots. Their icons and all names appear as you zoom in.
+- **Search:** lights up what it finds, by skill name or by an item it unlocks.
+- **Selected skill:** a panel with what it does, what it unlocks, and buttons for its other ranks. **Learn** learns it together with everything it still needs, including the skill that opens its discipline ("Learn 3 skills"); the way there lights up gold in the chart.
 - **How it learns:** through `AShooterPlayerState::ServerRequestApplyEngramPoints`, the request the game's own page sends, one skill at a time in order. The game checks points and requirements again itself. What can be learned comes from `UPrimalEngramEntry::MeetsEngramRequirements`, costs from `GetRequiredEngramPoints`.
 
-Preview it offline: `build\Release\hud_preview.exe bg.png out.png "skills:<discipline number>:<skill name>"` or `"skills?<search>"` (`chart` in place of `skills` for the star chart). It shows a small made-up tree unless `ATLAS_SKILLS` names a file with real data (format in `tools/hud_preview/skills_sample.cpp`).
+Preview it offline: `build\Release\hud_preview.exe bg.png out.png "skills:<skill name>"` or `"skills?<search>"`. It shows a small made-up tree unless `ATLAS_SKILLS` names a file with real data (format in `tools/hud_preview/skills_sample.cpp`).
 
 ## Roadmap
 

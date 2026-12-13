@@ -1,7 +1,8 @@
 #pragma once
 
-// How a discipline's skills become a tree on screen: the ranks of a skill merged into one
-// card, and the cards placed in columns (what needs what, left to right) and rows.
+// How a discipline's skills become a tree, which the star chart bends around its middle: the
+// ranks of a skill merged into one card, and the cards placed in columns (what needs what)
+// and rows.
 
 #include <functional>
 #include <string>
