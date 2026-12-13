@@ -205,6 +205,10 @@ void Draw(const state::Snapshot& s) {
             bool bar = config::GetBool("hub:enabled", true);
             if (ImGui::Checkbox("Our tab bar (Inventory, Skills, Company...)", &bar)) config::SetBool("hub:enabled", bar);
             ImGui::TextDisabled("Replaces the game's row of tabs at the top of its menu screens.");
+            ImGui::Spacing();
+            bool skills = config::GetBool("skills:enabled", true);
+            if (ImGui::Checkbox("Our skills screen", &skills)) config::SetBool("skills:enabled", skills);
+            ImGui::TextDisabled("Replaces the game's skill trees.");
             ImGui::EndTabItem();
         }
         if (ImGui::BeginTabItem("Gameplay")) {

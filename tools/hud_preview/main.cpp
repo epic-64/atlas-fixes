@@ -7,6 +7,9 @@
 //   hud_preview.exe <background.png> <out.png> character [<mouse x> <mouse y>]   (its Character tab)
 //   hud_preview.exe <background.png> <out.png> character-nopoints                 (... with no points to spend)
 //   hud_preview.exe <background.png> <out.png> crafting [<mouse x> <mouse y>]    (its Crafting tab)
+//   hud_preview.exe <background.png> <out.png> skills[:<tree>[:<skill name>]] [<mouse x> <mouse y>]  (the skills screen;
+//                                              "skills?<text>" searches; see skills_sample.h for real data;
+//                                              "chart..." in place of "skills...": as a star chart)
 
 #include <d3d11.h>
 #include <wincodec.h>
@@ -15,6 +18,8 @@
 #include <algorithm>
 #include <cfloat>
 #include <cstdio>
+#include <cstdlib>
+#include <map>
 #include <string>
 #include <tuple>
 #include <vector>
@@ -23,9 +28,12 @@
 #include <imgui_impl_dx11.h>
 
 #include "game/state.h"
+#include "game_textures_stub.h"
+#include "skills_sample.h"
 #include "render/fonts.h"
 #include "render/hud.h"
 #include "render/hub_bar.h"
+#include "render/skills_screen.h"
 #include "render/inventory_screen.h"
 #include "render/world_text.h"
 
@@ -358,6 +366,22 @@ af::state::Snapshot MakeScenario(const std::string& name) {
     return s;
 }
 
+// An image file -> RGBA pixels.
+HRESULT LoadPixels(IWICImagingFactory* wic, const wchar_t* file, std::vector<uint8_t>& px, UINT& w, UINT& h) {
+    IWICBitmapDecoder* dec = nullptr;
+    IWICBitmapFrameDecode* frame = nullptr;
+    IWICFormatConverter* conv = nullptr;
+    HRESULT hr = wic->CreateDecoderFromFilename(file, nullptr, GENERIC_READ, WICDecodeMetadataCacheOnLoad, &dec);
+    if (SUCCEEDED(hr)) hr = dec->GetFrame(0, &frame);
+    if (SUCCEEDED(hr)) hr = wic->CreateFormatConverter(&conv);
+    if (SUCCEEDED(hr))
+        hr = conv->Initialize(frame, GUID_WICPixelFormat32bppRGBA, WICBitmapDitherTypeNone, nullptr, 0, WICBitmapPaletteTypeCustom);
+    if (SUCCEEDED(hr)) hr = conv->GetSize(&w, &h);
+    if (FAILED(hr)) return hr;
+    px.resize(size_t(w) * h * 4);
+    return conv->CopyPixels(nullptr, w * 4, UINT(px.size()), px.data());
+}
+
 }  // namespace
 
 int wmain(int argc, wchar_t** argv) {
@@ -374,19 +398,9 @@ int wmain(int argc, wchar_t** argv) {
     IWICImagingFactory* wic = nullptr;
     CHECK(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&wic)), "WIC");
 
-    // Background screenshot -> RGBA pixels.
-    IWICBitmapDecoder* dec = nullptr;
-    CHECK(wic->CreateDecoderFromFilename(argv[1], nullptr, GENERIC_READ, WICDecodeMetadataCacheOnLoad, &dec), "decode");
-    IWICBitmapFrameDecode* frame = nullptr;
-    CHECK(dec->GetFrame(0, &frame), "frame");
-    IWICFormatConverter* conv = nullptr;
-    CHECK(wic->CreateFormatConverter(&conv), "converter");
-    CHECK(conv->Initialize(frame, GUID_WICPixelFormat32bppRGBA, WICBitmapDitherTypeNone, nullptr, 0,
-                           WICBitmapPaletteTypeCustom), "convert");
     UINT w = 0, h = 0;
-    conv->GetSize(&w, &h);
-    std::vector<uint8_t> bg(size_t(w) * h * 4);
-    CHECK(conv->CopyPixels(nullptr, w * 4, UINT(bg.size()), bg.data()), "pixels");
+    std::vector<uint8_t> bg;
+    CHECK(LoadPixels(wic, argv[1], bg, w, h), "background screenshot");
 
     ID3D11Device* dev = nullptr;
     ID3D11DeviceContext* ctx = nullptr;
@@ -405,6 +419,7 @@ int wmain(int argc, wchar_t** argv) {
     CHECK(dev->CreateTexture2D(&td, &init, &bgTex), "bg texture");
     ID3D11ShaderResourceView* bgSrv = nullptr;
     CHECK(dev->CreateShaderResourceView(bgTex, nullptr, &bgSrv), "bg srv");
+    D3D11_TEXTURE2D_DESC pictureDesc = td;  // for icons, below
 
     td.BindFlags = D3D11_BIND_RENDER_TARGET;
     ID3D11Texture2D* rt = nullptr;
@@ -426,6 +441,37 @@ int wmain(int argc, wchar_t** argv) {
     af::fonts::Build(GetModuleHandleW(nullptr), std::clamp(h / 1080.0f, 0.75f, 3.0f), 1.3f);  // hud:size default
 
     af::state::Snapshot snap = MakeScenario(scenario);
+    if (scenario.starts_with("chart")) {  // the same as "skills", as a star chart
+        af::skills_screen::UseChart(true);
+        scenario.replace(0, 5, "skills");
+    }
+    if (scenario.starts_with("skills")) {  // "skills", "skills:<tree>[:<skill>]", "skills?<search>"
+        std::map<const void*, std::string> icons;
+        af::preview::LoadSkills(snap.skills, icons);
+        snap.hub.open = snap.hub.ours = true;
+        snap.hub.active = int(af::state::HubTab::Skills);
+        snap.hub.skillPoints = snap.skills.points;
+        for (auto& [key, file] : icons) {
+            std::vector<uint8_t> px;
+            UINT iw = 0, ih = 0;
+            if (FAILED(LoadPixels(wic, std::wstring(file.begin(), file.end()).c_str(), px, iw, ih))) continue;
+            pictureDesc.Width = iw;
+            pictureDesc.Height = ih;
+            D3D11_SUBRESOURCE_DATA data{px.data(), iw * 4, 0};
+            ID3D11Texture2D* tex = nullptr;
+            ID3D11ShaderResourceView* srv = nullptr;
+            if (SUCCEEDED(dev->CreateTexture2D(&pictureDesc, &data, &tex)) && SUCCEEDED(dev->CreateShaderResourceView(tex, nullptr, &srv)))
+                af::preview::SetPicture(key, reinterpret_cast<ImTextureID>(srv));
+        }
+        if (scenario[std::min<size_t>(6, scenario.size() - 1)] == '?') af::skills_screen::Search(scenario.c_str() + 7);
+        if (scenario.size() > 7 && scenario[6] == ':') {
+            size_t colon = scenario.find(':', 7);
+            const void* selected = nullptr;
+            for (const auto& k : *snap.skills.list)
+                if (colon != std::string::npos && k.name == scenario.substr(colon + 1)) selected = k.cls;
+            af::skills_screen::Show(std::atoi(scenario.c_str() + 7), selected);
+        }
+    }
     if (scenario == "character" || scenario == "character-nopoints") af::inventory_screen::ShowCharacter();
     if (scenario == "character-nopoints") {  // as the game reports it: CanLevelUp is false for all
         snap.player.levelUpsAvailable = 0;
@@ -442,15 +488,18 @@ int wmain(int argc, wchar_t** argv) {
     float mouseX = argc > 5 ? float(_wtof(argv[4])) : -FLT_MAX, mouseY = argc > 5 ? float(_wtof(argv[5])) : -FLT_MAX;
     // Optional drag: press at the mouse position on frame 60, move to <x2> <y2> over 30
     // frames, release on frame 100 (to test drag and drop; actions are printed).
-    // Or "right" in their place: a right click, to see the context menu. Or "click", "double".
+    // Or "right" in their place: a right click, to see the context menu. Or "click", "double",
+    // or "wheel" (also after a drag's numbers): four notches up, before the drag.
     bool drag = argc > 7, right = argc == 7 && std::wstring(argv[6]) == L"right";
     bool twice = argc == 7 && std::wstring(argv[6]) == L"double", click = twice || (argc == 7 && std::wstring(argv[6]) == L"click");
+    const bool wheel = (argc == 7 || argc == 9) && std::wstring(argv[argc - 1]) == L"wheel";
     float dragX = drag ? float(_wtof(argv[6])) : 0, dragY = drag ? float(_wtof(argv[7])) : 0;
     for (int i = 0; i < kFrames; ++i) {
         float t = drag ? std::clamp((i - 65) / 30.0f, 0.0f, 1.0f) : 0.0f;
         io.AddMousePosEvent(mouseX + (dragX - mouseX) * t, mouseY + (dragY - mouseY) * t);
         if (right && (i == 60 || i == 62)) io.AddMouseButtonEvent(1, i == 60);
         if (click && (i == 60 || i == 62)) io.AddMouseButtonEvent(0, i == 60);
+        if (wheel && i >= 40 && i < 44) io.AddMouseWheelEvent(0, 1);
         if (twice && (i == 64 || i == 66)) io.AddMouseButtonEvent(0, i == 64);
         if (drag && i == 60) io.AddMouseButtonEvent(0, true);
         if (drag && i == 100) io.AddMouseButtonEvent(0, false);
@@ -460,6 +509,8 @@ int wmain(int argc, wchar_t** argv) {
         af::world_text::Draw();
         af::hud::Draw(i < 30 ? start : snap);
         af::inventory_screen::Draw(snap);
+        af::skills_screen::Draw(snap);
+        af::preview::ApplyLearned(snap.skills);
         af::hub_bar::Draw(snap);
         ImGui::Render();
         const float clear[4] = {0, 0, 0, 1};

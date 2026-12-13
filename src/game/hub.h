@@ -16,6 +16,10 @@ bool Init();  // resolve offsets and functions; after ue::Resolve()
 // replaces it (and shows it again when ours is switched off).
 void Read(state::Hub& out);
 
+// Game thread: the game's widget for a tab's page (a UPrimalSubMenuUI), or null unless the hub
+// is open on that tab.
+void* OpenPage(state::HubTab tab);
+
 // Any thread: switch the hub to a tab (EHubSubMenu, 0..6), or close it. Run on the game
 // thread by Update().
 void ShowTab(int tab);

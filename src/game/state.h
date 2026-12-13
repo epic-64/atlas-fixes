@@ -5,6 +5,7 @@
 
 #include <array>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -190,6 +191,39 @@ struct Hub {
     int skillPoints = 0;  // unspent (the Skills tab shows them)
 };
 
+// The skill trees (the game's word is engrams). All of them, one tree per discipline.
+struct SkillItem {
+    std::string name;
+    const void* icon = nullptr;  // UTexture2D*
+};
+struct Skill {
+    const void* cls = nullptr;  // its UClass, which identifies it
+    std::string name, description;
+    const void* icon = nullptr;
+    int discipline = 0;        // index into Skills::disciplines
+    int cost = 0;              // points
+    int level = 0;             // character level it needs
+    bool manual = false;       // can be bought with points (quest skills can't)
+    bool learned = false;
+    bool available = false;    // everything but the points is there to learn it now
+    std::vector<int> needs;    // skills it requires (indices into the list), all of them
+    std::vector<int> opens;    // disciplines learning it opens
+    std::vector<SkillItem> items;  // what it lets you craft
+};
+struct Discipline {
+    std::string name;
+    const void* icon = nullptr;
+    bool shown = false;  // false for the game's hidden, unfinished ones
+    bool open = false;   // its skills can be learned
+};
+struct Skills {
+    bool open = false;  // the game's skill page is up
+    bool ours = false;  // ... and our screen replaces it
+    int points = 0;     // unspent
+    std::vector<Discipline> disciplines;
+    std::shared_ptr<const std::vector<Skill>> list;  // replaced whenever something changes
+};
+
 // What levelling up a stat looks like (for the character screen).
 struct StatLevel {
     bool shown = false;     // the game shows this stat for players (not hidden or unused)
@@ -245,6 +279,7 @@ struct Snapshot {
     bool showHud = false;
     Inventory inventory;  // only filled while the game's inventory screen is open
     Hub hub;
+    Skills skills;
 };
 
 bool Init();               // resolves offsets; call after ue::Resolve()

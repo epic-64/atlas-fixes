@@ -23,7 +23,7 @@ constexpr int kTabs = int(state::HubTab::Count);
 struct {
     int32_t myHud = -1, openHub = -1;                 // APlayerController::MyHUD, AShooterHUD
     int32_t fullScreenWidget = -1, closing = -1;      // UUserWidget, UPrimalUI
-    int32_t activeType = -1, switcher = -1;           // UUI_Hub
+    int32_t activeType = -1, switcher = -1, activePage = -1;  // UUI_Hub
     int32_t buttons[kTabs + 1] = {};                  // UUI_Hub tab buttons, then the close button
     int32_t widgetSlot = -1, slotParent = -1;         // UWidget::Slot, UPanelSlot::Parent
     int32_t playerState = -1, freeEngramPoints = -1;  // AController, AShooterPlayerState
@@ -204,6 +204,7 @@ bool Init() {
     off.closing = pdb::Offset("UPrimalUI", "bIsClosing");
     off.activeType = pdb::Offset("UUI_Hub", "ActiveSubMenuType");
     off.switcher = pdb::Offset("UUI_Hub", "SubMenuSwitcher");
+    off.activePage = pdb::Offset("UUI_Hub", "ActiveSubMenu");
     for (int i = 0; i <= kTabs; ++i) off.buttons[i] = pdb::Offset("UUI_Hub", kButtonFields[i]);
     off.widgetSlot = pdb::Offset("UWidget", "Slot");
     off.slotParent = pdb::Offset("UPanelSlot", "Parent");
@@ -240,6 +241,13 @@ void Read(state::Hub& out) {
     bool ours = config::UiEnabled() && config::GetBool("hub:enabled", true) && !g_barWidgets.empty();
     HideBar(ours);
     out.ours = ours;
+}
+
+void* OpenPage(state::HubTab tab) {
+    void *hub = OpenHub(), *page = nullptr;
+    int active = -1;
+    if (!hub || !SafeRead(hub, off.activeType, active) || active != int(tab)) return nullptr;
+    return SafeRead(hub, off.activePage, page) && ue::IsLive(page) ? page : nullptr;
 }
 
 void ShowTab(int tab) {

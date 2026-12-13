@@ -27,6 +27,7 @@
 #include "render/hub_bar.h"
 #include "render/inventory_screen.h"
 #include "render/panels.h"
+#include "render/skills_screen.h"
 #include "render/world_text.h"
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND, UINT, WPARAM, LPARAM);
@@ -143,23 +144,23 @@ LRESULT CALLBACK WndProcDetour(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     // over our panel are ours; the rest (hub tabs, crafting) stays the game's. Keys go to
     // ImGui too, so it sees every release, but the game only loses the ones we use.
     // Our hub tab bar likewise, for its own area.
-    if (!g_visible && (inventory_screen::Active() || hub_bar::Active())) {
+    if (!g_visible && (inventory_screen::Active() || skills_screen::Active() || hub_bar::Active())) {
         if (IsMouseMsg(msg) && msg != WM_MOUSEMOVE) {
             POINT pt;
             GetCursorPos(&pt);
             ScreenToClient(hwnd, &pt);
             float x = float(pt.x), y = float(pt.y);
-            if (inventory_screen::WantsMouse(x, y) || hub_bar::WantsMouse(x, y)) {
+            if (inventory_screen::WantsMouse(x, y) || skills_screen::WantsMouse(x, y) || hub_bar::WantsMouse(x, y)) {
                 std::lock_guard lock(g_inputMutex);
                 g_pending.push_back({msg, wp, lp});
                 return 0;
             }
-        } else if (IsKeyMsg(msg) && inventory_screen::Active()) {
+        } else if (IsKeyMsg(msg) && (inventory_screen::Active() || skills_screen::Active())) {
             {
                 std::lock_guard lock(g_inputMutex);
                 g_pending.push_back({msg, wp, lp});
             }
-            if (inventory_screen::WantsKey(UINT(wp))) return 0;
+            if (inventory_screen::WantsKey(UINT(wp)) || skills_screen::WantsKey(UINT(wp))) return 0;
         }
     }
 
@@ -251,7 +252,7 @@ void RenderFrame() {
             cy = g_cursorY;
         }
         io.AddMousePosEvent(cx, cy);  // after the backend's own update, so ours wins
-    } else if (inventory_screen::Active() || hub_bar::Active()) {
+    } else if (inventory_screen::Active() || skills_screen::Active() || hub_bar::Active()) {
         POINT pt;  // the game's own cursor is free while its inventory screen is up
         if (GetCursorPos(&pt) && ScreenToClient(g_hwnd, &pt)) io.AddMousePosEvent(float(pt.x), float(pt.y));
     } else {
@@ -265,6 +266,7 @@ void RenderFrame() {
         hud::Draw(snapshot);
     }
     inventory_screen::Draw(snapshot);  // only while the game's inventory is open and ours is on
+    skills_screen::Draw(snapshot);     // only while the game's skill page is open and ours is on
     hub_bar::Draw(snapshot);           // only while the game's hub is open and ours is on
     if (visible) panels::Draw(snapshot);
     else vanilla_hud::SetInspecting(false);

@@ -10,6 +10,7 @@
 #include "game/hub.h"
 #include "game/inventory.h"
 #include "game/safe_read.h"
+#include "game/skills.h"
 #include "game/ue.h"
 
 namespace af::state {
@@ -318,6 +319,7 @@ void Update(float) {
     s.inventory.craftQueue = s.player.craftQueue;
     inventory::Read(s.inventory);
     hub::Read(s.hub);
+    skills::Read(s.skills);
 
     std::lock_guard lock(g_mutex);
     s.tick = g_snapshot.tick + 1;

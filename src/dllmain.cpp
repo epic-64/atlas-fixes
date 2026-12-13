@@ -12,6 +12,7 @@
 #include "game/free_camera.h"
 #include "game/hub.h"
 #include "game/inventory.h"
+#include "game/skills.h"
 #include "game/weapon_harvest.h"
 #include "game/wild_levels.h"
 #include "game/ue.h"
@@ -44,6 +45,7 @@ void OnGameTick(float delta) {
     af::free_camera::Update(delta);
     af::inventory::Update();
     af::hub::Update();
+    af::skills::Update();
     af::vanilla_hud::Update();
     af::canvas_text::EndFrame();
 }
@@ -70,6 +72,7 @@ DWORD WINAPI InitThread(LPVOID) {
     }
     if (!inventory::Init()) log::Error("inventory screen unavailable");
     if (!hub::Init()) log::Error("hub tab bar unavailable");
+    if (!skills::Init()) log::Error("skills screen unavailable");
     if (!vanilla_hud::Init()) log::Error("vanilla HUD hiding unavailable");
     game_textures::Init();
 

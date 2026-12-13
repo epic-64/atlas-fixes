@@ -40,5 +40,8 @@ inline constexpr char kAnvil[] = "\xEE\x96\x80";        // U+E580 anvil
 inline constexpr char kPlus[] = "\xEE\x84\xBD";         // U+E13D plus
 inline constexpr char kMinus[] = "\xEE\x84\x9C";        // U+E11C minus
 inline constexpr char kStar[] = "\xEE\x85\xB6";         // U+E176 star
+inline constexpr char kLock[] = "\xEE\x84\x8B";         // U+E10B lock
+inline constexpr char kSearch[] = "\xEE\x85\x91";       // U+E151 search
+inline constexpr char kCheck[] = "\xEE\x81\xAC";        // U+E06C check
 
 }  // namespace af::icons
