@@ -29,6 +29,7 @@
 
 #include "game/state.h"
 #include "atlas_sample.h"
+#include "start_sample.h"
 #include "game_textures_stub.h"
 #include "skills_sample.h"
 #include "storage_sample.h"
@@ -36,6 +37,7 @@
 #include "render/hud.h"
 #include "render/hub_bar.h"
 #include "render/skills_screen.h"
+#include "render/start_screen.h"
 #include "render/atlas_screen.h"
 #include "render/map_tiles.h"
 #include "render/inventory_screen.h"
@@ -493,6 +495,10 @@ int wmain(int argc, wchar_t** argv) {
         snap.hub.open = snap.hub.ours = true;
         snap.hub.active = int(af::state::HubTab::Atlas);
     }
+    if (scenario.starts_with("start")) {  // with any of: rules, changed, mods, host, delete, blackwood, new, many, plain, updating, failed; "#<category>"; "?<search>" at the end
+        af::map_tiles::Init(dev);
+        CHECK(af::preview::LoadStart(scenario, snap) ? S_OK : E_FAIL, "the game's world map");
+    }
     // Start from full values so the bars animate down like real damage, then settle.
     af::state::Snapshot start = snap;
     for (size_t i = 0; i < 2; ++i) start.player.current[i] = start.player.max[i];
@@ -532,6 +538,9 @@ int wmain(int argc, wchar_t** argv) {
         af::preview::ApplyLearned(snap.skills);
         af::atlas_screen::Draw(snap);
         af::preview::ApplyMarkers(snap.atlas);
+        af::start_screen::Draw(snap);
+        ++snap.tick;
+        af::preview::ApplyStart(snap.start);
         af::hub_bar::Draw(snap);
         ImGui::Render();
         const float clear[4] = {0, 0, 0, 1};

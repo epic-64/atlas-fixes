@@ -69,6 +69,22 @@ const ImWchar kIconRanges[] = {
     0xE3BA, 0xE3BA,  // ship
     0xE597, 0xE597,  // notebook-tabs
     0xE613, 0xE613,  // map-pin-plus
+    0xE13C, 0xE13C,  // play
+    0xE048, 0xE048,  // arrow-left
+    0xE29A, 0xE29A,  // sliders-horizontal
+    0xE29C, 0xE29C,  // puzzle
+    0xE06F, 0xE06F,  // chevron-right
+    0xE2A1, 0xE2A1,  // undo-2
+    0xE145, 0xE145,  // refresh-cw
+    0xE0EB, 0xE0EB,  // grip-vertical
+    0xE2F5, 0xE2F5,  // trees
+    0xE1F9, 0xE1F9,  // pencil
+    0xE36E, 0xE36E,  // heart-pulse
+    0xE2B2, 0xE2B2,  // sun-moon
+    0xE5C6, 0xE5C6,  // pickaxe
+    0xE25D, 0xE25D,  // egg
+    0xE191, 0xE191,  // trending-up
+    0xE0BA, 0xE0BA,  // eye
     0,
 };
 
@@ -224,6 +240,7 @@ void Build(void* dllModule, float scale, float hudSize) {
     g_set.screenLabel = AddText(atlas, semibold, 16.0f * em);
     g_set.screenTitle = AddText(atlas, semibold, 28.0f * em);
     g_set.screenHeading = AddText(atlas, semibold, 22.0f * em);
+    g_set.screenHuge = AddText(atlas, semibold, 52.0f * em);
     log::Info("screen fonts: line height {:.2f} em", em / scale);
     if (haveIcons) {
         // Drawn at up to 28 px (HUD rings: 28 at HUD scale).

@@ -30,6 +30,7 @@
 #include "render/map_tiles.h"
 #include "render/panels.h"
 #include "render/skills_screen.h"
+#include "render/start_screen.h"
 #include "render/world_text.h"
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND, UINT, WPARAM, LPARAM);
@@ -141,6 +142,21 @@ LRESULT CALLBACK WndProcDetour(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     }
     if (msg == WM_KEYUP && wp == kMasterSwitchKey) return 0;
+
+    // Our start screen covers the whole of the game's menu: everything is ours, and the menu
+    // below doesn't hear the mouse move either.
+    if (!g_visible && start_screen::Active()) {
+        if (msg == WM_SETCURSOR && LOWORD(lp) == HTCLIENT) {
+            SetCursor(LoadCursorW(nullptr, IDC_ARROW));
+            return TRUE;
+        }
+        if (msg == WM_MOUSEMOVE) return 0;
+        if (IsMouseMsg(msg) || (IsKeyMsg(msg) && start_screen::WantsKey(UINT(wp)))) {
+            std::lock_guard lock(g_inputMutex);
+            g_pending.push_back({msg, wp, lp});
+            return 0;
+        }
+    }
 
     // Our inventory screen: the game shows its own cursor, so positions are real. Events
     // over our panel are ours; the rest (hub tabs, crafting) stays the game's. Keys go to
@@ -255,7 +271,7 @@ void RenderFrame() {
             cy = g_cursorY;
         }
         io.AddMousePosEvent(cx, cy);  // after the backend's own update, so ours wins
-    } else if (inventory_screen::Active() || skills_screen::Active() || atlas_screen::Active() || hub_bar::Active()) {
+    } else if (start_screen::Active() || inventory_screen::Active() || skills_screen::Active() || atlas_screen::Active() || hub_bar::Active()) {
         POINT pt;  // the game's own cursor is free while its inventory screen is up
         if (GetCursorPos(&pt) && ScreenToClient(g_hwnd, &pt)) io.AddMousePosEvent(float(pt.x), float(pt.y));
     } else {
@@ -271,6 +287,7 @@ void RenderFrame() {
     inventory_screen::Draw(snapshot);  // only while the game's inventory is open and ours is on
     skills_screen::Draw(snapshot);     // only while the game's skill page is open and ours is on
     atlas_screen::Draw(snapshot);      // only while the game's map page is open and ours is on
+    start_screen::Draw(snapshot);      // only while the game's single player menu is open and ours is on
     hub_bar::Draw(snapshot);           // only while the game's hub is open and ours is on
     if (visible) panels::Draw(snapshot);
     else vanilla_hud::SetInspecting(false);

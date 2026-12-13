@@ -19,6 +19,7 @@ struct Set {
     ImFont* screenLabel = nullptr;
     ImFont* screenTitle = nullptr;
     ImFont* screenHeading = nullptr;
+    ImFont* screenHuge = nullptr;  // the start screen's world
     // The HUD (status bar, hotbar, buffs): its own size on top of the screen scale.
     ImFont* hudText = nullptr;
     ImFont* hudLabel = nullptr;

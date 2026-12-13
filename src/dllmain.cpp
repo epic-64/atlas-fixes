@@ -11,6 +11,7 @@
 #include "game/state.h"
 #include "game/canvas_text.h"
 #include "game/free_camera.h"
+#include "game/host.h"
 #include "game/hub.h"
 #include "game/inventory.h"
 #include "game/skills.h"
@@ -42,6 +43,7 @@ bool IsGameClient() {
 
 // Runs on the game thread after every engine tick.
 void OnGameTick(float delta) {
+    af::host::Update();  // before the snapshot, so it shows what was changed at once
     af::state::Update(delta);
     af::free_camera::Update(delta);
     af::inventory::Update();
@@ -85,6 +87,7 @@ DWORD WINAPI InitThread(LPVOID) {
 
     if (!hooks::Init()) return 1;
     if (!ue::InstallTickHook(&OnGameTick)) return 1;
+    if (!host::Init()) log::Error("start screen unavailable");
     if (!canvas_text::Init()) log::Error("canvas text restyling unavailable");
     if (!wild_levels::Init()) log::Error("fixed wild levels unavailable");
     if (!weapon_harvest::Init()) log::Error("harvesting with a weapon unavailable");

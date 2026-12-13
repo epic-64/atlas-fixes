@@ -8,6 +8,7 @@
 #include "core/log.h"
 #include "core/pdb.h"
 #include "game/atlas.h"
+#include "game/host.h"
 #include "game/hub.h"
 #include "game/inventory.h"
 #include "game/safe_read.h"
@@ -322,6 +323,7 @@ void Update(float) {
     hub::Read(s.hub);
     skills::Read(s.skills);
     atlas::Read(s.atlas);
+    host::Read(s.start);
 
     std::lock_guard lock(g_mutex);
     s.tick = g_snapshot.tick + 1;

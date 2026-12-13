@@ -213,6 +213,10 @@ void Draw(const state::Snapshot& s) {
             bool atlas = config::GetBool("atlas:enabled", true);
             if (ImGui::Checkbox("Our atlas", &atlas)) config::SetBool("atlas:enabled", atlas);
             ImGui::TextDisabled("Replaces the game's world map with a sea chart and a logbook.");
+            ImGui::Spacing();
+            bool start = config::GetBool("start:enabled", true);
+            if (ImGui::Checkbox("Our start screen", &start)) config::SetBool("start:enabled", start);
+            ImGui::TextDisabled("Replaces the game's single player menu.");
             ImGui::EndTabItem();
         }
         if (ImGui::BeginTabItem("Gameplay")) {

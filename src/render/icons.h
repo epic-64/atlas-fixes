@@ -55,5 +55,21 @@ inline constexpr char kLocate[] = "\xEE\x87\x9B";       // U+E1DB locate-fixed
 inline constexpr char kTrash[] = "\xEE\x86\x8E";        // U+E18E trash-2
 inline constexpr char kNotebook[] = "\xEE\x96\x97";     // U+E597 notebook-tabs
 inline constexpr char kMapPinPlus[] = "\xEE\x98\x93";   // U+E613 map-pin-plus
+inline constexpr char kPlay[] = "\xEE\x84\xBC";         // U+E13C play
+inline constexpr char kArrowLeft[] = "\xEE\x81\x88";    // U+E048 arrow-left
+inline constexpr char kSliders[] = "\xEE\x8A\x9A";      // U+E29A sliders-horizontal
+inline constexpr char kPuzzle[] = "\xEE\x8A\x9C";       // U+E29C puzzle
+inline constexpr char kChevronRight[] = "\xEE\x81\xAF"; // U+E06F chevron-right
+inline constexpr char kUndo[] = "\xEE\x8A\xA1";         // U+E2A1 undo-2
+inline constexpr char kRefresh[] = "\xEE\x85\x85";      // U+E145 refresh-cw
+inline constexpr char kGrip[] = "\xEE\x83\xAB";         // U+E0EB grip-vertical
+inline constexpr char kTrees[] = "\xEE\x8B\xB5";        // U+E2F5 trees
+inline constexpr char kPencil[] = "\xEE\x87\xB9";       // U+E1F9 pencil
+inline constexpr char kHeartPulse[] = "\xEE\x8D\xAE";   // U+E36E heart-pulse
+inline constexpr char kSunMoon[] = "\xEE\x8A\xB2";      // U+E2B2 sun-moon
+inline constexpr char kPickaxe[] = "\xEE\x97\x86";      // U+E5C6 pickaxe
+inline constexpr char kEgg[] = "\xEE\x89\x9D";          // U+E25D egg
+inline constexpr char kTrendingUp[] = "\xEE\x86\x91";   // U+E191 trending-up
+inline constexpr char kEye[] = "\xEE\x82\xBA";          // U+E0BA eye
 
 }  // namespace af::icons

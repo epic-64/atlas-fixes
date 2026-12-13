@@ -310,6 +310,33 @@ struct Atlas {
     std::shared_ptr<const Fog> fog;                 // null: everything shows
 };
 
+// The single player menu (our start screen).
+struct StartWorld {
+    std::string name;     // as the game lists it
+    std::string map;      // what it loads
+    std::string mod;      // the mod it comes from, "" if it's the game's own
+    bool selected = false;
+    bool saved = false;
+    int64_t savedAt = 0;  // seconds since 1970
+    int x = -1, y = -1;   // the region last played in, if known
+};
+struct StartMod {
+    uint64_t id = 0;
+    std::string name;
+};
+struct Start {
+    bool open = false;      // the game's menu is up
+    bool ours = false;      // ... and our screen covers it
+    bool starting = false;  // a world is about to load
+    bool failed = false;    // it didn't
+    std::vector<StartWorld> worlds;
+    std::vector<float> rules;  // by rules::All(); NaN for one this menu doesn't have
+    std::vector<StartMod> on, off;  // the ones that are on by priority
+    std::string updating;      // how far updating the mods is, "" if it isn't
+    std::string sessionName;   // for hosting, as last time
+    int maxPlayers = 0;
+};
+
 struct Snapshot {
     uint64_t tick = 0;
     int32_t objectCount = 0;
@@ -321,6 +348,7 @@ struct Snapshot {
     Hub hub;
     Skills skills;
     Atlas atlas;
+    Start start;
 };
 
 bool Init();               // resolves offsets; call after ue::Resolve()
