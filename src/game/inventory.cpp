@@ -1089,9 +1089,13 @@ bool ReadStation(const OpenStation& open, void* bag, void* controller, double no
     ReadCraftQueue(open.inventory, controller, out.queue);
     StationContext context{open.structure, bag, out.active};
     ReadCrafting(open.inventory, controller, cache, &context, out.queue, out.recipes);
-    bool makes = false;  // blueprints lying in a chest don't make it a station
-    for (const CachedRecipe& c : cache.recipes) makes |= c.recipe.automatic || Flag(c.item, "bIsEngram");
+    // Blueprints lying in a chest don't make it a station, but some stations (shipyards, the
+    // Shipyardsman) hold their own recipes as blueprints, and say so.
+    const bool ownBlueprints = Flag(open.inventory, "bForceInventoryBlueprints");
+    bool makes = false;
+    for (const CachedRecipe& c : cache.recipes) makes |= c.recipe.automatic || ownBlueprints || Flag(c.item, "bIsEngram");
     if (!out.usesFuel && !makes) return false;
+    out.shop = Flag(open.inventory, "bUseViewerInventoryForCraftingResources");
 
     out.name = ue::ReadFString(open.structure, off.boxName, 64);
     if (out.name.empty()) out.name = ue::ReadFString(open.structure, off.structureName, 64);
@@ -1172,9 +1176,9 @@ bool ReadStation(const OpenStation& open, void* bag, void* controller, double no
         logged = open.inventory;
         int engrams = 0, automatic = 0;
         for (const CachedRecipe& c : cache.recipes) ++(c.recipe.automatic ? automatic : engrams);
-        log::Info("station {} \"{}\": {} recipes, {} automatic, {} items, fuel kinds {} ({:.0f}s left), lit {}, can toggle {}",
+        log::Info("station {} \"{}\": {} recipes, {} automatic, {} items, fuel kinds {} ({:.0f}s left), lit {}, can toggle {}, shop {}",
                   ue::ClassName(open.structure), out.name, engrams, automatic, out.items.size(), fuelCount, out.fuelLeft, out.active,
-                  out.canToggle);
+                  out.canToggle, out.shop);
     }
     return true;
 }
@@ -1233,7 +1237,7 @@ bool StationCraft(const OpenStation& station, void* bag, void* controller, state
         if (SafeRead(item, off.itemId, other) && other == id) recipe = item;
     }
     if (!recipe) return false;
-    const bool automatic = IsAutomaticRecipe(recipe);
+    const bool automatic = IsAutomaticRecipe(recipe), shop = Flag(station.inventory, "bUseViewerInventoryForCraftingResources");
     count = std::clamp(count, 1, automatic ? 10000 : 100);  // by itself, it's only items moving, not a call for each
     struct Stack {
         state::ItemId id;
@@ -1256,7 +1260,7 @@ bool StationCraft(const OpenStation& station, void* bag, void* controller, state
     if (!SafeRead(recipe, off.craftRequirements, reqs) || reqs.num < 0 || reqs.num >= 32) return false;
     bool ok = true;
     int moved = 0;
-    for (int i = 0; i < reqs.num; ++i) {
+    for (int i = 0; i < reqs.num && !shop; ++i) {  // a shop takes it from the player itself
         CraftRequirement req{};
         if (!SafeRead(reqs.data, i * int32_t(sizeof(CraftRequirement)), req) || !req.type) continue;
         if (!req.visible && req.groupId != 0) continue;  // a hidden alternative

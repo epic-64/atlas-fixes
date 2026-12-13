@@ -1353,7 +1353,9 @@ void StationRecipe(const state::Station& st, ImVec2 a, ImVec2 b, float A, float 
     GameIcon(dl, r->icon, r->name, ImVec2(x + 10 * S, y + 10 * S), ImVec2(x + icon - 10 * S, y + icon - 10 * S), Col(kWhite, A), A);
     dl->AddText(f.title, f.title->FontSize, ImVec2(tx, y + 12 * S), Col(kWhite, A), Shorten(f.title, r->name, right - tx).c_str());
     char line[96] = "";
-    if (r->craftTime > 0) {
+    if (st.shop) {
+        snprintf(line, sizeof(line), "Paid from your inventory");
+    } else if (r->craftTime > 0) {
         char t[24];
         FormatDuration(t, sizeof(t), r->craftTime);
         snprintf(line, sizeof(line), r->automatic ? "%s each, made by itself" : "%s each", t);
@@ -1379,7 +1381,8 @@ void StationRecipe(const state::Station& st, ImVec2 a, ImVec2 b, float A, float 
         GameIcon(dl, ing.icon, ing.name, ImVec2(x + 10 * S, cy - ic / 2), ImVec2(x + 10 * S + ic, cy + ic / 2), Col(kWhite, A), A);
         char count[40], where[64];
         snprintf(count, sizeof(count), "%d / %d", total, ing.need);
-        if (r->automatic) snprintf(where, sizeof(where), "%d on you, %d already inside", ing.carried, ing.have);
+        if (st.shop) snprintf(where, sizeof(where), "%d on you", ing.carried);
+        else if (r->automatic) snprintf(where, sizeof(where), "%d on you, %d already inside", ing.carried, ing.have);
         else snprintf(where, sizeof(where), "%d inside, %d on you", ing.have, ing.carried);
         const float cw = TextWidth(f.heading, count), nx = x + ic + 24 * S, nw = right - 28 * S - cw - nx;
         dl->AddText(f.heading, f.heading->FontSize, ImVec2(right - 14 * S - cw, CentredTextY(f.heading, cy)),
@@ -1444,6 +1447,8 @@ void StationRecipe(const state::Station& st, ImVec2 a, ImVec2 b, float A, float 
         color = kWarn, alpha = 1;
     } else if (r->automatic) {
         note = unlit ? "Or double-click the recipe. It starts once it's lit." : "Or double-click the recipe";
+    } else if (st.shop) {
+        note = "Or double-click the recipe";
     } else {
         note = "Or double-click the recipe. What's missing inside comes from your inventory.";
     }
@@ -1671,6 +1676,11 @@ void DrawStation(const state::Snapshot& s, ImVec2 a, ImVec2 b, float A, float S)
     const float gap = 24 * S, leftW = 340 * S, rightW = 372 * S, weightH = std::round(f.text->FontSize + 4 * S);
     const ImVec2 side(b.x - rightW, a.y);
 
+    if (st.shop) {  // nothing to put in or take out: only what it makes
+        StationRecipes(st, a, ImVec2(a.x + leftW, b.y), A, S);
+        StationRecipe(st, ImVec2(a.x + leftW + gap, a.y), b, A, S);
+        return;
+    }
     const bool bag = g.stationBag || st.recipes.empty();
     ImGui::SetCursorScreenPos(a);
     if (!st.recipes.empty()) {
@@ -2082,8 +2092,9 @@ void Draw(const state::Snapshot& s) {
         }
 
         // The top right is about what's open: a station's slots, or else what you carry.
-        if (station) SlotsBar(dl, int(inv.station.items.size()), inv.station.maxItems, right, y + headH / 2, A, S);
-        else if (!storage) WeightBar(dl, s, right, y + headH / 2, A, S);
+        // (A shop has no slots.)
+        if (station && !inv.station.shop) SlotsBar(dl, int(inv.station.items.size()), inv.station.maxItems, right, y + headH / 2, A, S);
+        else if (!station && !storage) WeightBar(dl, s, right, y + headH / 2, A, S);
         y += headH + 14 * S;
         dl->AddLine(ImVec2(x0, y), ImVec2(right, y), Col(kWhite, 0.07f * A), 1.0f * S);
         y += 16 * S;

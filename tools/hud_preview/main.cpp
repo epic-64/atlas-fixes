@@ -251,10 +251,11 @@ af::state::Snapshot MakeScenario(const std::string& name) {
         }
     }
     if (name.starts_with("station")) {  // a lit campfire; "station-out": without fuel; "station-smithy"
-        const bool smithy = name.starts_with("station-smithy"), out = name == "station-out";
+        const bool shop = name == "station-shop", smithy = shop || name.starts_with("station-smithy"), out = name == "station-out";
         auto& st = s.inventory.station;
         s.inventory.remote = st.open = true;
-        st.name = smithy ? "Smithy" : "Campfire";
+        st.name = shop ? "Shipyardsman" : smithy ? "Smithy" : "Campfire";
+        st.shop = shop;
         st.usesFuel = st.canToggle = !smithy;
         st.active = !smithy && !out;
         st.fuelLeft = smithy || out ? 0.0f : 112.0f;
@@ -267,7 +268,11 @@ af::state::Snapshot MakeScenario(const std::string& name) {
             std::vector<std::tuple<const char*, int, int, int>> ing;  // need, inside, carried
         };
         std::vector<R> list;
-        if (smithy) {
+        if (shop) {
+            list = {{"Dinghy", 0, 1, false, {{"Wood", 40, 0, 212}, {"Fiber", 45, 0, 300}}},
+                    {"Raft", 0, 1, false, {{"Wood", 100, 0, 212}, {"Thatch", 60, 0, 140}}},
+                    {"Ramshackle Sloop", 0, 0, false, {{"Wood", 250, 0, 212}, {"Fiber", 225, 0, 300}, {"Hide", 60, 0, 33}}}};
+        } else if (smithy) {
             list = {{"Metal Pick", 12, 7, false, {{"Metal Ingot", 2, 6, 9}, {"Wood", 4, 3, 212}}},
                     {"Sword", 20, 1, false, {{"Metal Ingot", 14, 6, 9}, {"Wood", 2, 3, 212}, {"Hide", 4, 0, 33}}},
                     {"Cannon", 60, 0, false, {{"Metal Ingot", 240, 6, 9}, {"Wood", 80, 3, 212}}}};

@@ -243,6 +243,7 @@ struct Station {
     bool usesFuel = false;
     bool canToggle = false;   // it can be lit and put out (or switched on and off)
     bool active = false;      // it's lit
+    bool shop = false;        // paid from the player's inventory, where what's made goes too; nothing is kept inside
     float fuelLeft = 0;       // seconds the fuel inside lasts
     std::string fuelName;     // a fuel the player carries, "" if none
     ItemId fuelItem;
