@@ -1402,45 +1402,61 @@ void StationSide(const state::Station& st, ImVec2 a, ImVec2 b, float A, float S)
     const float w = b.x - a.x, bh = ImGui::GetFontSize() + 14 * S, chipH = std::round(f.label->FontSize + 11 * S);
     float y = a.y;
 
-    {  // Status
-        const float h = 66 * S, btnW = 100 * S, tx = a.x + 58 * S;
-        const bool hasFuel = st.fuelLeft > 0;
+    {  // Status, and under it what to do about the fire: light it, add fuel
+        const float textH = 66 * S, inset = 12 * S, tx = a.x + 58 * S;
+        const bool buttons = st.canToggle || st.usesFuel;
+        const float h = textH + (buttons ? bh + inset - 4 * S : 0);
+        const bool hasFuel = st.fuelLeft > 0, carries = !st.fuelName.empty();
+        const int n = std::min(5, std::max(st.fuelCarried, 1));
         dl->AddRectFilled(ImVec2(a.x, y), ImVec2(b.x, y + h), Col(Mix(kPanel, kWhite, 0.05f), 0.9f * A), 10 * S);
-        Icon(dl, st.usesFuel ? icons::kFlame : icons::kAnvil, ImVec2(a.x + 30 * S, y + h / 2), 28 * S,
+        Icon(dl, st.usesFuel ? icons::kFlame : icons::kAnvil, ImVec2(a.x + 30 * S, y + textH / 2), 28 * S,
              st.usesFuel ? Col(st.active ? kHot : kWhite, (st.active ? 1.0f : 0.5f) * A) : Col(kXp, A));
         const char* status = st.usesFuel    ? (st.active ? "Burning" : hasFuel ? "Not lit" : "No fuel")
                              : st.canToggle ? (st.active ? "On" : "Off")
                                             : (st.queue.empty() ? "Idle" : "Working");
-        char sub[64];
+        // Lit without fuel inside, it would go right out again: Light puts some in first.
+        const bool refuel = st.usesFuel && !st.active && !hasFuel;
+        char sub[96];
         if (!st.usesFuel) snprintf(sub, sizeof(sub), "Needs no fuel");
         else if (hasFuel) {
             char t[24];
             FormatDuration(t, sizeof(t), st.fuelLeft);
             snprintf(sub, sizeof(sub), "%s of fuel", t);
-        } else snprintf(sub, sizeof(sub), st.active ? "Fuel running out" : "Put some in first");
-        dl->AddText(f.text, f.text->FontSize, ImVec2(tx, y + h / 2 - f.text->FontSize), Col(kWhite, A), status);
-        dl->AddText(f.label, f.label->FontSize, ImVec2(tx, y + h / 2 + 2 * S), Col(kWhite, 0.65f * A), sub);
+        } else if (st.active) snprintf(sub, sizeof(sub), "Fuel running out");
+        else if (!carries) snprintf(sub, sizeof(sub), "You carry none either");
+        else if (st.canToggle) snprintf(sub, sizeof(sub), "Light puts in %d %s", n, st.fuelName.c_str());
+        else snprintf(sub, sizeof(sub), "Put some in first");
+        dl->AddText(f.text, f.text->FontSize, ImVec2(tx, y + textH / 2 - f.text->FontSize), Col(kWhite, A), status);
+        dl->AddText(f.label, f.label->FontSize, ImVec2(tx, y + textH / 2 + 2 * S), Col(kWhite, 0.65f * A),
+                    Shorten(f.label, sub, b.x - inset - tx).c_str());
+
+        const float space = 8 * S, full = w - 2 * inset, half = std::floor((full - space) / 2), by = y + textH - 4 * S;
+        float bx = a.x + inset;
         if (st.canToggle) {
-            ImGui::SetCursorScreenPos(ImVec2(b.x - btnW - 12 * S, y + (h - bh) / 2));
-            ImGui::BeginDisabled(!st.active && st.usesFuel && !hasFuel);
+            const float bw = st.usesFuel ? half : full;
             const char* label = st.usesFuel ? (st.active ? "Put out" : "Light") : st.active ? "Turn off" : "Turn on";
-            if (ActionButton(label, !st.active, btnW, S)) inventory::Request({inventory::Op::StationToggle, {}, -1});
+            ImGui::SetCursorScreenPos(ImVec2(bx, by));
+            ImGui::BeginDisabled(refuel && !carries);
+            if (ActionButton(label, !st.active, bw, S))
+                inventory::Request(refuel ? inventory::Action{inventory::Op::StationToggle, st.fuelItem, n}
+                                          : inventory::Action{inventory::Op::StationToggle, {}, -1});
+            ImGui::EndDisabled();
+            bx += bw + space;
+        }
+        if (st.usesFuel) {
+            char label[96];
+            if (carries) snprintf(label, sizeof(label), "Add %d %s", n, st.fuelName.c_str());
+            else snprintf(label, sizeof(label), "Add fuel");
+            const float bw = a.x + inset + full - bx;
+            ImGui::SetCursorScreenPos(ImVec2(bx, by));
+            ImGui::BeginDisabled(!carries);
+            ImGui::PushID("fuel");
+            if (ActionButton(Shorten(ImGui::GetFont(), label, bw - 16 * S).c_str(), false, bw, S))
+                inventory::Request({inventory::Op::StationPut, st.fuelItem, n});
+            ImGui::PopID();
             ImGui::EndDisabled();
         }
         y += h + 8 * S;
-    }
-    if (st.usesFuel) {
-        char label[96];
-        const int n = std::min(5, std::max(st.fuelCarried, 1));
-        if (st.fuelName.empty()) snprintf(label, sizeof(label), "No fuel on you");
-        else snprintf(label, sizeof(label), "Add %d %s", n, st.fuelName.c_str());
-        ImGui::SetCursorScreenPos(ImVec2(a.x, y));
-        ImGui::BeginDisabled(st.fuelName.empty());
-        ImGui::PushID("fuel");
-        if (ActionButton(label, false, w, S)) inventory::Request({inventory::Op::StationPut, st.fuelItem, n});
-        ImGui::PopID();
-        ImGui::EndDisabled();
-        y += bh + 8 * S;
     }
     y += 6 * S;
 

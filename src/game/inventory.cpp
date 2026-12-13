@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <climits>
 #include <format>
 #include <functional>
 #include <mutex>
@@ -1131,12 +1132,20 @@ bool ReadStation(const OpenStation& open, void* bag, void* controller, double no
         it.role = role(item);
         out.items.push_back(std::move(it));
     }
-    int best = fuelCount;  // the fuel to offer: the structure's first kind that's carried
+    // The fuel to offer, of what's carried: wood first and thatch last, else in the structure's order.
+    std::vector<int> ranks(fuelCount);
+    for (int i = 0; i < fuelCount; ++i) {
+        void* type = nullptr;
+        SafeRead(fuels.data, i * int32_t(sizeof(void*)), type);
+        const std::string name = type ? ue::ObjectName(type) : "";
+        ranks[i] = name.find("Wood") != std::string::npos ? i - 100 : name.find("Thatch") != std::string::npos ? i + 100 : i;
+    }
+    int best = INT_MAX;
     for (void* item : out.usesFuel ? ReadItemArray(bag, off.inventoryItems, 4000) : std::vector<void*>{}) {
         if (Flag(item, "bIsEngram")) continue;
         int fuel = fuelIndex(ue::ClassOf(item));
-        if (fuel < 0 || fuel >= best) continue;
-        best = fuel;
+        if (fuel < 0 || ranks[fuel] >= best) continue;
+        best = ranks[fuel];
         SafeRead(item, off.itemId, out.fuelItem);
         SafeRead(item, off.quantity, out.fuelCarried);
         out.fuelName = ue::ReadFString(item, off.name, 64);
@@ -1305,7 +1314,36 @@ void Request(const Action& action) {
     if (g_queue.size() < 64) g_queue.push_back(action);
 }
 
+// Lighting a station right after putting fuel in. The game may need a moment to notice the
+// fuel, so this tries again for a second. Only ever lights: if it's burning already, it's done.
+void* g_lighting = nullptr;  // the structure
+double g_lightUntil = 0, g_lightNext = 0;
+
+void ContinueLighting(void* controller) {
+    if (!g_lighting) return;
+    const double now = ue::WorldTime();
+    if (now < g_lightNext) return;
+    OpenStation station = FindOpenStation(OpenedInventoryWidget(controller));
+    if (station.structure != g_lighting || !CallIsViewingInventoryUI(controller)) {  // closed meanwhile
+        g_lighting = nullptr;
+        return;
+    }
+    bool ok = Flag(station.structure, "bContainerActivated") || CallMultiUse(controller, station.structure, kUseToggleActivation);
+    if (ok && Flag(station.structure, "bContainerActivated")) {
+        log::Info("station: fuel put in and lit");
+        g_lighting = nullptr;
+    } else if (!ok || now >= g_lightUntil) {
+        log::Error("inventory: the station didn't light after putting fuel in");
+        g_lighting = nullptr;
+    }
+    g_lightNext = now + 0.2;
+}
+
 void Update() {
+    if (g_lighting) {
+        if (void* controller = ue::LocalPlayerController()) ContinueLighting(controller);
+        else g_lighting = nullptr;
+    }
     std::vector<Action> queue;
     {
         std::lock_guard lock(g_mutex);
@@ -1322,7 +1360,18 @@ void Update() {
             if (!station.inventory || !CallIsViewingInventoryUI(controller)) continue;  // closed meanwhile
             bool ok = false;
             switch (a.op) {
-            case Op::StationToggle: ok = CallMultiUse(controller, station.structure, kUseToggleActivation); break;
+            case Op::StationToggle:
+                if (a.slot > 0) {
+                    ok = CallTransfer(controller, station.inventory, Pack(a.item), a.slot, true);
+                    if (!ok) break;
+                    g_lighting = station.structure;
+                    g_lightNext = 0;
+                    g_lightUntil = ue::WorldTime() + 1;
+                    ContinueLighting(controller);
+                } else if (!g_lighting) {
+                    ok = CallMultiUse(controller, station.structure, kUseToggleActivation);
+                } else ok = true;  // being lit already
+                break;
             case Op::StationPut:
             case Op::StationTake:
                 ok = a.slot > 0 && CallTransfer(controller, station.inventory, Pack(a.item), a.slot, a.op == Op::StationPut);
