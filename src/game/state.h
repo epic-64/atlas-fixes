@@ -80,6 +80,7 @@ struct CraftJob {
     std::string name;
     int count = 0;
     bool repair = false;  // repairing the item `id`, not making one
+    bool running = false;  // being made now, not waiting; a campfire cooks several things at once
     float progress = 0;  // 0..1, of the one being made
 };
 
@@ -128,6 +129,10 @@ enum class Repair : int {
     Queued,   // being repaired, or waiting for it
 };
 
+// What an item is to the open crafting station. Fuel that's also an ingredient counts as fuel,
+// and a product that goes into another recipe there as an ingredient.
+enum class StationRole : int { Fuel, Ingredient, Product, Other, Count };
+
 // An item in the player's own inventory (or worn), for the inventory screen.
 struct InventoryItem {
     ItemId id;
@@ -157,7 +162,7 @@ struct InventoryItem {
     bool blueprint = false;
     Repair repair = Repair::No;
     std::vector<Ingredient> repairNeeds;  // for a full repair; only when Ready or Missing
-    bool finished = false;  // in a station: neither its fuel nor an ingredient there
+    StationRole role = StationRole::Other;  // only while a station is open
 };
 
 // A recipe the player has learned (an engram in their inventory), for the crafting tab.

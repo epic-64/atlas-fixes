@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <atomic>
 #include <format>
+#include <functional>
 #include <mutex>
 #include <unordered_map>
 #include <vector>
@@ -37,7 +38,7 @@ struct {
     // Crafting stations: the opened screen's remote panel, and the structure
     int32_t remotePanel = -1, panelInventory = -1, panelTrading = -1;
     int32_t structureName = -1, boxName = -1, fuelTypes = -1, fuelIntervals = -1, fuelPerInterval = -1;
-    int32_t fuelMultiplier = -1, fuelTimeCache = -1, stationEngram = -1, itemEngram = -1, playerState = -1;
+    int32_t fuelMultiplier = -1, fuelGives = -1, fuelTimeCache = -1, stationEngram = -1, itemEngram = -1, playerState = -1;
     int32_t uiStatsPanel = -1, playerStatsPanel = -1, statWidgets = -1, widgetVisibility = -1;
 } off;
 
@@ -400,6 +401,13 @@ bool Flag(const void* item, const char* property) {
     return ue::ReadBoolProperty(item, property, v) && v;
 }
 
+// A recipe, not an item: learned ones, blueprints, and what a station makes by itself.
+bool IsRecipe(const void* item) { return Flag(item, "bIsBlueprint") || Flag(item, "bIsEngram"); }
+
+// A recipe a station makes by itself. The flag alone isn't enough: what comes out is an item
+// of the recipe's own class, and has it too.
+bool IsAutomaticRecipe(const void* item) { return Flag(item, "bAutoCraftBlueprint") && IsRecipe(item); }
+
 void* OwnInventory() {
     void* inventory = nullptr;
     SafeRead(ue::LocalPawn(), off.inventory, inventory);
@@ -590,6 +598,7 @@ bool Init() {
     off.fuelIntervals = pdb::Offset("APrimalStructureItemContainer", "FuelItemsConsumeInterval");
     off.fuelPerInterval = pdb::Offset("APrimalStructureItemContainer", "FuelConsumptionAmountAtEachInterval");
     off.fuelMultiplier = pdb::Offset("APrimalStructureItemContainer", "FuelConsumptionIntervalsMultiplier");
+    off.fuelGives = pdb::Offset("APrimalStructureItemContainer", "FuelItemsConsumedGiveItems");
     off.fuelTimeCache = pdb::Offset("APrimalStructureItemContainer", "CurrentFuelTimeCache");
     off.stationEngram = pdb::Offset("APrimalStructureItemContainer", "EngramRequirementClassOverride");
     off.itemEngram = pdb::Offset("UPrimalItem", "EngramRequirementItemClassOverride");
@@ -735,10 +744,11 @@ void ReadCraftQueue(void* inventory, void* controller, std::vector<state::CraftJ
         if (job.repair) seen += "(repair)";
         if (count == 0 && !job.repair) continue;
         job.count = job.repair ? 1 : count;
+        job.running = true;
         if (fnGetItemIcon) job.icon = CallGetItemIcon(item, controller);
         if (!job.icon) SafeRead(item, off.itemIcon, job.icon);
         job.name = ue::ReadFString(item, off.name, 64);
-        if (ItemFloatFn percent = job.repair ? fnRepairingPercent : fnCraftingPercent; queue.empty() && percent) {
+        if (ItemFloatFn percent = job.repair ? fnRepairingPercent : fnCraftingPercent; percent) {
             float p = CallItemFloat(percent, item);
             job.progress = std::clamp(p > 1.0f ? p / 100.0f : p, 0.0f, 1.0f);
         }
@@ -804,7 +814,7 @@ struct StationContext {
 // (UPrimalInventoryComponent::GetDataListEntries): the player has learned it. What the
 // station makes by itself, and blueprints put inside, always show.
 bool StationRecipeKnown(void* item, void* structure, void* controller) {
-    if (!Flag(item, "bIsEngram") || Flag(item, "bAutoCraftBlueprint")) return true;
+    if (!Flag(item, "bIsEngram") || IsAutomaticRecipe(item)) return true;
     void *cls = nullptr, *state = nullptr;
     if (!SafeRead(structure, off.stationEngram, cls) || !cls) SafeRead(item, off.itemEngram, cls);
     if (!cls) cls = ue::ClassOf(item);
@@ -828,7 +838,7 @@ void ReadCrafting(void* inventory, void* controller, RecipeCache& rc, const Stat
     std::vector<std::pair<void*, int>> stock;  // class, quantity
     uint64_t newEngramSig = 0xCBF29CE484222325ull, newStockSig = 0xCBF29CE484222325ull;
     for (void* item : ReadItemArray(inventory, off.inventoryItems, 4000)) {
-        const bool engram = Flag(item, "bIsEngram"), automatic = station && Flag(item, "bAutoCraftBlueprint");
+        const bool engram = Flag(item, "bIsEngram"), automatic = station && IsAutomaticRecipe(item);
         if (engram || automatic || (station && Flag(item, "bIsBlueprint"))) {
             if (!automatic && Flag(item, "bHideFromInventoryDisplay")) continue;
             engrams.push_back(item);
@@ -877,7 +887,7 @@ void ReadCrafting(void* inventory, void* controller, RecipeCache& rc, const Stat
             uint8_t type = 0;
             if (SafeRead(item, off.itemType, type) && type < uint8_t(state::ItemType::Count)) r.type = state::ItemType(type);
             if (fnTimeToCraft) r.craftTime = CallItemFloat(fnTimeToCraft, item);
-            r.automatic = station && Flag(item, "bAutoCraftBlueprint");
+            r.automatic = station && IsAutomaticRecipe(item);
             ue::TArray<CraftRequirement> reqs{};
             if (SafeRead(item, off.craftRequirements, reqs) && reqs.num > 0 && reqs.num < 32) {
                 for (int i = 0; i < reqs.num; ++i) {
@@ -1039,10 +1049,16 @@ void* OpenedInventoryWidget(void* controller) {
 }
 
 // Reads the station; false if it isn't one (a chest: no fuel and nothing to make).
-bool ReadStation(const OpenStation& open, void* bag, void* controller, double now, state::Station& out) {
+bool ReadStation(const OpenStation& open, void* bag, void* controller, double now, state::Station& out,
+                 std::function<state::StationRole(void*)>* roleOf = nullptr) {
     static RecipeCache cache;
+    static std::unordered_map<void*, state::StationRole> roles;  // by item class, for this station's recipes
+    static double rolesFor = -1;
     static const void* cachedFor = nullptr;
-    if (cachedFor != open.inventory) cache = {};
+    if (cachedFor != open.inventory) {
+        cache = {};
+        roles.clear();
+    }
     out.key = cachedFor = open.inventory;
     ue::TArray<void*> fuels{};
     ue::TArray<float> intervals{};
@@ -1071,15 +1087,40 @@ bool ReadStation(const OpenStation& open, void* bag, void* controller, double no
     SafeRead(open.structure, off.fuelMultiplier, multiplier);
     SafeRead(open.structure, off.fuelPerInterval, perInterval);
     if (out.active && SafeRead(open.structure, off.fuelTimeCache, burning) && burning > 0 && burning < 1e6) out.fuelLeft = float(burning);
-    auto fuelIndex = [&](void* cls) {
+    auto fuelIndex = [=](void* cls) {
         for (int i = 0; i < fuelCount; ++i) {
             void* type = nullptr;
             if (SafeRead(fuels.data, i * int32_t(sizeof(void*)), type) && type && ue::IsChildOf(cls, type)) return i;
         }
         return -1;
     };
+    // Remembered per class until the recipes are read again: with a smithy's many recipes,
+    // working it out for every carried item every tick would add up.
+    if (rolesFor != cache.lastFull) roles.clear();
+    rolesFor = cache.lastFull;
+    ue::TArray<void*> byproducts{};  // what burning its fuel leaves, e.g. charcoal
+    SafeRead(open.structure, off.fuelGives, byproducts);
+    auto role = [=](void* item) {
+        void* cls = ue::ClassOf(item);
+        if (Flag(item, "bIsBlueprint")) return state::StationRole::Other;
+        if (auto it = roles.find(cls); it != roles.end()) return it->second;
+        bool ingredient = false, product = false;
+        for (const CachedRecipe& c : cache.recipes) {
+            product |= ue::ClassOf(c.item) == cls;  // a recipe is an item of the class it makes
+            for (auto& [type, exact] : c.ingredientTypes) ingredient |= exact ? cls == type : ue::IsChildOf(cls, type);
+        }
+        for (int i = 0; i < std::clamp(byproducts.num, 0, 32); ++i) {
+            void* type = nullptr;
+            product |= SafeRead(byproducts.data, i * int32_t(sizeof(void*)), type) && type && cls == type;
+        }
+        return roles[cls] = fuelIndex(cls) >= 0 ? state::StationRole::Fuel
+                            : ingredient        ? state::StationRole::Ingredient
+                            : product           ? state::StationRole::Product
+                                                : state::StationRole::Other;
+    };
+    if (roleOf) *roleOf = role;
     for (void* item : ReadItemArray(open.inventory, off.inventoryItems, 4000)) {
-        if (Flag(item, "bAutoCraftBlueprint")) continue;
+        if (IsAutomaticRecipe(item)) continue;
         state::InventoryItem it;
         if (!ReadItem(item, controller, now, it)) continue;
         void* cls = ue::ClassOf(item);
@@ -1087,10 +1128,7 @@ bool ReadStation(const OpenStation& open, void* bag, void* controller, double no
         float interval = 0;
         if (fuel >= 0 && fuel < intervals.num && SafeRead(intervals.data, fuel * int32_t(sizeof(float)), interval))
             out.fuelLeft += float(std::max(it.quantity, 1)) / std::max(perInterval, 1.0f) * interval * multiplier;
-        bool ingredient = it.blueprint;
-        for (const CachedRecipe& c : cache.recipes)
-            for (auto& [type, exact] : c.ingredientTypes) ingredient |= exact ? cls == type : ue::IsChildOf(cls, type);
-        it.finished = fuel < 0 && !ingredient;
+        it.role = role(item);
         out.items.push_back(std::move(it));
     }
     int best = fuelCount;  // the fuel to offer: the structure's first kind that's carried
@@ -1125,7 +1163,7 @@ bool StationCraft(const OpenStation& station, void* bag, void* controller, state
         if (SafeRead(item, off.itemId, other) && other == id) recipe = item;
     }
     if (!recipe) return false;
-    const bool automatic = Flag(recipe, "bAutoCraftBlueprint");
+    const bool automatic = IsAutomaticRecipe(recipe);
     struct Stack {
         state::ItemId id;
         void* cls;
@@ -1135,7 +1173,7 @@ bool StationCraft(const OpenStation& station, void* bag, void* controller, state
         std::vector<Stack> out;
         for (void* item : ReadItemArray(inventory, off.inventoryItems, 4000)) {
             Stack s{{}, ue::ClassOf(item), 0};
-            if (Flag(item, "bIsEngram") || Flag(item, "bIsBlueprint") || Flag(item, "bAutoCraftBlueprint")) continue;
+            if (IsRecipe(item)) continue;
             if (!SafeRead(item, off.itemId, s.id) || !SafeRead(item, off.quantity, s.quantity)) continue;
             s.quantity = std::max(s.quantity, 1);
             out.push_back(s);
@@ -1190,9 +1228,10 @@ void Read(state::Inventory& out) {
     out.remote = Flag(widget, "bHasRemoteInventory");
     void* inventory = OwnInventory();
     double now = ue::WorldTime();
+    std::function<state::StationRole(void*)> roleOf;
     if (out.remote) {
         OpenStation station = FindOpenStation(widget);
-        if (!station.inventory || !inventory || !ReadStation(station, inventory, controller, now, out.station)) {
+        if (!station.inventory || !inventory || !ReadStation(station, inventory, controller, now, out.station, &roleOf)) {
             out.station = {};
             return;  // a chest, creature...: the game's screen handles that one
         }
@@ -1240,6 +1279,7 @@ void Read(state::Inventory& out) {
             it.equipped = equipped;
             it.inHand = item == held;
             it.hotbarSlot = slotOf(item);
+            if (roleOf && !equipped) it.role = roleOf(item);
             ReadRepair(item, stock, it);
             for (const state::CraftJob& job : out.craftQueue)
                 if (job.repair && job.id == it.id) it.repair = state::Repair::Queued;
@@ -1290,7 +1330,7 @@ void Update() {
                 state::Station now;
                 ok = ReadStation(station, inventory, controller, ue::WorldTime(), now);
                 for (const state::InventoryItem& it : now.items)
-                    if (ok && it.finished) ok = CallTransfer(controller, station.inventory, Pack(it.id), std::max(it.quantity, 1), false);
+                    if (ok && it.role == state::StationRole::Product) ok = CallTransfer(controller, station.inventory, Pack(it.id), std::max(it.quantity, 1), false);
                 break;
             }
             case Op::StationCraft: ok = StationCraft(station, inventory, controller, a.item, std::clamp(a.slot, 1, 100)); break;

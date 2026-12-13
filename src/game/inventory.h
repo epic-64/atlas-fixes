@@ -47,7 +47,7 @@ enum class Op {
     StationToggle,      // light it or put it out
     StationPut,         // move `slot` of carried stack `item` into it
     StationTake,        // move `slot` of its stack `item` to the player
-    StationTakeAll,     // take everything that's finished
+    StationTakeAll,     // take all its products
     StationCraft,       // make its recipe `item`, `slot` times, putting in what's missing first
     StationClearQueue,  // cancel everything in its craft queue
 };

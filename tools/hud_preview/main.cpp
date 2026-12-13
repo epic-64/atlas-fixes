@@ -136,7 +136,7 @@ af::state::Snapshot MakeScenario(const std::string& name) {
             for (auto [n, need, have] : r.ing) rec.ingredients.push_back({nullptr, n, need, have});
             inv.recipes.push_back(rec);
         }
-        inv.craftQueue.push_back({{500, 7}, nullptr, "Wooden Club", 2, false, 0.62f});
+        inv.craftQueue.push_back({{500, 7}, nullptr, "Wooden Club", 2, false, true, 0.62f});
         inv.craftQueue.push_back({{506, 7}, nullptr, "Bandage", 3});
         inv.craftQueue.push_back({{4, 7}, nullptr, "Bow", 1, true});
         inv.open = inv.ours = true;
@@ -266,8 +266,8 @@ af::state::Snapshot MakeScenario(const std::string& name) {
             for (int i = 0; i < 14; ++i) list.push_back({"Smithy recipe with a long name", 8, i % 3, false, {{"Metal Ingot", 3, 6, 9}}});
         } else {
             list = {{"Cooked Meat", 20, 5, true, {{"Raw Meat", 1, 4, 5}}},
-                    {"Cooked Fish", 15, 0, true, {{"Raw Fish", 1, 0, 0}}},
-                    {"Charcoal", 30, 53, false, {{"Wood", 4, 3, 212}}}};
+                    {"Cooked Fish", 15, 0, true, {{"Raw Fish", 1, 3, 0}}},
+                    {"Cooked Prime Meat", 30, 2, true, {{"Prime Meat", 1, 0, 2}}}};
         }
         uint32_t id = 900;
         for (const R& r : list) {
@@ -280,19 +280,26 @@ af::state::Snapshot MakeScenario(const std::string& name) {
             for (auto [n, need, have, carried] : r.ing) rec.ingredients.push_back({nullptr, n, need, have, carried});
             st.recipes.push_back(rec);
         }
-        struct I { const char* name; int qty; bool finished; };
-        for (I i : {I{"Wood", out ? 0 : 3, false}, I{smithy ? "Metal Ingot" : "Raw Meat", smithy ? 6 : 4, false},
-                    I{smithy ? "Nails" : "Cooked Meat", 2, true}}) {
+        using Role = af::state::StationRole;
+        for (auto& it : s.inventory.items)
+            it.role = it.name == "Wood" && !smithy ? Role::Fuel
+                      : it.name == "Raw Meat" || (smithy && (it.name == "Wood" || it.name == "Metal Ingot" || it.name == "Hide")) ? Role::Ingredient
+                      : it.name == (smithy ? "Sword" : "Cooked Meat") ? Role::Product : Role::Other;
+        struct I { const char* name; int qty; Role role; };
+        for (I i : {I{"Wood", out ? 0 : 3, smithy ? Role::Ingredient : Role::Fuel},
+                    I{smithy ? "Metal Ingot" : "Raw Meat", smithy ? 6 : 4, Role::Ingredient},
+                    I{smithy ? "Nails" : "Cooked Meat", 2, Role::Product}}) {
             if (i.qty == 0) continue;
             af::state::InventoryItem it;
             it.id = {id++, 7};
             it.name = i.name;
             it.quantity = i.qty;
             it.maxQuantity = 100;
-            it.finished = i.finished;
+            it.role = i.role;
             st.items.push_back(it);
         }
-        if (!out) st.queue.push_back({{900, 7}, nullptr, list[0].name, 2, false, 0.4f});
+        if (!out) st.queue.push_back({{900, 7}, nullptr, list[0].name, smithy ? 2 : 1, false, true, 0.4f});
+        if (!out && !smithy) st.queue.push_back({{901, 7}, nullptr, list[1].name, 1, false, true, 0.7f});
         if (smithy) st.queue.push_back({{901, 7}, nullptr, "Sword", 1});
     }
     // Health, Stamina, Torpidity, Oxygen, Food, Water, Temperature, Weight
@@ -333,9 +340,9 @@ af::state::Snapshot MakeScenario(const std::string& name) {
         for (int i = 0; i < 8; ++i) p.current[i] = v[i];
         if (name == "repair-hud") {
             set(SS::Cold);
-            p.craftQueue.push_back({{4, 7}, nullptr, "Bow", 1, true, 0.35f});
+            p.craftQueue.push_back({{4, 7}, nullptr, "Bow", 1, true, true, 0.35f});
         } else {
-            p.craftQueue.push_back({{500, 7}, nullptr, "Wooden Club", 2, false, 0.62f});
+            p.craftQueue.push_back({{500, 7}, nullptr, "Wooden Club", 2, false, true, 0.62f});
             p.craftQueue.push_back({{506, 7}, nullptr, "Bandage", 3});
         }
     } else if (name == "calm") {  // nothing to report: full bars, needs fine, no statuses

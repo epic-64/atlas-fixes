@@ -1329,16 +1329,20 @@ void StationSide(const state::Inventory& inv, ImVec2 a, ImVec2 b, float A, float
     }
     y += 6 * S;
 
-    // The queue, from the bottom up: the first few jobs.
+    // The queue, from the bottom up: the first few jobs. A station that makes everything by
+    // itself (a campfire) has none: it works on each recipe at the same time.
+    const bool automatic = !st.recipes.empty() && std::all_of(st.recipes.begin(), st.recipes.end(), [](const Recipe& r) { return r.automatic; });
     const size_t jobs = std::min<size_t>(st.queue.size(), 3);
     const float jobH = 54 * S, jobStep = jobH + 6 * S;
     const float qTop = b.y - std::max<size_t>(jobs, 1) * jobStep + 6 * S, headY = qTop - chipH - 8 * S;
-    char head[48] = "Queue";
-    if (st.queue.size() > jobs) snprintf(head, sizeof(head), "Queue, %d more", int(st.queue.size() - jobs));
+    const char* title = automatic ? "In progress" : "Queue";
+    char head[48];
+    if (st.queue.size() > jobs) snprintf(head, sizeof(head), "%s, %d more", title, int(st.queue.size() - jobs));
+    else snprintf(head, sizeof(head), "%s", title);
     dl->AddText(f.label, f.label->FontSize, ImVec2(a.x, CentredTextY(f.label, headY + chipH / 2)), Col(kWhite, 0.65f * A), head);
     if (st.queue.empty()) {
-        dl->AddText(f.label, f.label->FontSize, ImVec2(a.x, qTop), Col(kWhite, 0.58f * A), "Nothing queued");
-    } else {
+        dl->AddText(f.label, f.label->FontSize, ImVec2(a.x, qTop), Col(kWhite, 0.58f * A), automatic ? "Nothing right now" : "Nothing queued");
+    } else if (!automatic) {
         ImGui::PushFont(f.label);
         ImGui::SetCursorScreenPos(ImVec2(b.x - ChipWidth("Cancel all"), headY));
         if (Chip("Cancel all", false, S)) inventory::Request({inventory::Op::StationClearQueue, {}, -1});
@@ -1352,14 +1356,20 @@ void StationSide(const state::Inventory& inv, ImVec2 a, ImVec2 b, float A, float
         GameIcon(dl, job.icon, job.name, ImVec2(ja.x + 8 * S, cy - ic / 2), ImVec2(ja.x + 8 * S + ic, cy + ic / 2), Col(kWhite, A), A);
         char t[24] = "";
         const Recipe* recipe = FindRecipe(st.recipes, job.id);
-        if (i > 0) snprintf(t, sizeof(t), "waiting");
+        int count = job.count;
+        if (recipe && recipe->automatic && !recipe->ingredients.empty()) {  // how many the ingredients inside are good for
+            int left = 1 << 20;
+            for (const state::Ingredient& ing : recipe->ingredients) left = std::min(left, ing.have / std::max(ing.need, 1));
+            count = std::max(count, left);
+        }
+        if (!job.running) snprintf(t, sizeof(t), "waiting");
         else if (recipe && recipe->craftTime > 0) FormatDuration(t, sizeof(t), recipe->craftTime * (1 - job.progress));
-        const float tw = TextWidth(f.label, t), ty = i == 0 ? ja.y + 20 * S : cy;
-        const std::string name = job.name + (job.repair ? " (repair)" : " \xC3\x97" + std::to_string(job.count));
+        const float tw = TextWidth(f.label, t), ty = job.running ? ja.y + 20 * S : cy;
+        const std::string name = job.name + (job.repair ? " (repair)" : " \xC3\x97" + std::to_string(count));
         dl->AddText(f.text, f.text->FontSize, ImVec2(tx, CentredTextY(f.text, ty)), Col(kWhite, 0.95f * A),
                     Shorten(f.text, name, r - tw - 10 * S - tx).c_str());
         dl->AddText(f.label, f.label->FontSize, ImVec2(r - tw, CentredTextY(f.label, ty)), Col(kWhite, 0.65f * A), t);
-        if (i > 0) continue;
+        if (!job.running) continue;
         const float py = jb.y - 14 * S, ph = 4 * S;
         dl->AddRectFilled(ImVec2(tx, py), ImVec2(r, py + ph), Col({0, 0, 0}, 0.6f * A), ph / 2);
         if (job.progress > 0.01f)
@@ -1375,9 +1385,9 @@ void StationSide(const state::Inventory& inv, ImVec2 a, ImVec2 b, float A, float
     if (Chip("Inside", !wasBag, S)) g.stationBag = false;
     ImGui::SameLine(0, 6 * S);
     if (Chip("You", wasBag, S)) g.stationBag = true;
-    if (!wasBag && std::any_of(st.items.begin(), st.items.end(), [](const InventoryItem& it) { return it.finished; })) {
-        ImGui::SetCursorScreenPos(ImVec2(b.x - ChipWidth("Take finished"), y));
-        if (Chip("Take finished", false, S)) inventory::Request({inventory::Op::StationTakeAll, {}, -1});
+    if (!wasBag && std::any_of(st.items.begin(), st.items.end(), [](const InventoryItem& it) { return it.role == state::StationRole::Product; })) {
+        ImGui::SetCursorScreenPos(ImVec2(b.x - ChipWidth("Take products"), y));
+        if (Chip("Take products", false, S)) inventory::Request({inventory::Op::StationTakeAll, {}, -1});
     }
     ImGui::PopFont();
     y += chipH + 10 * S;
@@ -1393,25 +1403,39 @@ void StationSide(const state::Inventory& inv, ImVec2 a, ImVec2 b, float A, float
     ImGui::BeginChild(wasBag ? "##sbag" : "##sinside", ImVec2(w, gridH), ImGuiChildFlags_None, ImGuiWindowFlags_NoBackground);
     ImDrawList* gdl = ImGui::GetWindowDrawList();
     const ImVec2 o = ImGui::GetCursorScreenPos();
-    // Empty slots fill the visible rows, so it reads as a container.
-    const int visible = std::max(1, int((gridH + gap) / (c + gap))) * cols;
-    const int slots = std::max(int(items.size()), most > 0 ? std::min(visible, most) : visible);
-    for (int i = 0; i < slots; ++i) {
-        ImVec2 sa(o.x + (i % cols) * (c + gap), o.y + (i / cols) * (c + gap)), sb(sa.x + c, sa.y + c);
-        if (i >= int(items.size())) {
-            EmptySlot(gdl, sa, sb, nullptr, false, A, S);
-            continue;
+    // By what they are to the station. Inside, the sections stay put: a row of empty slots
+    // where there's nothing. Of the player's items, only the ones that are there.
+    constexpr const char* kRoleNames[] = {"Fuel", "Ingredients", "Products", "Other"};
+    float gy = o.y;
+    for (int role = 0; role < int(state::StationRole::Count); ++role) {
+        std::vector<const InventoryItem*> list;
+        for (const InventoryItem& it : items)
+            if (int(it.role) == role) list.push_back(&it);
+        if (wasBag) std::reverse(list.begin(), list.end());  // newest first, as on the inventory screen
+        const bool fixed = !wasBag && state::StationRole(role) != state::StationRole::Other &&
+                           (st.usesFuel || state::StationRole(role) != state::StationRole::Fuel);
+        if (list.empty() && !fixed) continue;
+        if (gy > o.y) gy += 8 * S;
+        SectionLabel(gdl, ImVec2(o.x, gy), kRoleNames[role], A);
+        gy += f.label->FontSize + 6 * S;
+        const int rows = std::max(1, (int(list.size()) + cols - 1) / cols);
+        for (int i = 0; i < rows * cols; ++i) {
+            ImVec2 sa(o.x + (i % cols) * (c + gap), gy + (i / cols) * (c + gap)), sb(sa.x + c, sa.y + c);
+            if (i >= int(list.size())) {
+                if (!wasBag) EmptySlot(gdl, sa, sb, nullptr, false, A, S);
+                continue;
+            }
+            ImGui::PushID(int(list[i]->id.id1));
+            ImGui::PushID(int(list[i]->id.id2));
+            TransferSlot(gdl, sa, sb, *list[i], wasBag, A, S);
+            ImGui::PopID();
+            ImGui::PopID();
         }
-        // The player's own newest first, as on the inventory screen.
-        const InventoryItem& it = wasBag ? items[items.size() - 1 - i] : items[i];
-        ImGui::PushID(int(it.id.id1));
-        ImGui::PushID(int(it.id.id2));
-        TransferSlot(gdl, sa, sb, it, wasBag, A, S);
-        ImGui::PopID();
-        ImGui::PopID();
+        gy += rows * (c + gap);
     }
+    if (gy == o.y) SectionLabel(gdl, o, "Nothing carried", A);
     ImGui::SetCursorScreenPos(o);
-    ImGui::Dummy(ImVec2(gridW, std::max(1.0f, float((slots + cols - 1) / cols) * (c + gap) - gap)));
+    ImGui::Dummy(ImVec2(gridW, std::max(1.0f, gy - gap - o.y)));
     ImGui::EndChild();
     ImGui::PopStyleColor(2);
     ImGui::PopStyleVar(2);
