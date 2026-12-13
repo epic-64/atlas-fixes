@@ -7,6 +7,7 @@
 #include <unordered_map>
 
 #include "core/config.h"
+#include "core/hooks.h"
 #include "core/log.h"
 #include "core/pdb.h"
 #include "game/inventory.h"
@@ -179,6 +180,32 @@ void UpdateTutorialHint(void* hud, bool hide) {
     }
 }
 
+// The box a ship shows when you look at it (name, weight, level, XP, planks, crew): the ship's
+// own page has all of it. It's an overlay tooltip that APrimalDinoCharacter::DrawHUD asks for
+// every frame, and that fades by itself once nobody asks. Creatures keep theirs, and so does
+// the spyglass, which uses another tooltip class.
+//
+// The arguments we don't read are passed on as they came: `padding` is an FVector2D by value,
+// 8 bytes in one slot either way.
+using ShowOverlayTooltipFn = void(__fastcall*)(void* overlay, void* controller, void* object, void* tooltipClass, uint64_t padding,
+                                               int alignX, int alignY, const void* scale, const void* offset, bool project,
+                                               const void* worldPosition, const void* screenOffset, int priority);
+ShowOverlayTooltipFn origShowOverlayTooltip = nullptr;
+
+void __fastcall ShowOverlayTooltipDetour(void* overlay, void* controller, void* object, void* tooltipClass, uint64_t padding, int alignX,
+                                         int alignY, const void* scale, const void* offset, bool project, const void* worldPosition,
+                                         const void* screenOffset, int priority) {
+    if (object && tooltipClass && config::UiEnabled() && config::GetBool("text:hideShipInfo", true) && ue::IsA(object, "PrimalRaft") &&
+        ue::IsA(ue::DefaultObject(tooltipClass), "PrimalDinoToolTipWidget")) {
+        static bool logged = false;
+        if (!logged) log::Info("vanilla_hud: ship info box hidden ({})", ue::ClassName(object));
+        logged = true;
+        return;
+    }
+    origShowOverlayTooltip(overlay, controller, object, tooltipClass, padding, alignX, alignY, scale, offset, project, worldPosition,
+                           screenOffset, priority);
+}
+
 void LogTree(const std::vector<Node>& nodes) {
     log::Info("HUD widget tree ({} widgets):", nodes.size());
     for (const Node& n : nodes)
@@ -212,6 +239,11 @@ bool Init() {
         if (config::GetBool(key, false)) g_hiddenPaths.insert(key.substr(std::char_traits<char>::length(kConfigPrefix)));
     if (!ok) log::Error("vanilla_hud: required symbols missing");
     return ok;
+}
+
+bool InstallHooks() {
+    uintptr_t show = pdb::Address("UUI_HudOverlay::ShowOverlayTooltip", 12);
+    return show && hooks::Install("UUI_HudOverlay::ShowOverlayTooltip", show, &ShowOverlayTooltipDetour, &origShowOverlayTooltip);
 }
 
 void Update() {

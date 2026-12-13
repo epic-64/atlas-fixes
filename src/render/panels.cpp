@@ -120,6 +120,8 @@ void TextTab() {
     bool structureInfo = config::GetBool("text:hideStructureInfo", true);
     if (ImGui::Checkbox("Hide structure info (name, slots, health, pickup timer)", &structureInfo))
         config::SetBool("text:hideStructureInfo", structureInfo);
+    bool shipInfo = config::GetBool("text:hideShipInfo", true);
+    if (ImGui::Checkbox("Hide the ship info box (weight, level, planks, crew)", &shipInfo)) config::SetBool("text:hideShipInfo", shipInfo);
     canvas_text::Frame frame = canvas_text::Latest();
     ImGui::TextDisabled("canvas %.0fx%.0f, %d lines", frame.canvasW, frame.canvasH, int(frame.lines.size()));
     if (ImGui::BeginTable("text", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable | ImGuiTableFlags_ScrollY,

@@ -22,6 +22,7 @@ struct Node {
 };
 
 bool Init();    // resolve offsets, load choices from config
+bool InstallHooks();  // after hooks::Init()
 void Update();  // game thread, every tick
 
 // For the inspector (render thread). The tree is only collected while someone asks for it.
