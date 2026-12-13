@@ -9,6 +9,7 @@
 #include <functional>
 #include <mutex>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "core/config.h"
@@ -40,6 +41,7 @@ struct {
     int32_t remotePanel = -1, panelInventory = -1, panelTrading = -1;
     int32_t structureName = -1, boxName = -1, fuelTypes = -1, fuelIntervals = -1, fuelPerInterval = -1;
     int32_t fuelMultiplier = -1, fuelGives = -1, fuelTimeCache = -1, stationEngram = -1, itemEngram = -1, playerState = -1;
+    int32_t placedFrom = -1;  // APrimalStructure::ConsumesPrimalItem
     int32_t uiStatsPanel = -1, playerStatsPanel = -1, statWidgets = -1, widgetVisibility = -1;
 } off;
 
@@ -107,6 +109,10 @@ HasEngramFn fnHasEngram = nullptr;
 MultiUseFn fnMultiUse = nullptr;
 TransferToFn fnTransferTo = nullptr;
 TransferFromFn fnTransferFrom = nullptr;
+// UPrimalInventoryComponent::RemoteInventoryAllowAddItems(controller, item, int* amount,
+// requested by the player, as fuel): what the server asks before it puts an item in.
+using AllowAddFn = bool(__fastcall*)(void* inventory, void* controller, void* item, int* amount, bool byPlayer, bool equip);
+AllowAddFn fnAllowAdd = nullptr;
 constexpr int kUseToggleActivation = 0x258;  // APrimalStructureItemContainer::TryMultiUse
 
 EquipPawnItemFn fnEquipPawnItem = nullptr;
@@ -340,6 +346,15 @@ bool CallTransfer(void* controller, void* remote, uint64_t id, int amount, bool 
     }
 }
 
+// Whether the open container would take the item. Unknown counts as yes: the server decides anyway.
+bool CallAllowAdd(void* container, void* controller, void* item, int amount) {
+    __try {
+        return !fnAllowAdd || fnAllowAdd(container, controller, item, &amount, true, false);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return true;
+    }
+}
+
 bool CallEquip(void* controller, uint64_t id) {
     __try {
         fnEquipPawnItem(controller, id);
@@ -458,6 +473,7 @@ bool ReadItem(void* item, void* controller, double now, state::InventoryItem& it
     it.canUse = Flag(item, "bAllowUseInInventory");
     it.canSlot = Flag(item, "bCanSlot");
     it.blueprint = Flag(item, "bIsBlueprint");
+    it.cls = ue::ClassOf(item);
 
     float spoilTime = 0;
     double next = 0;
@@ -604,6 +620,8 @@ bool Init() {
     off.stationEngram = pdb::Offset("APrimalStructureItemContainer", "EngramRequirementClassOverride");
     off.itemEngram = pdb::Offset("UPrimalItem", "EngramRequirementItemClassOverride");
     off.playerState = pdb::Offset("AController", "PlayerState");
+    off.placedFrom = pdb::Offset("APrimalStructure", "ConsumesPrimalItem");
+    fnAllowAdd = reinterpret_cast<AllowAddFn>(pdb::Address("UPrimalInventoryComponent::RemoteInventoryAllowAddItems", 5));
     fnGetOwner = reinterpret_cast<GetOwnerFn>(pdb::Address("UActorComponent::GetOwner", 0));
     fnHasEngram = reinterpret_cast<HasEngramFn>(pdb::Address("AShooterPlayerState::HasEngram", 1));
     fnMultiUse = reinterpret_cast<MultiUseFn>(pdb::Address("AShooterPlayerController::ServerMultiUse", 2));
@@ -1163,6 +1181,51 @@ bool ReadStation(const OpenStation& open, void* bag, void* controller, double no
     return true;
 }
 
+void ReadStorage(const OpenStation& open, void* controller, double now, state::Storage& out) {
+    out.key = open.inventory;
+    out.name = ue::ReadFString(open.structure, off.boxName, 64);
+    if (out.name.empty()) out.name = ue::ReadFString(open.structure, off.structureName, 64);
+    if (out.name.empty()) out.name = "Storage";
+    void* item = nullptr;
+    if (SafeRead(open.structure, off.placedFrom, item) && item) out.icon = InfoOf(item).icon;
+    SafeRead(open.inventory, off.maxItems, out.maxItems);
+    for (void* inside : ReadItemArray(open.inventory, off.inventoryItems, 4000)) {
+        state::InventoryItem it;
+        if (ReadItem(inside, controller, now, it)) out.items.push_back(std::move(it));
+    }
+    static const void* logged = nullptr;
+    if (logged != open.inventory) {  // once per opened box, to check this against the game
+        logged = open.inventory;
+        log::Info("storage {} \"{}\": {} items, {} slots", ue::ClassName(open.structure), out.name, out.items.size(), out.maxItems);
+    }
+}
+
+// Which carried items the open box takes: there are boxes for some kinds only, and full ones
+// only top up stacks. Asked again when either side changes, and every second besides.
+void ReadAccepted(const OpenStation& open, void* bag, void* controller, double now, const state::Storage& box,
+                  std::vector<state::InventoryItem>& items) {
+    static std::unordered_map<uint64_t, bool> accepted;  // by item ID
+    static uint64_t signature = 0;
+    static double asked = -1;
+    uint64_t sig = Mix64(0xCBF29CE484222325ull, uint64_t(uintptr_t(open.inventory)));
+    for (const auto* list : {&box.items, &std::as_const(items)})
+        for (const state::InventoryItem& it : *list) sig = Mix64(Mix64(sig, Pack(it.id)), uint64_t(uint32_t(it.quantity)));
+    if (sig != signature || now < asked || now - asked > 1) {
+        signature = sig;
+        asked = now;
+        accepted.clear();
+        for (void* item : ReadItemArray(bag, off.inventoryItems, 4000)) {
+            state::ItemId id;
+            int quantity = 1;
+            if (Flag(item, "bIsEngram") || !SafeRead(item, off.itemId, id)) continue;
+            SafeRead(item, off.quantity, quantity);
+            accepted[Pack(id)] = CallAllowAdd(open.inventory, controller, item, std::max(quantity, 1));
+        }
+    }
+    for (state::InventoryItem& it : items)
+        if (auto found = accepted.find(Pack(it.id)); found != accepted.end()) it.accepted = found->second;
+}
+
 // Makes a station's recipe: puts in what's missing from the player's inventory, then queues
 // it. What the station makes by itself only needs the putting in.
 bool StationCraft(const OpenStation& station, void* bag, void* controller, state::ItemId id, int count) {
@@ -1239,13 +1302,18 @@ void Read(state::Inventory& out) {
     void* inventory = OwnInventory();
     double now = ue::WorldTime();
     std::function<state::StationRole(void*)> roleOf;
+    OpenStation other;
     if (out.remote) {
-        OpenStation station = FindOpenStation(widget);
-        if (!station.inventory || !inventory || !ReadStation(station, inventory, controller, now, out.station, &roleOf)) {
+        other = FindOpenStation(widget);
+        if (!other.inventory || !inventory) return;  // a creature, a shop...: the game's screen handles that one
+        if (ReadStation(other, inventory, controller, now, out.station, &roleOf)) {
+            out.station.open = true;
+        } else {
             out.station = {};
-            return;  // a chest, creature...: the game's screen handles that one
+            roleOf = nullptr;
+            out.storage.open = true;
+            ReadStorage(other, controller, now, out.storage);
         }
-        out.station.open = true;
     }
     out.ours = true;
     out.gameScreen = g_gameScreen;
@@ -1298,8 +1366,9 @@ void Read(state::Inventory& out) {
         }
     };
     readList(off.inventoryItems, false, out.items);
+    if (out.storage.open) ReadAccepted(other, inventory, controller, now, out.storage, out.items);
     static RecipeCache ownRecipes;
-    if (g_craftVisible && !out.station.open) ReadCrafting(inventory, controller, ownRecipes, nullptr, out.craftQueue, out.recipes);
+    if (g_craftVisible && !out.remote) ReadCrafting(inventory, controller, ownRecipes, nullptr, out.craftQueue, out.recipes);
     if (off.equippedItems >= 0) readList(off.equippedItems, true, out.equipped);
 }
 
@@ -1311,7 +1380,7 @@ void SetCraftingVisible(bool visible) { g_craftVisible = visible; }
 
 void Request(const Action& action) {
     std::lock_guard lock(g_mutex);
-    if (g_queue.size() < 64) g_queue.push_back(action);
+    if (g_queue.size() < 1024) g_queue.push_back(action);  // emptying a big box is one for each stack
 }
 
 // Lighting a station right after putting fuel in. The game may need a moment to notice the
@@ -1354,7 +1423,16 @@ void Update() {
     void* inventory = OwnInventory();
     if (!controller || !inventory) return;
 
-    for (const Action& a : queue) {
+    // Each transfer makes the game update both inventories, so a big move is spread over a few ticks.
+    constexpr int kTransfersPerTick = 24;
+    int transfers = 0;
+    for (size_t next = 0; next < queue.size(); ++next) {
+        const Action& a = queue[next];
+        if ((a.op == Op::StationPut || a.op == Op::StationTake) && ++transfers > kTransfersPerTick) {
+            std::lock_guard lock(g_mutex);
+            g_queue.insert(g_queue.begin(), queue.begin() + std::ptrdiff_t(next), queue.end());
+            break;
+        }
         if (a.op >= Op::StationToggle) {
             OpenStation station = FindOpenStation(OpenedInventoryWidget(controller));
             if (!station.inventory || !CallIsViewingInventoryUI(controller)) continue;  // closed meanwhile

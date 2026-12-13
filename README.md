@@ -77,7 +77,7 @@ The icons are Lucide (ISC), embedded in the DLL. Text uses Windows' Segoe UI Sem
 
 ## Inventory screen (preview)
 
-`src/render/inventory_screen.cpp` is our own inventory screen; it doesn't follow the game's layout. It's off by default: switch it on in the overlay's **Inventory** tab. It shows while the game's inventory (a page of the hub) is open on your own items, and the whole game page is hidden meanwhile (the hub's tabs stay). At a crafting station it becomes the station screen (below); with a chest or creature open, the game's screen shows as usual. F8 brings back the game's screen, as it does for the HUD.
+`src/render/inventory_screen.cpp` is our own inventory screen; it doesn't follow the game's layout. It's off by default: switch it on in the overlay's **Inventory** tab. It shows while the game's inventory (a page of the hub) is open on your own items, and the whole game page is hidden meanwhile (the hub's tabs stay). At a crafting station it becomes the station screen, and at a storage box the storage screen (both below); with a creature open, the game's screen shows as usual. F8 brings back the game's screen, as it does for the HUD.
 
 One centred panel:
 - **Header:** Items / Character / Crafting tabs, item count and a weight bar, amber near capacity and red when over. Closing the inventory goes back to ours.
@@ -108,11 +108,18 @@ Mouse: double-click does the item's main action (wear, take off, use, place). Ri
 - **The station** (right): fire and fuel time, light/put out (`ServerMultiUse` with entry 0x258; with no fuel inside, Light puts some in first), add fuel (wood first, thatch last), what's inside as fuel, ingredients, products and other (click or drag to take), Take products, and its queue. A campfire makes everything by itself, each recipe at the same time, so there it's a list of what's in progress.
 - **Game's screen** switches to the game's own, with a switch back.
 
+**Storage** (a box, or any other `APrimalStructureItemContainer` that neither burns fuel nor makes anything):
+- **You** on the left, **the box** on the right, each a grid. Filters, search and sorting work on both. Double-click a stack or drag it across to move it; right-click for half or one.
+- **The middle** shows the item picked or pointed at, how many are on each side, and buttons for the stack, one, half, another amount, or every stack of it.
+- **Put away** moves every carried kind the box already holds some of (marked gold), and shows what that does to your weight. **Put everything in** and **Take everything** follow the filter and search. What's on your hotbar always stays with you.
+- Items the box won't take now are dimmed: that's the game's own answer (`UPrimalInventoryComponent::RemoteInventoryAllowAddItems`), asked again when either side changes.
+- Moves use the station's transfer calls, at most 24 stacks a tick.
+
 Actions run on the game thread through the calls the game's own screen makes (`src/game/inventory.cpp`): `UPrimalItem::LocalUse`, `ServerEquipPawnItem`, `ServerRemovePawnItem`, `ServerSplitItemStack`, `ServerAddItemToSlot` and `ServerRemoveItemFromSlot`. Clicks over our panel are ours, and the rest (the hub's tabs) go to the game. Keys go to the game unless you're typing in the search box or pressing 1 to 0 over an item.
 
 The game's page is hidden through its root canvas (`Inventory/CanvasPanel_0` in the HUD tab), only while ours is up. The page widget itself stays, so it keeps keyboard focus and its keys still close it.
 
-Preview it offline: `build\Release\hud_preview.exe bg.png out.png inventory [mouse x] [mouse y]` (also `station`, `station-bag`, `station-out`, `station-smithy`, `station-smithy-bag`).
+Preview it offline: `build\Release\hud_preview.exe bg.png out.png inventory [mouse x] [mouse y]` (also `station`, `station-bag`, `station-out`, `station-smithy`, `station-smithy-bag`, `storage`, `storage-full`, `storage-empty`). For the storage screens, `ATLAS_ICONS` can name a folder of the game's item icons as PNGs.
 
 ## Skills screen
 

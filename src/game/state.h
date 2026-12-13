@@ -164,6 +164,8 @@ struct InventoryItem {
     Repair repair = Repair::No;
     std::vector<Ingredient> repairNeeds;  // for a full repair; only when Ready or Missing
     StationRole role = StationRole::Other;  // only while a station is open
+    const void* cls = nullptr;   // its UClass: the same for every stack of a kind
+    bool accepted = true;        // the open storage box would take it now
 };
 
 // A recipe the player has learned (an engram in their inventory), for the crafting tab.
@@ -251,11 +253,22 @@ struct Station {
     std::vector<CraftJob> queue;
 };
 
-// The game's inventory screen, while it shows the player's own inventory or a station's.
+// A storage box (or any container that neither burns fuel nor makes anything) that's open.
+struct Storage {
+    bool open = false;
+    const void* key = nullptr;   // tells boxes apart
+    const void* icon = nullptr;  // UTexture2D*, of the item it was placed from
+    std::string name;
+    std::vector<InventoryItem> items;
+    int maxItems = 0;  // slots, 0 if unlimited
+};
+
+// The game's inventory screen, while it shows the player's own inventory, a station's or a box's.
 struct Inventory {
     bool open = false;    // the game's inventory screen is up
-    bool remote = false;  // ... with another inventory: ours stays out unless it's a station
+    bool remote = false;  // ... with another inventory: ours stays out unless it's one of these
     Station station;
+    Storage storage;
     bool ours = false;    // our screen is switched on for it
     bool gameScreen = false;  // ... but the player switched to the game's (crafting); no items then
     std::vector<InventoryItem> items;     // carried, not worn, in the game's order

@@ -24,6 +24,7 @@ Set g_set;
 // Only the Lucide glyphs we use (see icons.h); pairs of [first, last], zero-terminated.
 const ImWchar kIconRanges[] = {
     0xE0B4, 0xE0B5,  // droplet, droplets
+    0xE041, 0xE041,  // archive
     0xE05F, 0xE05F,  // book-open
     0xE06C, 0xE06C,  // check
     0xE087, 0xE087,  // clock

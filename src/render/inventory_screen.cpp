@@ -105,6 +105,11 @@ struct {
     bool stationCanMake = false;  // only makeable recipes
     bool stationBag = false;      // the Inventory tab instead of Recipes
     state::ItemId stationRecipe;
+    // Storage box
+    const void* storageKey = nullptr;
+    char storageSearch[64] = "";
+    Sort storageSort = Sort::Type;
+    int amount = 1;  // in the popup that asks how many
     char search[64] = "";
     Filter filter = Filter::All;
     Sort sort = Sort::Game;
@@ -339,10 +344,9 @@ void SectionLabel(ImDrawList* dl, ImVec2 pos, const char* text, float A) {
 }
 
 // A full-width button in the details column.
-bool ActionButton(const char* label, bool primary, float width, float S) {
+bool ColorButton(const char* label, Rgb base, Rgb text, float width, float S) {
     ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 8 * S);
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(10 * S, 7 * S));
-    Rgb base = primary ? Mix(kPanel, kXp, 0.45f) : Mix(kPanel, kWhite, 0.08f);
     ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(base.r, base.g, base.b, 0.95f));
     Rgb hover = Mix(base, kWhite, 0.12f);
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(hover.r, hover.g, hover.b, 1));
@@ -353,12 +357,16 @@ bool ActionButton(const char* label, bool primary, float width, float S) {
     ImGui::PopID();
     ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
     ImFont* font = ImGui::GetFont();
-    float size = ImGui::GetFontSize(), tw = font->CalcTextSizeA(size, FLT_MAX, 0, label).x;
+    const char* end = ImGui::FindRenderedTextEnd(label);
+    float size = ImGui::GetFontSize(), tw = font->CalcTextSizeA(size, FLT_MAX, 0, label, end).x;
     ImGui::GetWindowDrawList()->AddText(font, size, ImVec2(std::round((a.x + b.x - tw) / 2), CentredTextY(font, size, (a.y + b.y) / 2)),
-                                        ImGui::GetColorU32(ImGuiCol_Text), label);
+                                        ImGui::GetColorU32(ImVec4(text.r, text.g, text.b, 1)), label, end);
     ImGui::PopStyleColor(3);
     ImGui::PopStyleVar(2);
     return clicked;
+}
+bool ActionButton(const char* label, bool primary, float width, float S) {
+    return ColorButton(label, primary ? Mix(kPanel, kXp, 0.45f) : Mix(kPanel, kWhite, 0.08f), kWhite, width, S);
 }
 
 // Needed resources as rows: icon, name, and what you have against what it takes (red when
@@ -1039,6 +1047,101 @@ void DrawCrafting(const state::Snapshot& s, ImVec2 a, ImVec2 b, float detailsW, 
     }
 }
 
+// The items that pass the filter and the search, sorted.
+std::vector<const InventoryItem*> Shown(const std::vector<InventoryItem>& items, Filter filter, const char* search, Sort sort) {
+    std::vector<const InventoryItem*> shown;
+    std::string needle = Lower(search);
+    for (const InventoryItem& it : items) {
+        if (!Matches(it, filter)) continue;
+        if (!needle.empty() && Lower(it.name).find(needle) == std::string::npos &&
+            Lower(it.category).find(needle) == std::string::npos)
+            continue;
+        shown.push_back(&it);
+    }
+    switch (sort) {  // the game keeps the newest last: "Newest" shows those first
+    case Sort::Game: std::reverse(shown.begin(), shown.end()); break;
+    case Sort::Name:
+        std::stable_sort(shown.begin(), shown.end(), [](auto* a, auto* b) { return Lower(a->name) < Lower(b->name); });
+        break;
+    case Sort::Type:
+        std::stable_sort(shown.begin(), shown.end(), [](auto* a, auto* b) {
+            return a->type != b->type ? a->type < b->type : Lower(a->name) < Lower(b->name);
+        });
+        break;
+    case Sort::Weight:
+        std::stable_sort(shown.begin(), shown.end(), [](auto* a, auto* b) { return a->weight > b->weight; });
+        break;
+    default: break;
+    }
+    return shown;
+}
+
+// A search box and a sorting menu beside it, `width` wide together.
+void SearchAndSort(const char* hint, char* search, size_t size, Sort& sort, float width, float sortW, float S) {
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 12 * S);
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(10 * S, 5 * S));
+    ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(0, 0, 0, 0.45f));
+    ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, ImVec4(0, 0, 0, 0.55f));
+    ImGui::PushStyleColor(ImGuiCol_FrameBgActive, ImVec4(0, 0, 0, 0.65f));
+    ImGui::PushStyleColor(ImGuiCol_PopupBg, ImVec4(kPanel.r, kPanel.g, kPanel.b, 0.97f));
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0.45f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0, 0, 0, 0.6f));
+    ImGui::PushStyleColor(ImGuiCol_Header, ImVec4(kXp.r, kXp.g, kXp.b, 0.3f));
+    ImGui::PushStyleColor(ImGuiCol_HeaderHovered, ImVec4(kXp.r, kXp.g, kXp.b, 0.45f));
+    ImGui::SetNextItemWidth(width - sortW - 8 * S);
+    ImGui::InputTextWithHint("##search", hint, search, size);
+    g_typing = ImGui::IsItemActive();
+    ImGui::SameLine(0, 8 * S);
+    ImGui::SetNextItemWidth(sortW);
+    if (ImGui::BeginCombo("##sort", kSortNames[int(sort)])) {
+        for (int i = 0; i < int(Sort::Count); ++i)
+            if (ImGui::Selectable(kSortNames[i], sort == Sort(i))) sort = Sort(i);
+        ImGui::EndCombo();
+    }
+    ImGui::PopStyleColor(8);
+    ImGui::PopStyleVar(2);
+}
+
+// Number keys put the item under the cursor on that hotbar slot (again: take it off).
+void HotbarKeys(const state::Inventory& inv) {
+    if (const InventoryItem* it = Find(inv, g.hovered); it && !it->equipped && it->canSlot && !g_typing) {
+        for (int i = 0; i < state::kHotbarSlots; ++i) {
+            ImGuiKey key = i == 9 ? ImGuiKey_0 : ImGuiKey(ImGuiKey_1 + i);  // keys 1..9, then 0
+            if (ImGui::IsKeyPressed(key, false) && (it->hotbarSlot == i || ((it->hotbarSlots >> i) & 1)))
+                inventory::Request({it->hotbarSlot == i ? inventory::Op::ClearHotbar : inventory::Op::SetHotbar, it->id, i});
+        }
+    }
+}
+
+// A thin bar that ends at `right`, filled to `frac`. Returns where it starts.
+float MeterBar(ImDrawList* dl, float right, float cy, float frac, Rgb color, float A, float S) {
+    const float bw = 180 * S, bh = 6 * S, bx = right - bw, by = cy - bh / 2;
+    dl->AddRectFilled(ImVec2(bx, by), ImVec2(bx + bw, by + bh), Col(Mix(kPanel, kWhite, 0.1f), 0.8f * A), bh / 2);
+    if (frac > 0.003f) dl->AddRectFilled(ImVec2(bx, by), ImVec2(bx + std::max(bh, bw * frac), by + bh), Col(color, A), bh / 2);
+    return bx;
+}
+
+// How many items the player carries and their weight, ending at `right`.
+void WeightBar(ImDrawList* dl, const state::Snapshot& s, float right, float cy, float A, float S) {
+    const fonts::Set& f = ScreenFonts();
+    const state::Inventory& inv = s.inventory;
+    float cur = s.player.current[kWeightStat], max = s.player.max[kWeightStat];
+    float frac = max > 0 ? std::clamp(cur / max, 0.0f, 1.0f) : 0.0f;
+    bool over = max > 0 && cur >= max;
+    Rgb color = over ? kDanger : Mix(kWeight, kWarn, std::clamp((frac - 0.75f) / 0.15f, 0.0f, 1.0f));
+    char w[48], count[48];
+    snprintf(w, sizeof(w), "%.0f / %.0f", cur, max);
+    if (inv.maxItems > 0) snprintf(count, sizeof(count), "%d / %d items", int(inv.items.size()), inv.maxItems);
+    else snprintf(count, sizeof(count), "%d items", int(inv.items.size()));
+    ImVec2 wts = f.text->CalcTextSizeA(f.text->FontSize, FLT_MAX, 0, w);
+    ImVec2 cts = f.label->CalcTextSizeA(f.label->FontSize, FLT_MAX, 0, count);
+    float wx = right - wts.x;
+    dl->AddText(f.text, f.text->FontSize, ImVec2(wx, CentredTextY(f.text, cy)), Col(over ? kDanger : kWhite, (over ? 1.0f : 0.9f) * A), w);
+    const float bx = MeterBar(dl, wx - 12 * S, cy, frac, color, A, S);
+    Icon(dl, icons::kWeight, ImVec2(bx - 14 * S, cy), 16 * S, Col(color, A));
+    dl->AddText(f.label, f.label->FontSize, ImVec2(bx - 34 * S - cts.x, CentredTextY(f.label, cy)), Col(kWhite, 0.55f * A), count);
+}
+
 // --- Crafting station ----------------------------------------------------------------------
 
 std::string Shorten(ImFont* font, std::string text, float maxW) {
@@ -1069,25 +1172,33 @@ const Transfer* DraggedTransfer() {
 }
 
 // An item that a click, or a drag, moves to the other side: into the station, or to the player.
-void TransferSlot(ImDrawList* dl, ImVec2 a, ImVec2 b, const InventoryItem& it, bool put, float A, float S) {
+// With `pick`, a click only selects it, and a double-click moves it.
+void TransferSlot(ImDrawList* dl, ImVec2 a, ImVec2 b, const InventoryItem& it, bool put, float A, float S, bool pick = false) {
     const inventory::Op op = put ? inventory::Op::StationPut : inventory::Op::StationTake;
     const int all = std::max(it.quantity, 1);
+    const bool can = !put || it.accepted;
     ImGui::SetCursorScreenPos(a);
     // On release, so that pressing can also start a drag.
     const bool pressed = ImGui::InvisibleButton("move", ImVec2(b.x - a.x, b.y - a.y), ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
     bool hovered = ImGui::IsItemHovered();
-    if (pressed && ImGui::IsMouseReleased(ImGuiMouseButton_Left)) Do(op, it, all);
+    if (pick) {
+        if (hovered) g.hovered = it.id;
+        if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) g.selected = it.id;
+        if (hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && can) Do(op, it, all);
+    } else if (pressed && ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
+        Do(op, it, all);
+    }
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(kMenuPadding.x * S, kMenuPadding.y * S));
     if (ImGui::BeginPopupContextItem("ctx")) {
-        if (ImGui::MenuItem(put ? "Put in" : "Take")) Do(op, it, all);
-        if (all > 1 && ImGui::MenuItem(put ? "Put in half" : "Take half")) Do(op, it, all / 2);
-        if (all > 1 && ImGui::MenuItem(put ? "Put in one" : "Take one")) Do(op, it, 1);
+        if (ImGui::MenuItem(put ? "Put in" : "Take", nullptr, false, can)) Do(op, it, all);
+        if (all > 1 && ImGui::MenuItem(put ? "Put in half" : "Take half", nullptr, false, can)) Do(op, it, all / 2);
+        if (all > 1 && ImGui::MenuItem(put ? "Put in one" : "Take one", nullptr, false, can)) Do(op, it, 1);
         ImGui::EndPopup();
-    } else if (hovered && !DraggedTransfer()) {
+    } else if (hovered && !pick && !DraggedTransfer()) {
         ImGui::SetTooltip("%s", it.name.c_str());
     }
     ImGui::PopStyleVar();
-    if (ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceNoPreviewTooltip)) {
+    if (can && ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceNoPreviewTooltip)) {
         const Transfer t{it.id, all, put};
         ImGui::SetDragDropPayload(kTransferPayload, &t, sizeof(t));
         ImGui::EndDragDropSource();
@@ -1095,7 +1206,7 @@ void TransferSlot(ImDrawList* dl, ImVec2 a, ImVec2 b, const InventoryItem& it, b
         const float r = (b.x - a.x) * 0.4f;
         GameIcon(ImGui::GetForegroundDrawList(), it.icon, it.name, ImVec2(m.x - r, m.y - r), ImVec2(m.x + r, m.y + r), Col(kWhite, 0.9f * A), A);
     }
-    ItemSlot(dl, a, b, it, hovered, false, A, S);
+    ItemSlot(dl, a, b, it, hovered, pick && g.selected == it.id, A, S);
 }
 
 // Where a dragged item may be let go: anywhere on the other side.
@@ -1577,6 +1688,324 @@ void DrawStation(const state::Inventory& inv, ImVec2 a, ImVec2 b, float A, float
     TransferTarget("##take", a, ImVec2(side.x - gap, b.y), false, A, S);
 }
 
+// --- Storage box -----------------------------------------------------------------------------
+
+// The same kind of thing, so that stacks of it belong together. A blueprint isn't what it makes.
+bool SameKind(const InventoryItem& a, const InventoryItem& b) { return a.cls == b.cls && a.blueprint == b.blueprint; }
+
+int CountKind(const std::vector<InventoryItem>& items, const InventoryItem& kind) {
+    int n = 0;
+    for (const InventoryItem& it : items)
+        if (SameKind(it, kind)) n += std::max(it.quantity, 1);
+    return n;
+}
+
+// What "Put away" moves: carried items the box already holds some of. The hotbar stays as it is.
+bool BelongsIn(const state::Storage& box, const InventoryItem& it) {
+    return it.hotbarSlot < 0 && it.accepted && CountKind(box.items, it) > 0;
+}
+
+void MoveAll(const std::vector<const InventoryItem*>& items, bool put) {
+    for (const InventoryItem* it : items) Do(put ? inventory::Op::StationPut : inventory::Op::StationTake, *it, std::max(it->quantity, 1));
+}
+
+// One side's items in a scrolling grid, with empty slots up to `slots`, or to fill the view.
+void StorageGrid(const char* id, const std::vector<const InventoryItem*>& items, const state::Storage& box, bool put, int slots, ImVec2 a,
+                 ImVec2 b, const char* none, float A, float S) {
+    const fonts::Set& f = ScreenFonts();
+    const float gap = 6 * S, gridW = b.x - a.x - 10 * S;  // room for the scrollbar
+    const int cols = std::max(3, int((gridW + gap) / (64 * S + gap)));
+    const float c = std::floor((gridW - (cols - 1) * gap) / cols);
+    ImGui::SetCursorScreenPos(a);
+    ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, 6 * S);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+    ImGui::PushStyleColor(ImGuiCol_ScrollbarBg, ImVec4(0, 0, 0, 0));
+    ImGui::PushStyleColor(ImGuiCol_PopupBg, ImVec4(kPanel.r, kPanel.g, kPanel.b, 0.97f));
+    ImGui::BeginChild(id, ImVec2(b.x - a.x, b.y - a.y), ImGuiChildFlags_None, ImGuiWindowFlags_NoBackground);
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const ImVec2 o = ImGui::GetCursorScreenPos();
+    const int count = int(items.size()), viewRows = std::max(1, int((b.y - a.y + gap) / (c + gap)));
+    int cells = viewRows * cols;
+    if (slots > 0) cells = slots;
+    cells = std::max(cells, count);
+    for (int i = 0; i < cells; ++i) {
+        const ImVec2 sa(o.x + (i % cols) * (c + gap), o.y + (i / cols) * (c + gap)), sb(sa.x + c, sa.y + c);
+        if (i >= count) {
+            if (ImGui::IsRectVisible(sa, sb)) EmptySlot(dl, sa, sb, nullptr, false, A, S);
+            continue;
+        }
+        const InventoryItem& it = *items[i];
+        ImGui::PushID(int(it.id.id1));
+        ImGui::PushID(int(it.id.id2));
+        TransferSlot(dl, sa, sb, it, put, A, S, true);
+        ImGui::PopID();
+        ImGui::PopID();
+        if (put && !it.accepted) dl->AddRectFilled(sa, sb, Col(kPanel, 0.6f * A), 8 * S);  // not for this box
+        if (put && BelongsIn(box, it)) {
+            const float r = 10 * S;
+            const ImVec2 m(sb.x - r - 2 * S, sa.y + r + 2 * S);
+            dl->AddRectFilled(ImVec2(m.x - r, m.y - r), ImVec2(m.x + r, m.y + r), Col(kGold, 0.95f * A), 5 * S);
+            Icon(dl, icons::kArchive, m, 13 * S, Col(kPanel, A));
+        }
+    }
+    if (items.empty()) {
+        const ImVec2 at(std::round(o.x + (gridW - TextWidth(f.text, none)) / 2), std::round(o.y + c + gap + (c - f.text->FontSize) / 2));
+        dl->AddText(f.text, f.text->FontSize, at, Col(kWhite, 0.7f * A), none);
+    }
+    ImGui::SetCursorScreenPos(o);
+    ImGui::Dummy(ImVec2(gridW, std::max(1.0f, ((cells + cols - 1) / cols) * (c + gap) - gap)));
+    ImGui::EndChild();
+    ImGui::PopStyleColor(2);
+    ImGui::PopStyleVar(2);
+}
+
+// The item picked or pointed at, on either side, and buttons that move it. They keep their
+// place whatever the item, so that they can be found without looking.
+void StorageItem(const state::Inventory& inv, ImVec2 a, ImVec2 b, float A, float S) {
+    const fonts::Set& f = ScreenFonts();
+    const state::Storage& box = inv.storage;
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    dl->AddRectFilled(a, b, Col({0, 0, 0}, 0.22f * A), 12 * S);
+    const float pad = 16 * S, x = a.x + pad, w = b.x - a.x - 2 * pad, mid = (a.x + b.x) / 2;
+    auto find = [](const std::vector<InventoryItem>& list, state::ItemId id) -> const InventoryItem* {
+        for (const InventoryItem& it : list)
+            if (id.Valid() && it.id == id) return &it;
+        return nullptr;
+    };
+    const InventoryItem* it = nullptr;
+    bool put = true;
+    for (state::ItemId id : {g.hovered, g.selected}) {
+        if (it) break;
+        it = find(inv.items, id);
+        put = it != nullptr;
+        if (!it) it = find(box.items, id);
+    }
+    if (!it) {
+        float y = a.y + 40 * S;
+        for (const char* line : {"Click an item to pick it,", "double-click or drag to move it,", "right-click for less"}) {
+            dl->AddText(f.label, f.label->FontSize, ImVec2(std::round(mid - TextWidth(f.label, line) / 2), y), Col(kWhite, 0.62f * A), line);
+            y += f.label->FontSize + 5 * S;
+        }
+        return;
+    }
+    ImGui::PushID("storage item");
+    float y = a.y + pad;
+    const float icon = 96 * S;
+    GameIcon(dl, it->icon, it->name, ImVec2(mid - icon / 2, y), ImVec2(mid + icon / 2, y + icon), Col(kWhite, A), A);
+    y += icon + 10 * S;
+    const Rgb nameColor = it->qualityColor ? Mix(FromArgb(it->qualityColor), kWhite, 0.25f) : kWhite;
+    const std::string name = Shorten(f.heading, it->name, w);
+    dl->AddText(f.heading, f.heading->FontSize, ImVec2(std::round(mid - TextWidth(f.heading, name.c_str()) / 2), y), Col(nameColor, A), name.c_str());
+    y += f.heading->FontSize + 10 * S;
+
+    const int all = std::max(it->quantity, 1);
+    auto row = [&](const char* label, const std::string& value, Rgb color) {
+        dl->AddText(f.label, f.label->FontSize, ImVec2(x, y), Col(kWhite, 0.68f * A), label);
+        dl->AddText(f.label, f.label->FontSize, ImVec2(x + w - TextWidth(f.label, value.c_str()), y), Col(color, A), value.c_str());
+        y += f.label->FontSize + 4 * S;
+    };
+    char t[32];
+    row("On you", std::to_string(CountKind(inv.items, *it)), kWhite);
+    row("In the box", std::to_string(CountKind(box.items, *it)), kWhite);
+    FormatWeight(t, sizeof(t), it->weight);
+    row(all > 1 ? "Weight of this stack" : "Weight", t, kWhite);
+    if (it->durability >= 0) {
+        snprintf(t, sizeof(t), "%.0f%%", it->durability * 100);
+        row("Durability", it->durability == 0 ? "Broken" : t, DurabilityColor(it->durability));
+    }
+    if (it->spoilLeft >= 0) {
+        FormatRemaining(t, sizeof(t), it->spoilLeft);
+        row(all > 1 ? "Next spoils in" : "Spoils in", t, Spoil(it->spoilTime > 0 ? it->spoilLeft / it->spoilTime : 1));
+    }
+
+    // Buttons, from the bottom up.
+    const std::vector<InventoryItem>& side = put ? inv.items : box.items;
+    std::vector<const InventoryItem*> kind;  // every stack of it on this side
+    for (const InventoryItem& other : side)
+        if (SameKind(other, *it) && (&other == it || other.hotbarSlot < 0)) kind.push_back(&other);
+    const inventory::Op op = put ? inventory::Op::StationPut : inventory::Op::StationTake;
+    const bool can = !put || it->accepted;
+    const float bh = ImGui::GetFontSize() + 14 * S, gap = 8 * S;
+    y = b.y - pad - 3 * bh - 2 * gap;
+    if (!can) {
+        const char* why = "The box won't take this now";
+        dl->AddText(f.label, f.label->FontSize, ImVec2(std::round(mid - TextWidth(f.label, why) / 2), y - f.label->FontSize - 6 * S), Col(kWarn, A), why);
+    }
+    ImGui::BeginDisabled(!can);
+    char label[64];
+    ImGui::SetCursorScreenPos(ImVec2(x, y));
+    if (all > 1) snprintf(label, sizeof(label), put ? "Put in %d" : "Take %d", all);
+    else snprintf(label, sizeof(label), put ? "Put in" : "Take");
+    if (ActionButton(label, true, w, S)) Do(op, *it, all);
+    y += bh + gap;
+    ImGui::BeginDisabled(all < 2);
+    const float third = std::floor((w - 2 * gap) / 3);
+    ImGui::SetCursorScreenPos(ImVec2(x, y));
+    if (ActionButton("1", false, third, S)) Do(op, *it, 1);
+    ImGui::SetCursorScreenPos(ImVec2(x + third + gap, y));
+    if (ActionButton("Half", false, third, S)) Do(op, *it, all / 2);
+    ImGui::SetCursorScreenPos(ImVec2(x + 2 * (third + gap), y));
+    if (ActionButton("Other", false, third, S)) {
+        g.amount = std::max(1, all / 2);
+        ImGui::OpenPopup("amount");
+    }
+    ImGui::EndDisabled();
+    y += bh + gap;
+    ImGui::SetCursorScreenPos(ImVec2(x, y));
+    int total = 0;
+    for (const InventoryItem* stack : kind) total += std::max(stack->quantity, 1);
+    snprintf(label, sizeof(label), put ? "Put in all %d" : "Take all %d", total);
+    if (kind.size() > 1 && ActionButton(label, false, w, S)) MoveAll(kind, put);
+    ImGui::EndDisabled();
+
+    ImGui::PushStyleColor(ImGuiCol_PopupBg, ImVec4(kPanel.r, kPanel.g, kPanel.b, 0.98f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(16 * S, 14 * S));
+    if (ImGui::BeginPopup("amount")) {
+        g.amount = std::clamp(g.amount, 1, all);
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 8 * S);
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(10 * S, 7 * S));
+        ImGui::PushStyleVar(ImGuiStyleVar_GrabMinSize, 18 * S);
+        const Rgb track = Mix(kPanel, kWhite, 0.1f), grab = Mix(kPanel, kXp, 0.8f);
+        for (ImGuiCol c : {ImGuiCol_FrameBg, ImGuiCol_FrameBgHovered, ImGuiCol_FrameBgActive})
+            ImGui::PushStyleColor(c, ImVec4(track.r, track.g, track.b, 1));
+        for (ImGuiCol c : {ImGuiCol_SliderGrab, ImGuiCol_SliderGrabActive}) ImGui::PushStyleColor(c, ImVec4(grab.r, grab.g, grab.b, 1));
+        ImGui::SetNextItemWidth(300 * S);
+        ImGui::SliderInt("##amount", &g.amount, 1, all, "%d", ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_NoInput);
+        ImGui::PopStyleColor(5);
+        ImGui::PopStyleVar(3);
+        snprintf(label, sizeof(label), put ? "Put in %d" : "Take %d", g.amount);
+        if (ActionButton(label, true, 300 * S, S)) {
+            Do(op, *it, g.amount);
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
+    }
+    ImGui::PopStyleVar();
+    ImGui::PopStyleColor();
+    ImGui::PopID();
+}
+
+// Title rows of the two sides: you with your weight, and the box with its slots.
+void StorageHeader(const state::Snapshot& s, float x0, float leftEnd, float rightStart, float right, float cy, float A, float S) {
+    const fonts::Set& f = ScreenFonts();
+    const state::Storage& box = s.inventory.storage;
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    dl->AddText(f.title, f.title->FontSize, ImVec2(x0, CentredTextY(f.title, cy)), Col(kWhite, A), "You");
+    WeightBar(dl, s, leftEnd, cy, A, S);
+
+    char count[48];
+    const int used = int(box.items.size());
+    if (box.maxItems > 0) snprintf(count, sizeof(count), "%d / %d slots", used, box.maxItems);
+    else snprintf(count, sizeof(count), "%d items", used);
+    float end = right - TextWidth(f.text, count);
+    dl->AddText(f.text, f.text->FontSize, ImVec2(end, CentredTextY(f.text, cy)), Col(kWhite, 0.9f * A), count);
+    if (box.maxItems > 0) {
+        const float frac = std::clamp(float(used) / float(box.maxItems), 0.0f, 1.0f);
+        end = MeterBar(dl, end - 12 * S, cy, frac, Mix(kWeight, kWarn, std::clamp((frac - 0.85f) / 0.15f, 0.0f, 1.0f)), A, S);
+    }
+    float x = rightStart;
+    if (box.icon) {
+        const float r = 18 * S;
+        GameIcon(dl, box.icon, box.name, ImVec2(x, cy - r), ImVec2(x + 2 * r, cy + r), Col(kWhite, A), A);
+        x += 2 * r + 12 * S;
+    }
+    dl->AddText(f.title, f.title->FontSize, ImVec2(x, CentredTextY(f.title, cy)), Col(kWhite, A), Shorten(f.title, box.name, end - x - 16 * S).c_str());
+}
+
+// You on the left, the box on the right, and what moves things between them in the middle.
+// `a` to `b` is the body, below the header.
+void DrawStorage(const state::Snapshot& s, ImVec2 a, ImVec2 b, float sideW, float gap, float A, float S) {
+    const state::Inventory& inv = s.inventory;
+    const state::Storage& box = inv.storage;
+    if (g.storageKey != box.key) {  // another box: start fresh
+        g.storageKey = box.key;
+        g.storageSearch[0] = 0;
+        g.filter = Filter::All;
+        g.selected = {};
+    }
+    const fonts::Set& f = ScreenFonts();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const float chipH = std::round(f.label->FontSize + 11 * S);
+
+    // Filters, search and sorting work on both sides.
+    ImGui::PushFont(f.label);
+    ImGui::SetCursorScreenPos(a);
+    for (int i = 0; i < int(Filter::Count); ++i) {
+        if (Chip(kFilterNames[i], g.filter == Filter(i), S)) g.filter = Filter(i);
+        ImGui::SameLine(0, 6 * S);
+    }
+    const float sortW = 120 * S, searchX = std::max(ImGui::GetCursorScreenPos().x + 18 * S, b.x - sideW);
+    ImGui::SetCursorScreenPos(ImVec2(searchX, a.y));
+    SearchAndSort("Search both sides", g.storageSearch, sizeof(g.storageSearch), g.storageSort, b.x - searchX, sortW, S);
+    const float top = a.y + std::max(chipH, ImGui::GetFrameHeight() + 4 * S) + 12 * S, bottom = b.y - chipH - 12 * S;
+    ImGui::SetCursorScreenPos(ImVec2(a.x, b.y - chipH));
+    if (Chip("Game's screen", false, S)) inventory::ShowGameScreen(true);
+    ImGui::PopFont();
+
+    const std::vector<const InventoryItem*> mine = Shown(inv.items, g.filter, g.storageSearch, g.storageSort);
+    const std::vector<const InventoryItem*> inside = Shown(box.items, g.filter, g.storageSearch, g.storageSort);
+    StorageGrid("##mine", mine, box, true, 0, ImVec2(a.x, top), ImVec2(a.x + sideW, bottom), inv.items.empty() ? "Nothing carried" : "Nothing matches", A, S);
+    StorageGrid("##box", inside, box, false, box.maxItems, ImVec2(b.x - sideW, top), ImVec2(b.x, bottom), box.items.empty() ? "The box is empty" : "Nothing matches", A, S);
+
+    // Middle: the item, then moving many at once. These follow the filter and the search,
+    // except putting away, which is about the whole bag.
+    const float mx = a.x + sideW + gap, mw = b.x - sideW - gap - mx, pad = 16 * S;
+    const float bh = ImGui::GetFontSize() + 14 * S, rowGap = 8 * S;
+    const float awayH = 2 * pad + f.text->FontSize + f.label->FontSize + bh + 16 * S;
+    const float awayY = b.y - 2 * (bh + rowGap) - awayH;
+    StorageItem(inv, ImVec2(mx, top), ImVec2(mx + mw, awayY - 12 * S), A, S);
+
+    std::vector<const InventoryItem*> away, loose;
+    std::vector<const InventoryItem*> kinds;
+    float weight = 0;
+    for (const InventoryItem& it : inv.items) {
+        if (!BelongsIn(box, it)) continue;
+        away.push_back(&it);
+        weight += it.weight;
+        if (std::none_of(kinds.begin(), kinds.end(), [&](const InventoryItem* k) { return SameKind(*k, it); })) kinds.push_back(&it);
+    }
+    for (const InventoryItem* it : mine)
+        if (it->hotbarSlot < 0 && it->accepted) loose.push_back(it);
+
+    dl->AddRectFilled(ImVec2(mx, awayY), ImVec2(mx + mw, awayY + awayH), Col(Mix(kPanel, kGold, away.empty() ? 0.04f : 0.12f), 0.9f * A), 12 * S);
+    char text[64];
+    float y = awayY + pad;
+    const float cx = mx + pad;
+    if (away.empty()) snprintf(text, sizeof(text), "Nothing to put away");
+    else snprintf(text, sizeof(text), kinds.size() == 1 ? "%d kind belongs here" : "%d kinds belong here", int(kinds.size()));
+    dl->AddText(f.text, f.text->FontSize, ImVec2(cx, y), Col(kWhite, (away.empty() ? 0.75f : 1.0f) * A), text);
+    y += f.text->FontSize + 4 * S;
+    const float now = s.player.current[kWeightStat];
+    if (away.empty()) snprintf(text, sizeof(text), "None of this is in the box yet");
+    else snprintf(text, sizeof(text), "Your weight: %.0f to %.0f", now, std::max(0.0f, now - weight));
+    dl->AddText(f.label, f.label->FontSize, ImVec2(cx, y), Col(kWhite, 0.68f * A), text);
+    y += f.label->FontSize + 12 * S;
+    ImGui::SetCursorScreenPos(ImVec2(cx, y));
+    ImGui::BeginDisabled(away.empty());
+    if (ColorButton("Put away", away.empty() ? Mix(kPanel, kWhite, 0.08f) : kGold, away.empty() ? kWhite : kPanel, mw - 2 * pad, S)) MoveAll(away, true);
+    ImGui::EndDisabled();
+
+    const bool some = g.filter != Filter::All || g.storageSearch[0];
+    y = b.y - 2 * bh - rowGap;
+    ImGui::SetCursorScreenPos(ImVec2(mx, y));
+    ImGui::BeginDisabled(loose.empty());
+    if (some) snprintf(text, sizeof(text), "Put in what's shown (%d)###put", int(loose.size()));
+    else snprintf(text, sizeof(text), "Put everything in###put");
+    if (ActionButton(text, false, mw, S)) MoveAll(loose, true);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Except what's on your hotbar");
+    ImGui::EndDisabled();
+    ImGui::SetCursorScreenPos(ImVec2(mx, y + bh + rowGap));
+    ImGui::BeginDisabled(inside.empty());
+    if (some) snprintf(text, sizeof(text), "Take what's shown (%d)###take", int(inside.size()));
+    else snprintf(text, sizeof(text), "Take everything###take");
+    if (ActionButton(text, false, mw, S)) MoveAll(inside, false);
+    ImGui::EndDisabled();
+
+    TransferTarget("##put", ImVec2(b.x - sideW, top), ImVec2(b.x, bottom), true, A, S);
+    TransferTarget("##take", ImVec2(a.x, top), ImVec2(a.x + sideW, bottom), false, A, S);
+    HotbarKeys(inv);
+}
+
 }  // namespace
 
 void Draw(const state::Snapshot& s) {
@@ -1586,7 +2015,7 @@ void Draw(const state::Snapshot& s) {
     g.alpha = open && !inv.gameScreen ? Approach(g.alpha, 1.0f, 14.0f, dt) : 0.0f;
     g_active = open;
     g_typing = g_overItem = g_captureAll = false;
-    inventory::SetCraftingVisible(open && !inv.gameScreen && !inv.station.open && g.tab == Tab::Crafting);
+    inventory::SetCraftingVisible(open && !inv.gameScreen && !inv.remote && g.tab == Tab::Crafting);
     if (!open) return;
     const float S = fonts::Get().scale;
     const fonts::Set& f = ScreenFonts();
@@ -1598,7 +2027,7 @@ void Draw(const state::Snapshot& s) {
     // The game's screen is up for crafting: only a switch back, bottom right.
     if (inv.gameScreen) {
         ImGui::PushFont(f.label);
-        const char* ours = inv.station.open ? "Station" : "Inventory";
+        const char* ours = inv.station.open ? "Station" : inv.storage.open ? "Storage" : "Inventory";
         float w = f.label->CalcTextSizeA(f.label->FontSize, FLT_MAX, 0, ours).x +
                   f.label->CalcTextSizeA(f.label->FontSize, FLT_MAX, 0, "Game's").x + 40 * S + 6 * S;
         ImVec2 size(w + 16 * S, 24 * S + 16 * S), pos(screen.x - size.x - 30 * S, screen.y - size.y - 30 * S);
@@ -1630,10 +2059,12 @@ void Draw(const state::Snapshot& s) {
     // Geometry: one centred panel, below the hub's tab bar.
     const float pad = 22 * S, gap = 6 * S, cell = 62 * S, colGap = 26 * S;
     const float wornW = 210 * S, detailsW = 300 * S, hotCell = 56 * S, hotGap = 8 * S;
-    ImVec2 size(std::min(screen.x - 120 * S, 1320 * S), 0);
+    const bool storage = inv.storage.open;  // two grids side by side: it needs more room
+    const float height = (storage ? 920 : 880) * S;
+    ImVec2 size(std::min(screen.x - 120 * S, (storage ? 1680 : 1320) * S), 0);
     ImVec2 pos(std::round((screen.x - size.x) / 2), 0);
-    pos.y = std::round(std::max(110 * S, (screen.y - 880 * S) / 2 + 40 * S));
-    size.y = std::round(std::min(880 * S, screen.y - pos.y - 50 * S));
+    pos.y = std::round(std::max(110 * S, (screen.y - height) / 2 + 40 * S));
+    size.y = std::round(std::min(height, screen.y - pos.y - 50 * S));
 
     ImGui::SetNextWindowPos(pos);
     ImGui::SetNextWindowSize(size);
@@ -1653,15 +2084,18 @@ void Draw(const state::Snapshot& s) {
     dl->AddRect(p0, p1, Col(kWhite, 0.08f * A), 16 * S, 0, 1.0f * S);
     const float x0 = p0.x + pad, right = p1.x - pad;
     float y = p0.y + pad;
+    const float midW = 280 * S, sideGap = 24 * S, sideW = std::floor((right - x0 - midW) / 2 - sideGap);  // a storage box's columns
 
     // --- Header: title, the inventory/crafting switch, item count and weight -------------
     {
         const float headH = 32 * S, chipH = std::round(f.text->FontSize + 11 * S);
         const bool station = inv.station.open;
-        const char* title = station ? inv.station.name.c_str() : g.tab == Tab::Character ? "Character" : g.tab == Tab::Crafting ? "Crafting" : "Inventory";
+        const char* title = storage ? "" : station ? inv.station.name.c_str() : g.tab == Tab::Character ? "Character" : g.tab == Tab::Crafting ? "Crafting" : "Inventory";
         dl->AddText(f.title, f.title->FontSize, ImVec2(x0, CentredTextY(f.title, y + headH / 2)),
                     Col(kWhite, A), title);
-        if (!station) {
+        if (storage) {
+            StorageHeader(s, x0, x0 + sideW, right - sideW, right, y + headH / 2, A, S);
+        } else if (!station) {
             // Tabs start at a fixed place, so they don't move when the title changes.
             float tw = f.title->CalcTextSizeA(f.title->FontSize, FLT_MAX, 0, "Character").x;
             ImGui::SetCursorScreenPos(ImVec2(x0 + tw + 28 * S, std::round(y + (headH - chipH) / 2)));
@@ -1677,24 +2111,7 @@ void Draw(const state::Snapshot& s) {
             if (Chip("Crafting", g.tab == Tab::Crafting, S, f.text)) g.tab = Tab::Crafting;
         }
 
-        float cur = s.player.current[kWeightStat], max = s.player.max[kWeightStat];
-        float frac = max > 0 ? std::clamp(cur / max, 0.0f, 1.0f) : 0.0f;
-        bool over = max > 0 && cur >= max;
-        Rgb color = over ? kDanger : Mix(kWeight, kWarn, std::clamp((frac - 0.75f) / 0.15f, 0.0f, 1.0f));
-        char w[48], count[48];
-        snprintf(w, sizeof(w), "%.0f / %.0f", cur, max);
-        if (inv.maxItems > 0) snprintf(count, sizeof(count), "%d / %d items", int(inv.items.size()), inv.maxItems);
-        else snprintf(count, sizeof(count), "%d items", int(inv.items.size()));
-        float cy = y + headH / 2;
-        ImVec2 wts = f.text->CalcTextSizeA(f.text->FontSize, FLT_MAX, 0, w);
-        ImVec2 cts = f.label->CalcTextSizeA(f.label->FontSize, FLT_MAX, 0, count);
-        float wx = right - wts.x;
-        dl->AddText(f.text, f.text->FontSize, ImVec2(wx, CentredTextY(f.text, cy)), Col(over ? kDanger : kWhite, (over ? 1.0f : 0.9f) * A), w);
-        float bw = 180 * S, bh = 6 * S, bx = wx - 12 * S - bw, by = cy - bh / 2;
-        dl->AddRectFilled(ImVec2(bx, by), ImVec2(bx + bw, by + bh), Col({0, 0, 0}, 0.5f * A), bh / 2);
-        if (frac > 0.003f) dl->AddRectFilled(ImVec2(bx, by), ImVec2(bx + std::max(bh, bw * frac), by + bh), Col(color, A), bh / 2);
-        Icon(dl, icons::kWeight, ImVec2(bx - 14 * S, cy), 16 * S, Col(color, A));
-        dl->AddText(f.label, f.label->FontSize, ImVec2(bx - 34 * S - cts.x, CentredTextY(f.label, cy)), Col(kWhite, 0.55f * A), count);
+        if (!storage) WeightBar(dl, s, right, y + headH / 2, A, S);
         y += headH + 14 * S;
         dl->AddLine(ImVec2(x0, y), ImVec2(right, y), Col(kWhite, 0.07f * A), 1.0f * S);
         y += 16 * S;
@@ -1702,6 +2119,8 @@ void Draw(const state::Snapshot& s) {
     const float bodyTop = y;
     if (inv.station.open) {
         DrawStation(inv, ImVec2(x0, bodyTop), ImVec2(right, p1.y - pad), A, S);
+    } else if (storage) {
+        DrawStorage(s, ImVec2(x0, bodyTop), ImVec2(right, p1.y - pad), sideW, sideGap, A, S);
     } else if (g.tab == Tab::Character) {
         DrawCharacter(s, ImVec2(x0, bodyTop), ImVec2(right, p1.y - pad), A, S);
     } else if (g.tab == Tab::Crafting) {
@@ -1765,57 +2184,11 @@ void Draw(const state::Snapshot& s) {
             }
             my += std::round(f.label->FontSize + 11 * S) + 10 * S;
             ImGui::SetCursorScreenPos(ImVec2(gx0, my));
-            ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 12 * S);
-            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(10 * S, 5 * S));
-            ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(0, 0, 0, 0.45f));
-            ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, ImVec4(0, 0, 0, 0.55f));
-            ImGui::PushStyleColor(ImGuiCol_FrameBgActive, ImVec4(0, 0, 0, 0.65f));
-            ImGui::PushStyleColor(ImGuiCol_PopupBg, ImVec4(kPanel.r, kPanel.g, kPanel.b, 0.97f));
-            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0.45f));
-            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0, 0, 0, 0.6f));
-            ImGui::PushStyleColor(ImGuiCol_Header, ImVec4(kXp.r, kXp.g, kXp.b, 0.3f));
-            ImGui::PushStyleColor(ImGuiCol_HeaderHovered, ImVec4(kXp.r, kXp.g, kXp.b, 0.45f));
-            float sortW = 120 * S;
-            ImGui::SetNextItemWidth(gx1 - gx0 - sortW - 8 * S);
-            ImGui::InputTextWithHint("##search", "Search", g.search, sizeof(g.search));
-            g_typing = ImGui::IsItemActive();
-            ImGui::SameLine(0, 8 * S);
-            ImGui::SetNextItemWidth(sortW);
-            if (ImGui::BeginCombo("##sort", kSortNames[int(g.sort)])) {
-                for (int i = 0; i < int(Sort::Count); ++i)
-                    if (ImGui::Selectable(kSortNames[i], g.sort == Sort(i))) g.sort = Sort(i);
-                ImGui::EndCombo();
-            }
-            ImGui::PopStyleColor(8);
-            ImGui::PopStyleVar(2);
+            SearchAndSort("Search", g.search, sizeof(g.search), g.sort, gx1 - gx0, 120 * S, S);
             ImGui::PopFont();
             my += ImGui::GetFrameHeight() + 12 * S;
 
-            std::vector<const InventoryItem*> shown;
-            std::string needle = Lower(g.search);
-            for (const InventoryItem& it : inv.items) {
-                if (!Matches(it, g.filter)) continue;
-                if (!needle.empty() && Lower(it.name).find(needle) == std::string::npos &&
-                    Lower(it.category).find(needle) == std::string::npos)
-                    continue;
-                shown.push_back(&it);
-            }
-            switch (g.sort) {  // the game keeps the newest last: "Newest" shows those first
-            case Sort::Game: std::reverse(shown.begin(), shown.end()); break;
-            case Sort::Name:
-                std::stable_sort(shown.begin(), shown.end(), [](auto* a, auto* b) { return Lower(a->name) < Lower(b->name); });
-                break;
-            case Sort::Type:
-                std::stable_sort(shown.begin(), shown.end(), [](auto* a, auto* b) {
-                    return a->type != b->type ? a->type < b->type : Lower(a->name) < Lower(b->name);
-                });
-                break;
-            case Sort::Weight:
-                std::stable_sort(shown.begin(), shown.end(), [](auto* a, auto* b) { return a->weight > b->weight; });
-                break;
-            default: break;
-            }
-
+            const std::vector<const InventoryItem*> shown = Shown(inv.items, g.filter, g.search, g.sort);
             const float gridW = gx1 - gx0 - 10 * S;  // room for the scrollbar
             const int cols = std::max(3, int((gridW + gap) / (cell + gap)));
             const float c = std::floor((gridW - (cols - 1) * gap) / cols);
@@ -1901,14 +2274,7 @@ void Draw(const state::Snapshot& s) {
             Details(it, ImVec2(right - detailsW, bodyTop), ImVec2(right, bodyBottom), A, S);
         }
 
-        // Number keys put the item under the cursor on that hotbar slot (again: take it off).
-        if (const InventoryItem* it = Find(inv, g.hovered); it && !it->equipped && it->canSlot && !g_typing) {
-            for (int i = 0; i < state::kHotbarSlots; ++i) {
-                ImGuiKey key = i == 9 ? ImGuiKey_0 : ImGuiKey(ImGuiKey_1 + i);  // keys 1..9, then 0
-                if (ImGui::IsKeyPressed(key, false) && (it->hotbarSlot == i || ((it->hotbarSlots >> i) & 1)))
-                    inventory::Request({it->hotbarSlot == i ? inventory::Op::ClearHotbar : inventory::Op::SetHotbar, it->id, i});
-            }
-        }
+        HotbarKeys(inv);
     }
 
     // For the window procedure.

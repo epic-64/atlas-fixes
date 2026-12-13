@@ -113,6 +113,7 @@ add_executable(hud_preview
     tools/hud_preview/hub_stub.cpp
     tools/hud_preview/skills_sample.cpp
     tools/hud_preview/skills_stub.cpp
+    tools/hud_preview/storage_sample.cpp
     "${CMAKE_CURRENT_BINARY_DIR}/resources.rc")
 target_include_directories(hud_preview PRIVATE src)
 target_compile_definitions(hud_preview PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)

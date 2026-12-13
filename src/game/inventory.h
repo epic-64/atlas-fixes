@@ -43,7 +43,7 @@ enum class Op {
     Craft,        // craft recipe `item`, `slot` times
     Repair,       // repair it with resources from the inventory
     ClearQueue,   // cancel everything in the craft queue
-    // At the open crafting station:
+    // At the open crafting station; putting in and taking out also work at a storage box:
     StationToggle,      // light it or put it out; with an item, puts `slot` of that fuel in and lights it
     StationPut,         // move `slot` of carried stack `item` into it
     StationTake,        // move `slot` of its stack `item` to the player

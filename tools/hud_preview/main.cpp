@@ -30,6 +30,7 @@
 #include "game/state.h"
 #include "game_textures_stub.h"
 #include "skills_sample.h"
+#include "storage_sample.h"
 #include "render/fonts.h"
 #include "render/hud.h"
 #include "render/hub_bar.h"
@@ -445,12 +446,8 @@ int wmain(int argc, wchar_t** argv) {
         af::skills_screen::UseChart(true);
         scenario.replace(0, 5, "skills");
     }
-    if (scenario.starts_with("skills")) {  // "skills", "skills:<tree>[:<skill>]", "skills?<search>"
-        std::map<const void*, std::string> icons;
-        af::preview::LoadSkills(snap.skills, icons);
-        snap.hub.open = snap.hub.ours = true;
-        snap.hub.active = int(af::state::HubTab::Skills);
-        snap.hub.skillPoints = snap.skills.points;
+    std::map<const void*, std::string> icons;  // pictures to load: key, file
+    auto loadIcons = [&] {
         for (auto& [key, file] : icons) {
             std::vector<uint8_t> px;
             UINT iw = 0, ih = 0;
@@ -463,6 +460,17 @@ int wmain(int argc, wchar_t** argv) {
             if (SUCCEEDED(dev->CreateTexture2D(&pictureDesc, &data, &tex)) && SUCCEEDED(dev->CreateShaderResourceView(tex, nullptr, &srv)))
                 af::preview::SetPicture(key, reinterpret_cast<ImTextureID>(srv));
         }
+    };
+    if (scenario.starts_with("storage")) {
+        af::preview::LoadStorage(scenario, snap, icons);
+        loadIcons();
+    }
+    if (scenario.starts_with("skills")) {  // "skills", "skills:<tree>[:<skill>]", "skills?<search>"
+        af::preview::LoadSkills(snap.skills, icons);
+        snap.hub.open = snap.hub.ours = true;
+        snap.hub.active = int(af::state::HubTab::Skills);
+        snap.hub.skillPoints = snap.skills.points;
+        loadIcons();
         if (scenario[std::min<size_t>(6, scenario.size() - 1)] == '?') af::skills_screen::Search(scenario.c_str() + 7);
         if (scenario.size() > 7 && scenario[6] == ':') {
             size_t colon = scenario.find(':', 7);
@@ -490,13 +498,18 @@ int wmain(int argc, wchar_t** argv) {
     // frames, release on frame 100 (to test drag and drop; actions are printed).
     // Or "right" in their place: a right click, to see the context menu. Or "click", "double",
     // or "wheel" (also after a drag's numbers): four notches up, before the drag.
-    bool drag = argc > 7, right = argc == 7 && std::wstring(argv[6]) == L"right";
-    bool twice = argc == 7 && std::wstring(argv[6]) == L"double", click = twice || (argc == 7 && std::wstring(argv[6]) == L"click");
+    // "click <x2> <y2>": a click, then another one there, where the mouse stays.
+    const bool second = argc == 9 && std::wstring(argv[6]) == L"click";
+    const float nextX = second ? float(_wtof(argv[7])) : 0, nextY = second ? float(_wtof(argv[8])) : 0;
+    bool drag = argc > 7 && !second, right = argc == 7 && std::wstring(argv[6]) == L"right";
+    bool twice = argc == 7 && std::wstring(argv[6]) == L"double", click = twice || second || (argc == 7 && std::wstring(argv[6]) == L"click");
     const bool wheel = (argc == 7 || argc == 9) && std::wstring(argv[argc - 1]) == L"wheel";
     float dragX = drag ? float(_wtof(argv[6])) : 0, dragY = drag ? float(_wtof(argv[7])) : 0;
     for (int i = 0; i < kFrames; ++i) {
         float t = drag ? std::clamp((i - 65) / 30.0f, 0.0f, 1.0f) : 0.0f;
         io.AddMousePosEvent(mouseX + (dragX - mouseX) * t, mouseY + (dragY - mouseY) * t);
+        if (second && i > 70) io.AddMousePosEvent(nextX, nextY);
+        if (second && (i == 100 || i == 102)) io.AddMouseButtonEvent(0, i == 100);
         if (right && (i == 60 || i == 62)) io.AddMouseButtonEvent(1, i == 60);
         if (click && (i == 60 || i == 62)) io.AddMouseButtonEvent(0, i == 60);
         if (wheel && i >= 40 && i < 44) io.AddMouseWheelEvent(0, 1);
