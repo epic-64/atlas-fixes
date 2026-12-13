@@ -1164,6 +1164,7 @@ bool StationCraft(const OpenStation& station, void* bag, void* controller, state
     }
     if (!recipe) return false;
     const bool automatic = IsAutomaticRecipe(recipe);
+    count = std::clamp(count, 1, automatic ? 10000 : 100);  // by itself, it's only items moving, not a call for each
     struct Stack {
         state::ItemId id;
         void* cls;
@@ -1333,7 +1334,7 @@ void Update() {
                     if (ok && it.role == state::StationRole::Product) ok = CallTransfer(controller, station.inventory, Pack(it.id), std::max(it.quantity, 1), false);
                 break;
             }
-            case Op::StationCraft: ok = StationCraft(station, inventory, controller, a.item, std::clamp(a.slot, 1, 100)); break;
+            case Op::StationCraft: ok = StationCraft(station, inventory, controller, a.item, a.slot); break;
             case Op::StationClearQueue: ok = fnClearCraftQueue && CallClearCraftQueue(controller, station.inventory); break;
             default: break;
             }

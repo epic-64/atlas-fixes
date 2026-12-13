@@ -102,16 +102,17 @@ One centred panel:
 Mouse: double-click does the item's main action (wear, take off, use, place). Right-click opens the rest. Drag something worn onto the grid to take it off. Keys 1 to 0 over an item put it on that hotbar slot, or take it off if it's already there.
 
 **Crafting stations** (campfire, smithy...: any `APrimalStructureItemContainer` that burns fuel or has recipes of its own; shops and stations with a separate fuel slot keep the game's screen):
-- **What to make:** the station's recipes you've learned (`AShooterPlayerState::HasEngram`, as the game's list decides it), what it makes by itself (`bAutoCraftBlueprint`), and blueprints put inside. The number is how many you can make with what's inside and what you carry.
-- **The recipe:** what it needs, how much is inside and on you, how many to make, and Make. Make first moves what's missing from your inventory into the station, then queues it there. For what the station makes by itself, it only puts the ingredients in.
-- **The station:** fire and fuel time, light/put out (`ServerMultiUse` with entry 0x258), add fuel, its items or yours (click moves a stack to the other side, right-click half or one), Take products, and its queue. A campfire makes everything by itself, each recipe at the same time, so there it's a list of what's in progress. Both lists are split into fuel, ingredients, products and other (`state::StationRole`).
+- **Recipes** (left tab): the station's recipes you've learned (`AShooterPlayerState::HasEngram`, as the game's list decides it), what it makes by itself (`bAutoCraftBlueprint`), and blueprints put inside. The number is how many you can make with what's inside and what you carry. Double-click one to start: what the station makes by itself gets all the ingredients you carry, anything else is one more in the queue.
+- **The recipe:** what it needs, how much is inside and on you, and buttons for 1, 5, 10 or all that act right away. Making first moves what's missing from your inventory into the station, then queues it there. For what the station makes by itself, it only puts the ingredients in.
+- **Inventory** (left tab): what you carry that's fuel, an ingredient or a product here (`state::StationRole`), and blueprints where they'd be recipes. Click a stack or drag it to the right to put it in, right-click for half or one.
+- **The station** (right): fire and fuel time, light/put out (`ServerMultiUse` with entry 0x258), add fuel, what's inside as fuel, ingredients, products and other (click or drag to take), Take products, and its queue. A campfire makes everything by itself, each recipe at the same time, so there it's a list of what's in progress.
 - **Game's screen** switches to the game's own, with a switch back.
 
 Actions run on the game thread through the calls the game's own screen makes (`src/game/inventory.cpp`): `UPrimalItem::LocalUse`, `ServerEquipPawnItem`, `ServerRemovePawnItem`, `ServerSplitItemStack`, `ServerAddItemToSlot` and `ServerRemoveItemFromSlot`. Clicks over our panel are ours, and the rest (the hub's tabs) go to the game. Keys go to the game unless you're typing in the search box or pressing 1 to 0 over an item.
 
 The game's page is hidden through its root canvas (`Inventory/CanvasPanel_0` in the HUD tab), only while ours is up. The page widget itself stays, so it keeps keyboard focus and its keys still close it.
 
-Preview it offline: `build\Release\hud_preview.exe bg.png out.png inventory [mouse x] [mouse y]` (also `station`, `station-out`, `station-smithy`).
+Preview it offline: `build\Release\hud_preview.exe bg.png out.png inventory [mouse x] [mouse y]` (also `station`, `station-bag`, `station-out`, `station-smithy`, `station-smithy-bag`).
 
 ## Roadmap
 

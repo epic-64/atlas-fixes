@@ -243,7 +243,7 @@ af::state::Snapshot MakeScenario(const std::string& name) {
         }
     }
     if (name.starts_with("station")) {  // a lit campfire; "station-out": without fuel; "station-smithy"
-        const bool smithy = name == "station-smithy", out = name == "station-out";
+        const bool smithy = name.starts_with("station-smithy"), out = name == "station-out";
         auto& st = s.inventory.station;
         s.inventory.remote = st.open = true;
         st.name = smithy ? "Smithy" : "Campfire";
@@ -432,6 +432,7 @@ int wmain(int argc, wchar_t** argv) {
         for (auto& st : snap.inventory.stats) st.canLevel = false;
     }
     if (scenario == "crafting") af::inventory_screen::ShowCrafting();
+    if (scenario == "station-bag" || scenario == "station-smithy-bag") af::inventory_screen::ShowStationInventory();
     // Start from full values so the bars animate down like real damage, then settle.
     af::state::Snapshot start = snap;
     for (size_t i = 0; i < 2; ++i) start.player.current[i] = start.player.max[i];
@@ -441,13 +442,16 @@ int wmain(int argc, wchar_t** argv) {
     float mouseX = argc > 5 ? float(_wtof(argv[4])) : -FLT_MAX, mouseY = argc > 5 ? float(_wtof(argv[5])) : -FLT_MAX;
     // Optional drag: press at the mouse position on frame 60, move to <x2> <y2> over 30
     // frames, release on frame 100 (to test drag and drop; actions are printed).
-    // Or "right" in their place: a right click, to see the context menu.
+    // Or "right" in their place: a right click, to see the context menu. Or "click", "double".
     bool drag = argc > 7, right = argc == 7 && std::wstring(argv[6]) == L"right";
+    bool twice = argc == 7 && std::wstring(argv[6]) == L"double", click = twice || (argc == 7 && std::wstring(argv[6]) == L"click");
     float dragX = drag ? float(_wtof(argv[6])) : 0, dragY = drag ? float(_wtof(argv[7])) : 0;
     for (int i = 0; i < kFrames; ++i) {
         float t = drag ? std::clamp((i - 65) / 30.0f, 0.0f, 1.0f) : 0.0f;
         io.AddMousePosEvent(mouseX + (dragX - mouseX) * t, mouseY + (dragY - mouseY) * t);
         if (right && (i == 60 || i == 62)) io.AddMouseButtonEvent(1, i == 60);
+        if (click && (i == 60 || i == 62)) io.AddMouseButtonEvent(0, i == 60);
+        if (twice && (i == 64 || i == 66)) io.AddMouseButtonEvent(0, i == 64);
         if (drag && i == 60) io.AddMouseButtonEvent(0, true);
         if (drag && i == 100) io.AddMouseButtonEvent(0, false);
         ImGui_ImplDX11_NewFrame();
