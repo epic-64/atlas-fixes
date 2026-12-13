@@ -18,14 +18,9 @@ void Read(state::Inventory& out);
 // first. Read all the time: the HUD shows it too.
 void ReadQueue(std::vector<state::CraftJob>& queue);
 
-// Our screen replaces the game's right now: it's open on the player's own inventory, the
-// replacement is switched on ("inventory:enabled" and the UI master switch), and the player
-// hasn't switched to the game's screen. Any thread.
+// Our screen replaces the game's right now: the inventory is open on something we show, and the
+// replacement is switched on ("inventory:enabled" and the UI master switch). Any thread.
 bool Replacing();
-
-// Switches from our screen to the game's while its inventory stays open (for crafting,
-// until we have our own), and back. Any thread. Resets to ours when the inventory closes.
-void ShowGameScreen(bool show);
 
 // Whether the crafting tab is showing, so recipes are read only then. Render thread.
 void SetCraftingVisible(bool visible);

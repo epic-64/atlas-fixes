@@ -137,8 +137,6 @@ std::mutex g_mutex;
 std::vector<Action> g_queue;  // guarded by g_mutex
 std::atomic<bool> g_replacing{false};
 
-std::atomic<bool> g_gameScreen{false};  // the player switched to the game's screen (crafting)
-
 int g_allowSlottingSlot = -1;  // vtable slot of UPrimalItem::AllowSlotting
 
 int FindVirtualSlot(const void* object, uintptr_t function) {
@@ -1293,10 +1291,7 @@ void Read(state::Inventory& out) {
     void* controller = ue::LocalPlayerController();
     void* widget = OpenedInventoryWidget(controller);
     if (!widget) return;
-    if (!CallIsViewingInventoryUI(controller)) {
-        g_gameScreen = false;  // the next time it opens, ours comes first
-        return;
-    }
+    if (!CallIsViewingInventoryUI(controller)) return;
     out.open = true;
     out.remote = Flag(widget, "bHasRemoteInventory");
     void* inventory = OwnInventory();
@@ -1316,8 +1311,6 @@ void Read(state::Inventory& out) {
         }
     }
     out.ours = true;
-    out.gameScreen = g_gameScreen;
-    if (out.gameScreen) return;  // the game's screen is up instead (for crafting)
     g_replacing = true;
 
     ReadLevelling(ue::LocalPawn(), widget, out);
@@ -1373,8 +1366,6 @@ void Read(state::Inventory& out) {
 }
 
 bool Replacing() { return g_replacing; }
-
-void ShowGameScreen(bool show) { g_gameScreen = show; }
 
 void SetCraftingVisible(bool visible) { g_craftVisible = visible; }
 

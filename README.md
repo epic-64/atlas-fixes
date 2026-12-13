@@ -92,7 +92,7 @@ One centred panel:
 **Crafting tab** (recipes are the engrams you've learned; read only while the tab is showing, and only what changed: what each recipe is when you learn one, what you can make when the inventory's contents change, plus a full refresh every 5 s):
 - **Recipes:** a grid with filters (All, Can make, Weapons, Armour, Use, Structures, Other), search, and sorting (makeable first, name, type). A green number is how many your resources make (the game's `GetMaximumAdditionalCrafting`); an anvil marks recipes made at a crafting station (`CanCraftInInventory`); a gold badge counts queued ones. Double-click crafts one; right-click offers 1, 5 or all.
 - **Details:** what it makes, the craft time, each ingredient with what you have against what it needs (red when short; inventory items of the type or, unless the recipe wants that exact type, of its subtypes), and Craft / Craft 5 / Craft all.
-- **Queue:** what's being crafted, with progress and time left on the first, **Cancel all**, and **Game's screen** to switch to the game's own crafting page (with a switch back).
+- **Queue:** what's being crafted, with progress and time left on the first, and **Cancel all**.
 - Crafting goes through `AShooterPlayerController::ServerCraftItem`, once per item; cancelling through `ServerInventoryClearCraftQueue_Implementation`.
 
 **Character tab** (a gold dot on it while you have points to spend):
@@ -105,8 +105,8 @@ Mouse: double-click does the item's main action (wear, take off, use, place). Ri
 - **Recipes** (left tab): the station's recipes you've learned (`AShooterPlayerState::HasEngram`, as the game's list decides it), what it makes by itself (`bAutoCraftBlueprint`), and blueprints put inside. The number is how many you can make with what's inside and what you carry. Double-click one to start: what the station makes by itself gets all the ingredients you carry, anything else is one more in the queue.
 - **The recipe:** what it needs, how much is inside and on you, and buttons for 1, 5, 10 or all that act right away. Making first moves what's missing from your inventory into the station, then queues it there. For what the station makes by itself, it only puts the ingredients in.
 - **Inventory** (left tab): what you carry that's fuel, an ingredient or a product here (`state::StationRole`), and blueprints where they'd be recipes. Click a stack or drag it to the right to put it in, right-click for half or one.
+- **Header:** its name and how many of its slots are used. What you carry and weigh is at the bottom of the Inventory tab.
 - **The station** (right): fire and fuel time, light/put out (`ServerMultiUse` with entry 0x258; with no fuel inside, Light puts some in first), add fuel (wood first, thatch last), what's inside as fuel, ingredients, products and other (click or drag to take), Take products, and its queue. A campfire makes everything by itself, each recipe at the same time, so there it's a list of what's in progress.
-- **Game's screen** switches to the game's own, with a switch back.
 
 **Storage** (a box, or any other `APrimalStructureItemContainer` that neither burns fuel nor makes anything):
 - **You** on the left, **the box** on the right, each a grid. Filters, search and sorting work on both. Double-click a stack or drag it across to move it; right-click for half or one.

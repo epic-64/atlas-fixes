@@ -270,7 +270,6 @@ struct Inventory {
     Station station;
     Storage storage;
     bool ours = false;    // our screen is switched on for it
-    bool gameScreen = false;  // ... but the player switched to the game's (crafting); no items then
     std::vector<InventoryItem> items;     // carried, not worn, in the game's order
     std::vector<InventoryItem> equipped;  // worn
     int maxItems = 0;  // slots; weight is the Weight status value

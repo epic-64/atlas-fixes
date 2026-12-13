@@ -5,8 +5,6 @@
 
 namespace af::inventory {
 
-void ShowGameScreen(bool show) { printf("game screen %d\n", int(show)); }
-
 void SetCraftingVisible(bool) {}
 
 void Request(const Action& a) { printf("action %d on item %u/%u slot %d\n", int(a.op), a.item.id1, a.item.id2, a.slot); }

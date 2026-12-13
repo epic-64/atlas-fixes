@@ -1032,18 +1032,15 @@ void DrawCrafting(const state::Snapshot& s, ImVec2 a, ImVec2 b, float detailsW, 
             dl->AddText(f.label, f.label->FontSize, ImVec2(lx, ly), Col(kWhite, 0.75f * A), line);
         }
 
-        // Right end: cancel everything, and the game's own screen as a fallback.
-        ImGui::PushFont(f.label);
-        float bw1 = f.label->CalcTextSizeA(f.label->FontSize, FLT_MAX, 0, "Game's screen").x + f.label->FontSize * 1.5f;
-        float chipH = std::round(f.label->FontSize + 11 * S), cy = qY + (qCell - chipH) / 2;
-        ImGui::SetCursorScreenPos(ImVec2(b.x - bw1, cy));
-        if (Chip("Game's screen", false, S)) inventory::ShowGameScreen(true);
+        // Right end: cancel everything.
         if (!inv.craftQueue.empty()) {
-            float bw2 = f.label->CalcTextSizeA(f.label->FontSize, FLT_MAX, 0, "Cancel all").x + f.label->FontSize * 1.5f;
-            ImGui::SetCursorScreenPos(ImVec2(b.x - bw1 - 8 * S - bw2, cy));
+            ImGui::PushFont(f.label);
+            const float chipW = f.label->CalcTextSizeA(f.label->FontSize, FLT_MAX, 0, "Cancel all").x + f.label->FontSize * 1.5f;
+            const float chipH = std::round(f.label->FontSize + 11 * S);
+            ImGui::SetCursorScreenPos(ImVec2(b.x - chipW, qY + (qCell - chipH) / 2));
             if (Chip("Cancel all", false, S)) inventory::Request({inventory::Op::ClearQueue, {}, -1});
+            ImGui::PopFont();
         }
-        ImGui::PopFont();
     }
 }
 
@@ -1113,6 +1110,8 @@ void HotbarKeys(const state::Inventory& inv) {
     }
 }
 
+float TextWidth(ImFont* font, const char* text) { return font->CalcTextSizeA(font->FontSize, FLT_MAX, 0, text).x; }
+
 // A thin bar that ends at `right`, filled to `frac`. Returns where it starts.
 float MeterBar(ImDrawList* dl, float right, float cy, float frac, Rgb color, float A, float S) {
     const float bw = 180 * S, bh = 6 * S, bx = right - bw, by = cy - bh / 2;
@@ -1121,8 +1120,8 @@ float MeterBar(ImDrawList* dl, float right, float cy, float frac, Rgb color, flo
     return bx;
 }
 
-// How many items the player carries and their weight, ending at `right`.
-void WeightBar(ImDrawList* dl, const state::Snapshot& s, float right, float cy, float A, float S) {
+// How many items the player carries and their weight, ending at `right`. Returns where it starts.
+float WeightBar(ImDrawList* dl, const state::Snapshot& s, float right, float cy, float A, float S) {
     const fonts::Set& f = ScreenFonts();
     const state::Inventory& inv = s.inventory;
     float cur = s.player.current[kWeightStat], max = s.player.max[kWeightStat];
@@ -1140,6 +1139,20 @@ void WeightBar(ImDrawList* dl, const state::Snapshot& s, float right, float cy, 
     const float bx = MeterBar(dl, wx - 12 * S, cy, frac, color, A, S);
     Icon(dl, icons::kWeight, ImVec2(bx - 14 * S, cy), 16 * S, Col(color, A));
     dl->AddText(f.label, f.label->FontSize, ImVec2(bx - 34 * S - cts.x, CentredTextY(f.label, cy)), Col(kWhite, 0.55f * A), count);
+    return bx - 34 * S - cts.x;
+}
+
+// How full a container or station is, ending at `right`. Returns where it starts.
+float SlotsBar(ImDrawList* dl, int used, int slots, float right, float cy, float A, float S) {
+    const fonts::Set& f = ScreenFonts();
+    char count[48];
+    if (slots > 0) snprintf(count, sizeof(count), "%d / %d slots", used, slots);
+    else snprintf(count, sizeof(count), "%d items", used);
+    const float x = right - TextWidth(f.text, count);
+    dl->AddText(f.text, f.text->FontSize, ImVec2(x, CentredTextY(f.text, cy)), Col(kWhite, 0.9f * A), count);
+    if (slots <= 0) return x;
+    const float frac = std::clamp(float(used) / float(slots), 0.0f, 1.0f);
+    return MeterBar(dl, x - 12 * S, cy, frac, Mix(kWeight, kWarn, std::clamp((frac - 0.85f) / 0.15f, 0.0f, 1.0f)), A, S);
 }
 
 // --- Crafting station ----------------------------------------------------------------------
@@ -1153,7 +1166,6 @@ std::string Shorten(ImFont* font, std::string text, float maxW) {
     return text + "...";
 }
 
-float TextWidth(ImFont* font, const char* text) { return font->CalcTextSizeA(font->FontSize, FLT_MAX, 0, text).x; }
 float ChipWidth(const char* label) {
     ImFont* font = ScreenFonts().label;
     return std::round(TextWidth(font, label) + font->FontSize * 1.5f);
@@ -1618,10 +1630,7 @@ void StationSide(const state::Station& st, ImVec2 a, ImVec2 b, float A, float S)
     }
 
     // What's inside.
-    char count[48];
-    if (st.maxItems > 0) snprintf(count, sizeof(count), "Inside, %d / %d", int(st.items.size()), st.maxItems);
-    else snprintf(count, sizeof(count), "Inside, %d items", int(st.items.size()));
-    dl->AddText(f.text, f.text->FontSize, ImVec2(a.x, CentredTextY(f.text, y + chipH / 2)), Col(kWhite, 0.95f * A), count);
+    dl->AddText(f.text, f.text->FontSize, ImVec2(a.x, CentredTextY(f.text, y + chipH / 2)), Col(kWhite, 0.95f * A), "Inside");
     if (std::any_of(st.items.begin(), st.items.end(), [](const InventoryItem& it) { return it.role == state::StationRole::Product; })) {
         ImGui::PushFont(f.label);
         ImGui::SetCursorScreenPos(ImVec2(b.x - ChipWidth("Take products"), y));
@@ -1649,7 +1658,8 @@ void StationSide(const state::Station& st, ImVec2 a, ImVec2 b, float A, float S)
         dl->AddText(f.label, f.label->FontSize, ImVec2(a.x, hintY), Col(kWhite, 0.58f * A), "Click or drag to take");
 }
 
-void DrawStation(const state::Inventory& inv, ImVec2 a, ImVec2 b, float A, float S) {
+void DrawStation(const state::Snapshot& s, ImVec2 a, ImVec2 b, float A, float S) {
+    const state::Inventory& inv = s.inventory;
     if (g.stationKey != inv.station.key) {  // another station: start fresh
         g.stationKey = inv.station.key;
         g.stationRecipe = {};
@@ -1658,7 +1668,7 @@ void DrawStation(const state::Inventory& inv, ImVec2 a, ImVec2 b, float A, float
     }
     const state::Station& st = inv.station;
     const fonts::Set& f = ScreenFonts();
-    const float gap = 24 * S, leftW = 340 * S, rightW = 372 * S, chipH = std::round(f.label->FontSize + 11 * S);
+    const float gap = 24 * S, leftW = 340 * S, rightW = 372 * S, weightH = std::round(f.text->FontSize + 4 * S);
     const ImVec2 side(b.x - rightW, a.y);
 
     const bool bag = g.stationBag || st.recipes.empty();
@@ -1673,14 +1683,14 @@ void DrawStation(const state::Inventory& inv, ImVec2 a, ImVec2 b, float A, float
         ImGui::GetWindowDrawList()->AddText(f.label, f.label->FontSize, ImVec2(ImGui::GetItemRectMax().x + 18 * S, CentredTextY(f.label, a.y + tabH / 2)),
                                             Col(kWhite, 0.62f * A), "Click or drag to put in, right-click for less");
 
-    ImGui::PushFont(f.label);
-    ImGui::SetCursorScreenPos(ImVec2(a.x, b.y - chipH));
-    if (Chip("Game's screen", false, S)) inventory::ShowGameScreen(true);
-    ImGui::PopFont();
     if (bag) {
-        StationBag(inv, ImVec2(a.x, top), ImVec2(side.x - gap, b.y - chipH - 12 * S), A, S);
+        StationBag(inv, ImVec2(a.x, top), ImVec2(side.x - gap, b.y - weightH - 12 * S), A, S);
+        // What you carry, on your side: the header has the station's own.
+        const float cy = b.y - weightH / 2, x = WeightBar(ImGui::GetWindowDrawList(), s, side.x - gap, cy, A, S);
+        ImGui::GetWindowDrawList()->AddText(f.text, f.text->FontSize, ImVec2(x - 12 * S - TextWidth(f.text, "You"), CentredTextY(f.text, cy)),
+                                            Col(kWhite, 0.9f * A), "You");
     } else {
-        StationRecipes(st, ImVec2(a.x, top), ImVec2(a.x + leftW, b.y - chipH - 12 * S), A, S);
+        StationRecipes(st, ImVec2(a.x, top), ImVec2(a.x + leftW, b.y), A, S);
         StationRecipe(st, ImVec2(a.x + leftW + gap, a.y), ImVec2(side.x - gap, b.y), A, S);
     }
     StationSide(st, side, b, A, S);
@@ -1893,16 +1903,7 @@ void StorageHeader(const state::Snapshot& s, float x0, float leftEnd, float righ
     dl->AddText(f.title, f.title->FontSize, ImVec2(x0, CentredTextY(f.title, cy)), Col(kWhite, A), "You");
     WeightBar(dl, s, leftEnd, cy, A, S);
 
-    char count[48];
-    const int used = int(box.items.size());
-    if (box.maxItems > 0) snprintf(count, sizeof(count), "%d / %d slots", used, box.maxItems);
-    else snprintf(count, sizeof(count), "%d items", used);
-    float end = right - TextWidth(f.text, count);
-    dl->AddText(f.text, f.text->FontSize, ImVec2(end, CentredTextY(f.text, cy)), Col(kWhite, 0.9f * A), count);
-    if (box.maxItems > 0) {
-        const float frac = std::clamp(float(used) / float(box.maxItems), 0.0f, 1.0f);
-        end = MeterBar(dl, end - 12 * S, cy, frac, Mix(kWeight, kWarn, std::clamp((frac - 0.85f) / 0.15f, 0.0f, 1.0f)), A, S);
-    }
+    const float end = SlotsBar(dl, int(box.items.size()), box.maxItems, right, cy, A, S);
     float x = rightStart;
     if (box.icon) {
         const float r = 18 * S;
@@ -1937,9 +1938,7 @@ void DrawStorage(const state::Snapshot& s, ImVec2 a, ImVec2 b, float sideW, floa
     const float sortW = 120 * S, searchX = std::max(ImGui::GetCursorScreenPos().x + 18 * S, b.x - sideW);
     ImGui::SetCursorScreenPos(ImVec2(searchX, a.y));
     SearchAndSort("Search both sides", g.storageSearch, sizeof(g.storageSearch), g.storageSort, b.x - searchX, sortW, S);
-    const float top = a.y + std::max(chipH, ImGui::GetFrameHeight() + 4 * S) + 12 * S, bottom = b.y - chipH - 12 * S;
-    ImGui::SetCursorScreenPos(ImVec2(a.x, b.y - chipH));
-    if (Chip("Game's screen", false, S)) inventory::ShowGameScreen(true);
+    const float top = a.y + std::max(chipH, ImGui::GetFrameHeight() + 4 * S) + 12 * S, bottom = b.y;
     ImGui::PopFont();
 
     const std::vector<const InventoryItem*> mine = Shown(inv.items, g.filter, g.storageSearch, g.storageSort);
@@ -2012,10 +2011,10 @@ void Draw(const state::Snapshot& s) {
     const state::Inventory& inv = s.inventory;
     bool open = inv.open && inv.ours;
     float dt = ImGui::GetIO().DeltaTime;
-    g.alpha = open && !inv.gameScreen ? Approach(g.alpha, 1.0f, 14.0f, dt) : 0.0f;
+    g.alpha = open ? Approach(g.alpha, 1.0f, 14.0f, dt) : 0.0f;
     g_active = open;
     g_typing = g_overItem = g_captureAll = false;
-    inventory::SetCraftingVisible(open && !inv.gameScreen && !inv.remote && g.tab == Tab::Crafting);
+    inventory::SetCraftingVisible(open && !inv.remote && g.tab == Tab::Crafting);
     if (!open) return;
     const float S = fonts::Get().scale;
     const fonts::Set& f = ScreenFonts();
@@ -2023,35 +2022,6 @@ void Draw(const state::Snapshot& s) {
     const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
                                    ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBringToFrontOnFocus |
                                    ImGuiWindowFlags_NoScrollWithMouse;
-
-    // The game's screen is up for crafting: only a switch back, bottom right.
-    if (inv.gameScreen) {
-        ImGui::PushFont(f.label);
-        const char* ours = inv.station.open ? "Station" : inv.storage.open ? "Storage" : "Inventory";
-        float w = f.label->CalcTextSizeA(f.label->FontSize, FLT_MAX, 0, ours).x +
-                  f.label->CalcTextSizeA(f.label->FontSize, FLT_MAX, 0, "Game's").x + 40 * S + 6 * S;
-        ImVec2 size(w + 16 * S, 24 * S + 16 * S), pos(screen.x - size.x - 30 * S, screen.y - size.y - 30 * S);
-        ImGui::SetNextWindowPos(pos);
-        ImGui::SetNextWindowSize(size);
-        ImGui::SetNextWindowBgAlpha(0);
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8 * S, 8 * S));
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0);
-        if (ImGui::Begin("##af_inventory_switch", nullptr, flags)) {
-            ImDrawList* dl = ImGui::GetWindowDrawList();
-            dl->AddRectFilled(pos, ImVec2(pos.x + size.x, pos.y + size.y), Col(kPanel, 0.9f), size.y / 2);
-            if (Chip(ours, false, S)) inventory::ShowGameScreen(false);
-            ImGui::SameLine(0, 6 * S);
-            Chip("Game's", true, S);
-        }
-        ImGui::End();
-        ImGui::PopStyleVar(2);
-        ImGui::PopFont();
-        g_x0 = pos.x;
-        g_y0 = pos.y;
-        g_x1 = pos.x + size.x;
-        g_y1 = pos.y + size.y;
-        return;
-    }
 
     const float A = g.alpha;
     g.hovered = {};
@@ -2111,14 +2081,16 @@ void Draw(const state::Snapshot& s) {
             if (Chip("Crafting", g.tab == Tab::Crafting, S, f.text)) g.tab = Tab::Crafting;
         }
 
-        if (!storage) WeightBar(dl, s, right, y + headH / 2, A, S);
+        // The top right is about what's open: a station's slots, or else what you carry.
+        if (station) SlotsBar(dl, int(inv.station.items.size()), inv.station.maxItems, right, y + headH / 2, A, S);
+        else if (!storage) WeightBar(dl, s, right, y + headH / 2, A, S);
         y += headH + 14 * S;
         dl->AddLine(ImVec2(x0, y), ImVec2(right, y), Col(kWhite, 0.07f * A), 1.0f * S);
         y += 16 * S;
     }
     const float bodyTop = y;
     if (inv.station.open) {
-        DrawStation(inv, ImVec2(x0, bodyTop), ImVec2(right, p1.y - pad), A, S);
+        DrawStation(s, ImVec2(x0, bodyTop), ImVec2(right, p1.y - pad), A, S);
     } else if (storage) {
         DrawStorage(s, ImVec2(x0, bodyTop), ImVec2(right, p1.y - pad), sideW, sideGap, A, S);
     } else if (g.tab == Tab::Character) {
