@@ -308,7 +308,8 @@ void ReadFound(void* ps, bool say) {
 }
 
 // UFogOfWar::RegionFOWDataMap: per atlas a grid of bytes over the whole of it, not 0 where
-// the player has been (UFogOfWar::IsLocationVisible).
+// the player has been (UFogOfWar::IsLocationVisible). Keyed by the atlas's name; the main one's
+// may be empty. It's large (5632 square for 11 by 11 regions), so only every few are read.
 void ReadFog(bool say) {
     bool none = false;
     std::shared_ptr<state::Fog> fog;
@@ -326,17 +327,25 @@ void ReadFog(bool say) {
             const std::string name = ue::ReadFString(pair, 0, 64);
             if (!SafeRead(data, off.fogBuffer, buffer) || !SafeRead(data, off.fogW, w) || !SafeRead(data, off.fogH, h)) continue;
             if (say) log::Info("atlas: fog \"{}\" {}x{}, {} bytes", name, w, h, buffer.num);
-            if (fog || name.empty() || name != main || w <= 0 || h <= 0 || w > 4096 || h > 4096 || buffer.num != w * h) continue;
+            if (fog || name != main || w <= 0 || h <= 0 || w > 16384 || h > 16384 || buffer.num != w * h) continue;
+            const int step = (std::max(w, h) + 767) / 768;
             fog = std::make_shared<state::Fog>();
-            fog->w = w;
-            fog->h = h;
-            fog->seen.resize(size_t(buffer.num));
-            if (!SafeCopy(fog->seen.data(), buffer.data, fog->seen.size())) fog.reset();
-            if (fog)
-                for (uint8_t& b : fog->seen) b = b ? 255 : 0;
+            fog->w = w / step;
+            fog->h = h / step;
+            fog->seen.resize(size_t(fog->w) * size_t(fog->h));
+            std::vector<uint8_t> row(static_cast<size_t>(w));
+            for (int y = 0; y < fog->h && fog; ++y) {
+                if (!SafeCopy(row.data(), buffer.data + ptrdiff_t(y * step + step / 2) * w, row.size())) {
+                    fog.reset();
+                    break;
+                }
+                for (int x = 0; x < fog->w; ++x) fog->seen[size_t(y) * size_t(fog->w) + size_t(x)] = row[size_t(x * step + step / 2)] ? 255 : 0;
+            }
         }
     }
-    if (say) log::Info("atlas: fog {}", none ? "switched off by the world" : fog ? "read" : "not found: everything shows");
+    if (say && fog)
+        log::Info("atlas: fog read, {:.2f}% of the world seen", 100.0 * double(std::count(fog->seen.begin(), fog->seen.end(), 255)) / double(fog->seen.size()));
+    else if (say) log::Info("atlas: fog {}", none ? "switched off by the world" : "not found: everything shows");
     if (!fog != !g.seen || (fog && fog->seen != g.seen->seen)) g.seen = std::move(fog);
 }
 
@@ -388,16 +397,15 @@ void Run(const Request& r, const world_map::World& world) {
         log::Info("atlas: no more than {} markers", most);
         return;
     }
-    // Which atlas it's on, as the game's map names the one it shows.
-    std::string atlas = g.page ? ue::ReadFString(Pointer(g.page, off.map), off.atlasKey, 64) : std::string();
-    if (atlas.empty()) atlas = "Main";
+    // Which atlas it's on, as the game's map names the one it shows; may be empty.
+    const std::string atlas = g.page ? ue::ReadFString(Pointer(g.page, off.map), off.atlasKey, 64) : std::string();
     GameString name{}, sub{};
     if (!MakeString(r.name, name) || !MakeString(atlas, sub)) return;
     auto part = [&](int shift) { return std::pow(float(r.color >> shift & 0xFF) / 255, 2.2f); };
     const Color color{part(16), part(8), part(0), 1};
     const float east = r.x / float(world.columns) * 200 - 100, north = 100 - r.y / float(world.rows) * 200;
     const bool ok = CallAddMarker(profile, &name, east, north, &color, &sub);
-    log::Info("atlas: marker \"{}\" at {:.2f} {:.2f} on {}: {}", r.name, east, north, atlas, ok ? "added" : "refused");
+    log::Info("atlas: marker \"{}\" at {:.2f} {:.2f} on \"{}\": {}", r.name, east, north, atlas, ok ? "added" : "refused");
 }
 
 std::wstring GameFolder() {  // ShooterGame, two up from Binaries/Win64
