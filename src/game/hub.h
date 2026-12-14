@@ -20,6 +20,9 @@ void Read(state::Hub& out);
 // is open on that tab.
 void* OpenPage(state::HubTab tab);
 
+// Game thread: the hub is still showing, also while its closing animation plays.
+bool OnScreen();
+
 // Any thread: switch the hub to a tab (EHubSubMenu, 0..6), or close it. Run on the game
 // thread by Update().
 void ShowTab(int tab);

@@ -471,6 +471,10 @@ int wmain(int argc, wchar_t** argv) {
         af::preview::LoadStorage(scenario, snap, icons);
         loadIcons();
     }
+    if (scenario.starts_with("ship")) {
+        af::preview::LoadShip(scenario, snap, icons);
+        loadIcons();
+    }
     if (scenario.starts_with("skills")) {  // "skills", "skills:<skill>", "skills?<search>"
         af::preview::LoadSkills(snap.skills, icons);
         snap.hub.open = snap.hub.ours = true;

@@ -98,6 +98,16 @@ bool CallClickedButton(void* hub, void* button) {
     }
 }
 
+// On screen: FullScreenWidget (a TWeakPtr: object, reference controller) is alive, the test
+// UUserWidget::AddToViewport makes itself. (UPrimalUI::bAddedToViewportClient isn't it:
+// AddToViewport doesn't set it.)
+bool HasWidget(void* hub) {
+    void *widget = nullptr, *controller = nullptr;
+    int32_t sharedRefs = 0;
+    return SafeRead(hub, off.fullScreenWidget, widget) && SafeRead(hub, off.fullScreenWidget + int32_t(sizeof(void*)), controller) &&
+           SafeRead(controller, 0, sharedRefs) && sharedRefs > 0;
+}
+
 // Why the hub doesn't count as open, or null if it does.
 const char* WhyClosed(void* hub) {
     // The HUD can keep its pointer after the hub is deleted.
@@ -105,16 +115,7 @@ const char* WhyClosed(void* hub) {
     if (!ue::IsA(hub, "UI_Hub")) return "not a UI_Hub";
     uint8_t closing = 0;
     if (!SafeRead(hub, off.closing, closing) || closing) return "closing";
-    // On screen: FullScreenWidget (a TWeakPtr: object, reference controller) is alive, the
-    // test UUserWidget::AddToViewport makes itself. (UPrimalUI::bAddedToViewportClient
-    // isn't it: AddToViewport doesn't set it.)
-    void *widget = nullptr, *controller = nullptr;
-    int32_t sharedRefs = 0;
-    if (!SafeRead(hub, off.fullScreenWidget, widget) || !widget ||
-        !SafeRead(hub, off.fullScreenWidget + int32_t(sizeof(void*)), controller) || !controller ||
-        !SafeRead(controller, 0, sharedRefs) || sharedRefs <= 0)
-        return "not on screen";
-    return nullptr;
+    return HasWidget(hub) ? nullptr : "not on screen";
 }
 
 void* OpenHub() {
@@ -217,6 +218,12 @@ bool Init() {
               off.widgetSlot >= 0 && off.slotParent >= 0 && fnClickedButton;
     if (!ok) log::Error("hub: required symbols missing");
     return ok;
+}
+
+bool OnScreen() {
+    void *hud = nullptr, *hub = nullptr;
+    return SafeRead(ue::LocalPlayerController(), off.myHud, hud) && SafeRead(hud, off.openHub, hub) && ue::IsLive(hub) &&
+           ue::IsA(hub, "UI_Hub") && HasWidget(hub);
 }
 
 void Read(state::Hub& out) {

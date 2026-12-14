@@ -45,6 +45,13 @@ void* ClassOf(const void* object);
 bool IsChildOf(const void* cls, const void* base);
 void* DefaultObject(const void* cls);
 
+// Which vtable entry `function` is, for every class derived from `baseClass` (named as for IsA):
+// `function` has to be baseClass's own version. -2 if it isn't there or `object` is no baseClass.
+// It's looked up in baseClass's vtable, not the object's: a vtable has no end mark, so where the
+// object's class overrides the function, a search of its vtable runs on into the next class's and
+// finds an entry that is something else entirely on other classes.
+int FindVirtualSlot(const void* object, std::string_view baseClass, uintptr_t function);
+
 int32_t ObjectCount();
 
 // Whether `object` is a UObject that still exists: the engine's object table has it at its

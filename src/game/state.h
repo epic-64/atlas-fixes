@@ -264,12 +264,52 @@ struct Storage {
     int maxItems = 0;  // slots, 0 if unlimited
 };
 
-// The game's inventory screen, while it shows the player's own inventory, a station's or a box's.
+// One of the player's ships, opened from its own menu.
+struct ShipUpgrade {
+    int stat = 0;                // EPrimalCharacterStatusValue, what a point goes into
+    const void* icon = nullptr;  // UTexture2D*, the game's
+    std::string name, value;     // in the game's words: "Additional weight", "110%"
+    std::string gain;            // what the next point adds, "" if unknown
+    bool canLevel = false;       // a point can go into it right now
+};
+struct ShipBox {  // a chest on board
+    const void* icon = nullptr;  // UTexture2D*, of the item it was placed from
+    std::string name;
+    int items = 0, maxItems = 0;  // stacks inside, and slots (0 if unlimited)
+    bool inReach = false;         // the game lets the player open it from where they stand
+};
+struct Ship {
+    bool open = false;
+    const void* key = nullptr;  // tells ships apart
+    std::string name, condition;  // "Anchored"...
+    float quality = 1;
+    int level = 0, points = 0;  // points to spend
+    float xp = 0, xpNext = 0;   // xpNext 0: no further level
+    int levelPrice = 0;         // gold the next level can be bought for, 0 if it can't
+    bool canPay = false;
+    float cargo = 0, cargoMax = 0;  // weight
+    int crew = 0, crewMax = 0;
+    int planks = 0, plankPlaces = 0, planksDamaged = 0;
+    int sails = 0, sailsDamaged = 0;
+    float plankHealth = 1, sailHealth = 1;  // averages, 0..1
+    std::vector<ShipUpgrade> upgrades;
+    // Repairing: every damaged part of the ship, sails and furniture too
+    bool canRepairAll = false;  // false when the world runs elsewhere (someone's server)
+    int damaged = 0, repairing = 0;
+    int affordable = 0;  // damaged parts there are materials for, each on its own
+    int cooling = 0;     // hit too recently to be repaired yet
+    bool fromShipBox = false;  // the ship's resource box pays too (a repair hammer is in hand)
+    std::vector<Ingredient> repairNeeds;  // for all of them
+    std::vector<ShipBox> boxes;
+};
+
+// The game's inventory screen, while it shows the player's own inventory, a station's, a box's or a ship's.
 struct Inventory {
     bool open = false;    // the game's inventory screen is up
     bool remote = false;  // ... with another inventory: ours stays out unless it's one of these
     Station station;
     Storage storage;
+    Ship ship;
     bool ours = false;    // our screen is switched on for it
     std::vector<InventoryItem> items;     // carried, not worn, in the game's order
     std::vector<InventoryItem> equipped;  // worn

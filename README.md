@@ -85,7 +85,7 @@ The icons are Lucide (ISC), embedded in the DLL. Text uses Windows' Segoe UI Sem
 
 ## Inventory screen (preview)
 
-`src/render/inventory_screen.cpp` is our own inventory screen; it doesn't follow the game's layout. It's off by default: switch it on in the overlay's **Inventory** tab. It shows while the game's inventory (a page of the hub) is open on your own items, and the whole game page is hidden meanwhile (the hub's tabs stay). At a crafting station it becomes the station screen, and at a storage box the storage screen (both below); with a creature open, the game's screen shows as usual. F8 brings back the game's screen, as it does for the HUD.
+`src/render/inventory_screen.cpp` is our own inventory screen; it doesn't follow the game's layout. It's off by default: switch it on in the overlay's **Inventory** tab. It shows while the game's inventory (a page of the hub) is open on your own items, and the whole game page is hidden meanwhile (the hub's tabs stay). At a crafting station it becomes the station screen, at a storage box the storage screen, and on one of your ships the ship's page (all below); with a creature open, the game's screen shows as usual. F8 brings back the game's screen, as it does for the HUD.
 
 One centred panel:
 - **Header:** Items / Character / Crafting tabs, item count and a weight bar, amber near capacity and red when over. Closing the inventory goes back to ours.
@@ -123,6 +123,13 @@ Mouse: double-click does the item's main action (wear, take off, use, place). Ri
 - Items the box won't take now are dimmed: that's the game's own answer (`UPrimalInventoryComponent::RemoteInventoryAllowAddItems`), asked again when either side changes.
 - **Shops** (the Shipyardsman, the Crew Recruiter; `bUseViewerInventoryForCraftingResources`): only the recipes, paid straight from your inventory. Their recipes, like a shipyard's, are blueprints the inventory comes with (`bForceInventoryBlueprints`), which is what tells them from a chest with blueprints in it.
 - Moves use the station's transfer calls, at most 24 stacks a tick.
+
+**Ship** (`src/game/ship.cpp`; the inventory of an `APrimalRaft`):
+- **Header:** its name, whether it's anchored, its quality, and its level and XP. When the game offers the next level for gold, a button buys it (`ServerPurchaseShipNextLevel`).
+- **Cargo, crew, planks and sails:** how many of how many, and what's free, too much or damaged. Cargo and crew are the numbers the game's page shows.
+- **Repair all** starts repairing every damaged part there are materials for: planks, sails (frame and canvas) and everything built on the ship. Each part goes through the game's own Repair entry (`TryMultiUse` with 0xCA, or 0x2313 for a sail's canvas) and costs the same; the mod only asks for the materials first, because the game's handler doesn't. Before calling it checks by name that the entry is the part's `TryMultiUse`, and it stops at the first part that isn't being repaired afterwards: a wrong vtable entry once ran `PlayDying` on the planks and sank the ship. As in the game, the materials come from your inventory, and from the ship's resource box too while you hold a repair hammer, and a part that was just hit has to wait. Pointing at it lists what it takes. It works on parts out of reach, so only where the game itself runs the world, not on someone else's server.
+- **Open cargo:** a ship has no storage of its own, only the chests on it. With one, the button opens it; with more, it lists them. The game decides which are close enough (`RemoteInventoryAllowViewing`).
+- **Upgrades:** the ones the game's page offers, with its names, values and icons, what the next point adds (as `ServerApplyLevelUp` computes it for a ship), and a **+** while there are points to spend.
 
 Actions run on the game thread through the calls the game's own screen makes (`src/game/inventory.cpp`): `UPrimalItem::LocalUse`, `ServerEquipPawnItem`, `ServerRemovePawnItem`, `ServerSplitItemStack`, `ServerAddItemToSlot` and `ServerRemoveItemFromSlot`. Clicks over our panel are ours, and the rest (the hub's tabs) go to the game. Keys go to the game unless you're typing in the search box or pressing 1 to 0 over an item.
 

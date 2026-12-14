@@ -38,6 +38,11 @@ enum class Op {
     Craft,        // craft recipe `item`, `slot` times
     Repair,       // repair it with resources from the inventory
     ClearQueue,   // cancel everything in the craft queue
+    // On the open ship's page:
+    ShipLevelUp,    // spend one of its points on stat `slot`
+    ShipBuyLevel,   // buy its next level with gold
+    ShipRepairAll,  // start repairing every damaged part there are materials for
+    ShipOpenBox,    // close the page and open chest `slot` (of Ship::boxes) on board
     // At the open crafting station; putting in and taking out also work at a storage box:
     StationToggle,      // light it or put it out; with an item, puts `slot` of that fuel in and lights it
     StationPut,         // move `slot` of carried stack `item` into it

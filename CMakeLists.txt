@@ -75,6 +75,7 @@ add_library(atlas_fixes SHARED
     src/game/atlas.cpp
     src/game/world_map.cpp
     src/game/inventory.cpp
+    src/game/ship.cpp
     src/game/canvas_text.cpp
     src/game/wild_levels.cpp
     src/game/free_camera.cpp

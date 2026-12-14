@@ -14,4 +14,7 @@ namespace af::preview {
 // "storage", "storage-full" (more items than slots on screen) or "storage-empty".
 void LoadStorage(const std::string& scenario, state::Snapshot& out, std::map<const void*, std::string>& icons);
 
+// "ship", "ship-new" (no chests, nothing damaged, no points) or "ship-worn" (too much of everything).
+void LoadShip(const std::string& scenario, state::Snapshot& out, std::map<const void*, std::string>& icons);
+
 }  // namespace af::preview

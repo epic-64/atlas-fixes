@@ -125,4 +125,58 @@ void LoadStorage(const std::string& scenario, state::Snapshot& out, std::map<con
     out.player.max[7] = 300;
 }
 
+void LoadShip(const std::string& scenario, state::Snapshot& out, std::map<const void*, std::string>& icons) {
+    wchar_t folder[MAX_PATH] = L"";
+    const bool haveIcons = GetEnvironmentVariableW(L"ATLAS_ICONS", folder, MAX_PATH) > 0;
+    uintptr_t nextKey = 0x3000;
+    auto icon = [&](const char* name) -> const void* {
+        const std::string file = (std::filesystem::path(folder) / (std::string(name) + ".png")).string();
+        if (!haveIcons || !std::filesystem::exists(file)) return nullptr;
+        const void* key = reinterpret_cast<const void*>(nextKey += 16);
+        icons[key] = file;
+        return key;
+    };
+    out.showHud = false;
+    out.hub.open = out.hub.ours = true;
+    out.hub.active = int(state::HubTab::Inventory);
+    state::Inventory& inv = out.inventory;
+    inv = {};
+    inv.open = inv.ours = inv.remote = true;
+    state::Ship& s = inv.ship;
+    s.open = true;
+    s.key = &s;
+    s.name = "Ramshackle Sloop";
+    s.condition = "Anchored";
+    s.level = 3, s.points = 2, s.xp = 18, s.xpNext = 40;
+    s.cargo = 533, s.cargoMax = 1200, s.crew = 1, s.crewMax = 5;
+    s.planks = s.plankPlaces = 12, s.sails = 1;
+    s.canRepairAll = true;
+    const bool can = scenario != "ship-new";
+    s.upgrades = {{0, icon("Item_SmallSail_Icon"), "Sturdiness", "110%", "+10%", can},
+                  {1, icon("Item_HeavyShield_Icon"), "Resistance", "100%", "+2.5%", can},
+                  {3, icon("Item_SimpleBed_Icon"), "Extra beds", "0", "+1", can},
+                  {7, icon("Item_StorageBoxLarge_Icon"), "Additional weight", "1200", "+60", can},
+                  {8, icon("Item_CannonBall_Icon"), "Ship weapons damage", "100%", "+5%", can},
+                  {11, icon("Skill_TalentedCrew_Icon"), "Additional crew", "5", "+1", can}};
+    const void* box = icon("Item_StorageBoxLarge_Icon");
+    if (scenario == "ship-new") {
+        s.points = 0;
+        return;
+    }
+    s.planksDamaged = 1, s.plankHealth = 0.94f;
+    s.damaged = 2, s.affordable = 2;
+    s.repairNeeds = {{icon("Oak_Icon"), "Wood", 34, 212}, {icon("Reed_Icon"), "Thatch", 18, 40}, {icon("Hemp_Icon"), "Fiber", 12, 300}};
+    s.boxes = {{box, "Ship Resources Box", 14, 100, true}, {box, "Large Storage Box", 9, 60, true}, {icon("Item_StorageBoxSmall_Icon"), "Food", 5, 30, false}};
+    if (scenario != "ship-worn") return;
+    s.name = "The Unsinkable Grey Gull of the Northern Passage";
+    s.condition = "Not anchored";
+    s.quality = 1.24f;
+    s.level = 28, s.xp = 18244, s.xpNext = 19400, s.levelPrice = 1250, s.canPay = true;
+    s.cargo = 12533, s.cargoMax = 12000, s.crew = 14, s.crewMax = 12;
+    s.planks = 10, s.planksDamaged = 7, s.plankHealth = 0.41f, s.sails = 3, s.sailsDamaged = 3, s.sailHealth = 0.18f;
+    s.damaged = 23, s.affordable = 6;
+    s.repairNeeds[0].need = 1240;
+    s.upgrades[1].canLevel = false;
+}
+
 }  // namespace af::preview

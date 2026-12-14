@@ -16,6 +16,7 @@
 #include "core/log.h"
 #include "core/pdb.h"
 #include "game/safe_read.h"
+#include "game/ship.h"
 #include "game/ue.h"
 
 namespace af::inventory {
@@ -39,6 +40,7 @@ struct {
     // which has one UStatWidget per stat it offers (null or collapsed for the others).
     // Crafting stations: the opened screen's remote panel, and the structure
     int32_t remotePanel = -1, panelInventory = -1, panelTrading = -1;
+    int32_t viewing = -1;  // UUI_Inventory::ViewingInventoryComp: whose page it is
     int32_t structureName = -1, boxName = -1, fuelTypes = -1, fuelIntervals = -1, fuelPerInterval = -1;
     int32_t fuelMultiplier = -1, fuelGives = -1, fuelTimeCache = -1, stationEngram = -1, itemEngram = -1, playerState = -1;
     int32_t placedFrom = -1;  // APrimalStructure::ConsumesPrimalItem
@@ -140,16 +142,7 @@ std::atomic<bool> g_replacing{false};
 
 int g_allowSlottingSlot = -1;  // vtable slot of UPrimalItem::AllowSlotting
 
-int FindVirtualSlot(const void* object, uintptr_t function) {
-    void** vtable = nullptr;
-    if (!function || !SafeRead(object, 0, vtable)) return -2;
-    for (int i = 0; i < 1024; ++i) {
-        uintptr_t entry = 0;
-        if (!SafeRead(vtable, i * int32_t(sizeof(void*)), entry) || !entry) break;
-        if (entry == function) return i;
-    }
-    return -2;
-}
+using ue::FindVirtualSlot;
 
 // --- Guarded calls (no C++ objects with destructors in here: __try needs that) ----------
 
@@ -612,6 +605,8 @@ bool Init() {
 
     off.remotePanel = pdb::Offset("UUI_Inventory", "RemoteInventoryPanel");
     off.panelInventory = pdb::Offset("UInventoryPanelWidget", "InventoryComp");
+    off.viewing = pdb::Offset("UUI_Inventory", "ViewingInventoryComp");
+    ship::Init();
     off.panelTrading = pdb::Offset("UInventoryPanelWidget", "bIsTradingInventory");
     off.structureName = pdb::Offset("APrimalTargetableActor", "DescriptiveName");
     off.boxName = pdb::Offset("APrimalStructureItemContainer", "BoxName");
@@ -977,7 +972,7 @@ void HotbarSlots(void* item, void* inventory, const ue::TArray<void*>& slotArray
         it.hotbarSlots = kAll;
         return;
     }
-    if (g_allowSlottingSlot == -1) g_allowSlottingSlot = FindVirtualSlot(item, addrAllowSlotting);
+    if (g_allowSlottingSlot == -1) g_allowSlottingSlot = FindVirtualSlot(item, "PrimalItem", addrAllowSlotting);
     bool allowed = true;
     if (g_allowSlottingSlot < 0 || !CallAllowSlotting(item, g_allowSlottingSlot, inventory, -1, allowed) || allowed) {
         it.hotbarSlots = kAll;  // (unknown: let the server decide)
@@ -1001,7 +996,7 @@ void HotbarSlots(void* item, void* inventory, const ue::TArray<void*>& slotArray
 void ReadRepair(void* item, const std::vector<std::pair<void*, int>>& stock, state::InventoryItem& it) {
     if (it.durability < 0 || it.durability >= 1 || !fnRepairItem || !fnMeetRepair || !addrCanRepair) return;
     static int slot = -1;
-    if (slot == -1) slot = FindVirtualSlot(item, addrCanRepair);
+    if (slot == -1) slot = FindVirtualSlot(item, "PrimalItem", addrCanRepair);
     if (slot < 0) return;
     if (IsRepairing(item)) {
         it.repair = state::Repair::Queued;
@@ -1064,6 +1059,14 @@ OpenStation FindOpenStation(void* widget) {
     // Shops, and stations with a separate fuel slot, keep the game's screen.
     if (Flag(s.structure, "bIsPlayerShopStruct") || Flag(s.structure, "bMustEquipFuel")) return {};
     return s;
+}
+
+// The ship whose page is open, or null.
+void* FindOpenShip(void* widget) {
+    void* inventory = off.viewing >= 0 ? ue::ReadWeakObject(widget, off.viewing) : nullptr;
+    if (!inventory || !fnGetOwner || !ue::IsA(inventory, "PrimalInventoryComponent")) return nullptr;
+    void* owner = CallGetOwner(inventory);
+    return owner && ue::IsA(owner, "PrimalRaft") ? owner : nullptr;
 }
 
 void* OpenedInventoryWidget(void* controller) {
@@ -1309,6 +1312,12 @@ void Read(state::Inventory& out) {
     double now = ue::WorldTime();
     std::function<state::StationRole(void*)> roleOf;
     OpenStation other;
+    if (void* raft = out.remote && inventory ? FindOpenShip(widget) : nullptr) {
+        if (!ship::Read(raft, widget, controller, out.ship)) return;  // the game's page then
+        out.ours = true;
+        g_replacing = true;
+        return;  // nothing of the player's own shows on it
+    }
     if (out.remote) {
         other = FindOpenStation(widget);
         if (!other.inventory || !inventory) return;  // a creature, a shop...: the game's screen handles that one
@@ -1411,6 +1420,7 @@ void ContinueLighting(void* controller) {
 }
 
 void Update() {
+    ship::Update();
     if (g_lighting) {
         if (void* controller = ue::LocalPlayerController()) ContinueLighting(controller);
         else g_lighting = nullptr;
@@ -1470,6 +1480,11 @@ void Update() {
             if (!ok) log::Error("inventory: station action {} on item {}/{} failed", int(a.op), a.item.id1, a.item.id2);
             continue;
         }
+        if (a.op >= Op::ShipLevelUp && a.op <= Op::ShipOpenBox) {
+            void* raft = CallIsViewingInventoryUI(controller) ? FindOpenShip(OpenedInventoryWidget(controller)) : nullptr;
+            if (raft && !ship::Run(a.op, a.slot, raft, controller)) log::Error("ship: action {} ({}) failed", int(a.op), a.slot);
+            continue;
+        }
         if (a.op == Op::ClearQueue) {
             if (!fnClearCraftQueue || !CallClearCraftQueue(controller, inventory)) log::Error("inventory: clearing the craft queue failed");
             continue;
@@ -1504,7 +1519,7 @@ void Update() {
         bool ok = false;
         switch (a.op) {
         case Op::Use: {
-            if (g_localUseSlot == -1) g_localUseSlot = FindVirtualSlot(item, addrLocalUse);
+            if (g_localUseSlot == -1) g_localUseSlot = FindVirtualSlot(item, "PrimalItem", addrLocalUse);
             if (g_localUseSlot < 0) break;
             uint8_t type = 0;
             SafeRead(item, off.itemType, type);
@@ -1513,7 +1528,7 @@ void Update() {
             void *hud = nullptr, *hub = nullptr;
             if (ok && type == uint8_t(state::ItemType::Structure) && SafeRead(controller, off.myHud, hud) &&
                 SafeRead(hud, off.openHub, hub)) {
-                if (g_hubCloseSlot == -1) g_hubCloseSlot = FindVirtualSlot(hub, addrHubClose);
+                if (g_hubCloseSlot == -1) g_hubCloseSlot = FindVirtualSlot(hub, "UI_Hub", addrHubClose);
                 if (g_hubCloseSlot >= 0) CallVirtual(hub, g_hubCloseSlot, nullptr);
             }
             break;

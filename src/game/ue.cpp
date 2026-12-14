@@ -178,6 +178,23 @@ void* DefaultObject(const void* cls) {
     return cdo;
 }
 
+int FindVirtualSlot(const void* object, std::string_view baseClass, uintptr_t function) {
+    void* cls = ClassOf(object);
+    for (int depth = 0; cls && ObjectName(cls) != baseClass; ++depth) {
+        void* super = nullptr;
+        if (depth >= 64 || !SafeRead(cls, off.structSuper, super)) return -2;
+        cls = super;
+    }
+    void** vtable = nullptr;
+    if (!cls || !function || !SafeRead(DefaultObject(cls), 0, vtable)) return -2;
+    for (int i = 0; i < 1024; ++i) {
+        uintptr_t entry = 0;
+        if (!SafeRead(vtable, i * int32_t(sizeof(void*)), entry) || !entry) break;
+        if (entry == function) return i;
+    }
+    return -2;
+}
+
 int32_t ObjectCount() {
     int32_t n = 0;
     SafeRead(g.gUObjectArray, off.objectArrayNum, n);

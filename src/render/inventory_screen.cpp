@@ -2015,6 +2015,270 @@ void DrawStorage(const state::Snapshot& s, ImVec2 a, ImVec2 b, float sideW, floa
     HotbarKeys(inv);
 }
 
+// --- Ship page -----------------------------------------------------------------------------
+
+// Sizes the page is laid out with, at scale 1.
+constexpr float kShipHead = 62, kShipCard = 138, kShipActions = 84, kShipUpgrade = 92, kShipGap = 14;
+constexpr int kShipColumns = 3;
+
+int ShipRows(const state::Ship& ship) { return (int(ship.upgrades.size()) + kShipColumns - 1) / kShipColumns; }
+
+float ShipHeight(const state::Ship& ship, float pad, float S) {
+    const int rows = std::max(ShipRows(ship), 1);
+    return 2 * pad + ScreenFonts().heading->FontSize +
+           (kShipHead + 30 + kShipCard + kShipGap + kShipActions + 26 + 12 + rows * kShipUpgrade + (rows - 1) * kShipGap) * S;
+}
+
+void TextAt(ImDrawList* dl, ImFont* font, float x, float y, ImU32 color, const std::string& text) {
+    dl->AddText(font, font->FontSize, ImVec2(std::round(x), std::round(y)), color, text.c_str());
+}
+float TextW(ImFont* font, const std::string& text) { return font->CalcTextSizeA(font->FontSize, FLT_MAX, 0, text.c_str()).x; }
+std::string Fit(ImFont* font, std::string text, float maxW) {
+    while (text.size() > 3 && TextW(font, text) > maxW) text = text.substr(0, text.size() - 4) + "...";
+    return text;
+}
+
+void ShipBar(ImDrawList* dl, float x, float y, float w, float frac, Rgb color, float A, float S) {
+    const float h = 7 * S;
+    frac = std::clamp(frac, 0.0f, 1.0f);
+    dl->AddRectFilled(ImVec2(x, y), ImVec2(x + w, y + h), Col({0, 0, 0}, 0.5f * A), h / 2);
+    if (frac > 0.003f) dl->AddRectFilled(ImVec2(x, y), ImVec2(x + std::max(h, w * frac), y + h), Col(color, A), h / 2);
+}
+
+// One of the numbers at the top: what it is, how many of how many, a bar and a remark.
+struct ShipFact {
+    const char *glyph, *label;
+    std::string value, of, note;
+    float frac;
+    Rgb color, noteColor;
+};
+void DrawShipFact(const ShipFact& c, ImVec2 a, ImVec2 b, float A, float S) {
+    const fonts::Set& f = ScreenFonts();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const float pad = 18 * S, x = a.x + pad, w = b.x - a.x - 2 * pad;
+    dl->AddRectFilled(a, b, Col({0, 0, 0}, 0.28f * A), 12 * S);
+    float y = a.y + 15 * S;
+    Icon(dl, c.glyph, ImVec2(x + 9 * S, y + f.label->FontSize / 2), 18 * S, Col(c.color, 0.95f * A));
+    TextAt(dl, f.label, x + 28 * S, y, Col(kWhite, 0.72f * A), c.label);
+    y += f.label->FontSize + 8 * S;
+    TextAt(dl, f.title, x, y, Col(kWhite, A), c.value);
+    if (!c.of.empty()) TextAt(dl, f.text, x + TextW(f.title, c.value) + 7 * S, y + f.title->FontSize - f.text->FontSize - 3 * S, Col(kWhite, 0.6f * A), c.of);
+    if (!c.note.empty())
+        TextAt(dl, f.label, b.x - pad - TextW(f.label, c.note), y + f.title->FontSize - f.label->FontSize - 3 * S, Col(c.noteColor, A), c.note);
+    ShipBar(dl, x, b.y - 24 * S, w, c.frac, c.color, A, S);
+}
+
+std::string Counted(int n, const char* one, const char* many) { return std::to_string(n) + " " + (n == 1 ? one : many); }
+
+// What the repair button does now, or why it can't.
+std::string RepairNote(const state::Ship& ship, bool& bad) {
+    bad = false;
+    if (!ship.damaged) return ship.repairing ? "Repairing " + Counted(ship.repairing, "part", "parts") : "Nothing is damaged";
+    if (!ship.canRepairAll) return "Only in your own game";
+    std::string note = Counted(ship.damaged, "part", "parts") + " damaged";
+    const int short_ = ship.damaged - ship.cooling - ship.affordable;
+    if (ship.cooling == ship.damaged) return note + ", hit too recently";
+    if (short_ > 0) {
+        bad = true;
+        return ship.affordable ? note + ", materials for " + std::to_string(ship.affordable) : note + ", not enough materials";
+    }
+    return ship.cooling ? note + ", " + std::to_string(ship.cooling) + " hit too recently" : note;
+}
+
+void DrawShip(const state::Ship& ship, ImVec2 a, ImVec2 b, float A, float S) {
+    const fonts::Set& f = ScreenFonts();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const float dt = ImGui::GetIO().DeltaTime, gap = kShipGap * S;
+    for (float& v : g.levelFlash) v = std::max(0.0f, v - dt * 1.5f);
+    float y = a.y;
+
+    // --- Header: which ship, and its level -------------------------------------------------
+    {
+        const float h = kShipHead * S, cy = y + h / 2;
+        const ImVec2 ia(a.x, y), ib(a.x + h, y + h);
+        dl->AddRectFilled(ia, ib, Col(Mix(kPanel, kWater, 0.22f), A), 14 * S);
+        Icon(dl, icons::kShip, ImVec2((ia.x + ib.x) / 2, cy), 34 * S, Col(Mix(kWater, kWhite, 0.45f), A));
+
+        const float xpW = 300 * S, rx = b.x - xpW;
+        std::string level = "Level " + std::to_string(ship.level), xp;
+        char t[64];
+        if (ship.xpNext > 0) snprintf(t, sizeof(t), "%.0f / %.0f XP", ship.xp, ship.xpNext);
+        else snprintf(t, sizeof(t), "%.0f XP", ship.xp);
+        xp = t;
+        const float ly = cy - (f.heading->FontSize + 8 * S + 7 * S) / 2;
+        TextAt(dl, f.heading, rx, ly, Col(kWhite, A), level);
+        TextAt(dl, f.label, b.x - TextW(f.label, xp), ly + (f.heading->FontSize - f.label->FontSize) * 0.8f, Col(kWhite, 0.72f * A), xp);
+        ShipBar(dl, rx, ly + f.heading->FontSize + 8 * S, xpW, ship.xpNext > 0 ? ship.xp / ship.xpNext : 1, kXp, A, S);
+        float nameEnd = rx - 30 * S;
+        if (ship.levelPrice > 0) {  // the next level can be bought
+            std::string buy = "Buy level for " + std::to_string(ship.levelPrice) + " gold";
+            const float bw = TextW(f.text, buy) + 36 * S, bh = ImGui::GetFontSize() + 14 * S;
+            ImGui::SetCursorScreenPos(ImVec2(rx - 28 * S - bw, std::round(cy - bh / 2)));
+            ImGui::BeginDisabled(!ship.canPay);
+            if (ColorButton((buy + "##level").c_str(), Mix(kPanel, kGold, 0.35f), kWhite, bw, S)) inventory::Request({inventory::Op::ShipBuyLevel, {}});
+            ImGui::EndDisabled();
+            nameEnd -= bw + 28 * S;
+        }
+
+        const float tx = ib.x + 18 * S, ty = cy - (f.title->FontSize + f.label->FontSize + 2 * S) / 2;
+        TextAt(dl, f.title, tx, ty, Col(kWhite, A), Fit(f.title, ship.name, nameEnd - tx));
+        snprintf(t, sizeof(t), "  \xC2\xB7  Quality %.0f%%", ship.quality * 100);
+        TextAt(dl, f.label, tx, ty + f.title->FontSize + 2 * S, Col(kWhite, 0.72f * A), ship.condition + t);
+        y += h + 15 * S;
+        dl->AddLine(ImVec2(a.x, y), ImVec2(b.x, y), Col(kWhite, 0.07f * A), 1.0f * S);
+        y += 15 * S;
+    }
+
+    // --- The numbers that matter -------------------------------------------------------------
+    {
+        const Rgb quiet = Mix(kPanel, kWhite, 0.74f);
+        auto damage = [&](int n) { return n ? std::to_string(n) + " damaged" : std::string("All whole"); };
+        const float load = ship.cargoMax > 0 ? ship.cargo / ship.cargoMax : 0;
+        const int room = int(ship.cargoMax) - int(ship.cargo), berths = ship.crewMax - ship.crew;
+        const ShipFact facts[] = {
+            {icons::kWeight, "Cargo", std::to_string(int(ship.cargo + 0.5f)), "/ " + std::to_string(int(ship.cargoMax + 0.5f)),
+             room >= 0 ? std::to_string(room) + " free" : std::to_string(-room) + " too much", load,
+             load >= 1 ? kDanger : load > 0.85f ? kWarn : kXp, room < 0 ? kDanger : quiet},
+            {icons::kUsers, "Crew", std::to_string(ship.crew), "/ " + std::to_string(ship.crewMax),
+             berths >= 0 ? std::to_string(berths) + " free" : std::to_string(-berths) + " too many",
+             ship.crewMax > 0 ? float(ship.crew) / float(ship.crewMax) : 0, berths < 0 ? kDanger : kXp, berths < 0 ? kDanger : quiet},
+            {icons::kShield, "Planks", std::to_string(ship.planks), "/ " + std::to_string(ship.plankPlaces), damage(ship.planksDamaged),
+             ship.planks ? ship.plankHealth : 0, DurabilityColor(ship.plankHealth), ship.planksDamaged ? kWarn : quiet},
+            {icons::kWind, "Sails", std::to_string(ship.sails), "", ship.sails ? damage(ship.sailsDamaged) : "None yet",
+             ship.sails ? ship.sailHealth : 0, DurabilityColor(ship.sailHealth), ship.sailsDamaged ? kWarn : quiet},
+        };
+        constexpr int n = int(std::size(facts));
+        const float w = (b.x - a.x - (n - 1) * gap) / n;
+        for (int i = 0; i < n; ++i) {
+            const float x = a.x + i * (w + gap);
+            DrawShipFact(facts[i], ImVec2(x, y), ImVec2(x + w, y + kShipCard * S), A, S);
+        }
+        y += kShipCard * S + gap;
+    }
+
+    // --- Repairing, and the chests on board ----------------------------------------------------
+    {
+        const float h = kShipActions * S, w = (b.x - a.x - gap) / 2, bw = 178 * S, bh = ImGui::GetFontSize() + 14 * S;
+        auto panel = [&](float x, const char* button, bool primary, bool enabled, const std::string& title, const std::string& note, Rgb noteColor) {
+            dl->AddRectFilled(ImVec2(x, y), ImVec2(x + w, y + h), Col({0, 0, 0}, 0.28f * A), 12 * S);
+            const float cy = y + h / 2, tx = x + 18 * S, tw = w - bw - 54 * S;
+            const float ty = cy - (f.text->FontSize + f.label->FontSize + 3 * S) / 2;
+            TextAt(dl, f.text, tx, ty, Col(kWhite, A), Fit(f.text, title, tw));
+            TextAt(dl, f.label, tx, ty + f.text->FontSize + 3 * S, Col(noteColor, A), Fit(f.label, note, tw));
+            ImGui::SetCursorScreenPos(ImVec2(x + w - bw - 18 * S, std::round(cy - bh / 2)));
+            ImGui::BeginDisabled(!enabled);
+            const bool clicked = ActionButton(button, primary, bw, S);
+            ImGui::EndDisabled();
+            return clicked;
+        };
+        const Rgb quiet = Mix(kPanel, kWhite, 0.74f);
+
+        bool bad = false;
+        const std::string state = RepairNote(ship, bad);
+        // The materials in short; pointing at the panel lists them against what there is.
+        std::string needs;
+        for (const state::Ingredient& ing : ship.repairNeeds) needs += (needs.empty() ? "Takes " : ", ") + std::to_string(ing.need) + " " + ing.name;
+        if (needs.empty()) needs = ship.damaged ? "Takes nothing" : "Planks, sails and furniture";
+        const ImVec2 ra(a.x, y), rb(a.x + w, y + h);
+        if (panel(a.x, "Repair all", true, ship.canRepairAll && ship.affordable > 0, state, needs, bad ? kWarn : quiet))
+            inventory::Request({inventory::Op::ShipRepairAll, {}});
+        if (!ship.repairNeeds.empty() && ImGui::IsMouseHoveringRect(ra, rb) && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId)) {
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(16 * S, 14 * S));
+            ImGui::PushStyleColor(ImGuiCol_PopupBg, ImVec4(kPanel.r, kPanel.g, kPanel.b, 0.98f));
+            ImGui::SetNextWindowPos(ImVec2(ra.x, rb.y + 6 * S));
+            ImGui::BeginTooltip();
+            const ImVec2 at = ImGui::GetCursorScreenPos();
+            const float tw = 340 * S;
+            TextAt(ImGui::GetWindowDrawList(), f.label, at.x, at.y, Col(kWhite, 0.72f * A),
+                   ship.fromShipBox ? "From you and the ship's resource box" : "From your inventory");
+            const float end = IngredientRows(ImGui::GetWindowDrawList(), ship.repairNeeds, at.x, at.y + f.label->FontSize + 10 * S, tw, A, S);
+            ImGui::Dummy(ImVec2(tw, end - at.y - 6 * S));
+            ImGui::EndTooltip();
+            ImGui::PopStyleColor();
+            ImGui::PopStyleVar();
+        }
+
+        const int reach = int(std::count_if(ship.boxes.begin(), ship.boxes.end(), [](const state::ShipBox& c) { return c.inReach; }));
+        std::string chests = ship.boxes.empty() ? "No chests on board" : Counted(int(ship.boxes.size()), "chest", "chests") + " on board";
+        std::string where = ship.boxes.empty() ? "Cargo goes into chests you place" : reach == 0 ? "Too far away: step closer to one" :
+                            reach == int(ship.boxes.size()) ? (reach == 1 ? ship.boxes[0].name : "All within reach") : Counted(reach, "is", "are") + " within reach";
+        const bool many = ship.boxes.size() > 1;
+        const float cx = a.x + w + gap;
+        if (panel(cx, many ? "Open cargo..." : "Open cargo", false, reach > 0, chests, where, quiet)) {
+            if (many) ImGui::OpenPopup("chests");
+            else inventory::Request({inventory::Op::ShipOpenBox, {}, 0});
+        }
+        ImGui::SetNextWindowPos(ImVec2(cx + w, y + h + 6 * S), ImGuiCond_Always, ImVec2(1, 0));
+        const float rowH = 48 * S, listPad = 10 * S, rowsH = float(ship.boxes.size()) * (rowH + ImGui::GetStyle().ItemSpacing.y) + 2 * listPad;
+        ImGui::SetNextWindowSize(ImVec2(w, std::min(rowsH, 400 * S)));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(listPad, listPad));
+        ImGui::PushStyleColor(ImGuiCol_PopupBg, ImVec4(kPanel.r, kPanel.g, kPanel.b, 0.98f));
+        if (ImGui::BeginPopup("chests", rowsH <= 400 * S ? ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse : 0)) {
+            ImDrawList* pdl = ImGui::GetWindowDrawList();
+            const float rowW = ImGui::GetContentRegionAvail().x;
+            for (size_t i = 0; i < ship.boxes.size(); ++i) {
+                const state::ShipBox& box = ship.boxes[i];
+                ImGui::PushID(int(i));
+                const ImVec2 p = ImGui::GetCursorScreenPos(), q(p.x + rowW, p.y + rowH);
+                ImGui::BeginDisabled(!box.inReach);
+                if (ImGui::InvisibleButton("chest", ImVec2(rowW, rowH))) {
+                    inventory::Request({inventory::Op::ShipOpenBox, {}, int(i)});
+                    ImGui::CloseCurrentPopup();
+                }
+                if (ImGui::IsItemHovered()) pdl->AddRectFilled(p, q, Col(kWhite, 0.09f * A), 8 * S);
+                ImGui::EndDisabled();
+                const float dim = box.inReach ? 1.0f : 0.5f, cy = p.y + rowH / 2;
+                GameIcon(pdl, box.icon, box.name, ImVec2(p.x + 8 * S, cy - 17 * S), ImVec2(p.x + 42 * S, cy + 17 * S), Col(kWhite, dim * A), dim * A);
+                std::string count = !box.inReach ? "Too far away" : std::to_string(box.items) + (box.maxItems > 0 ? " / " + std::to_string(box.maxItems) : "") + " slots";
+                const float cw = TextW(f.label, count);
+                TextAt(pdl, f.text, p.x + 54 * S, CentredTextY(f.text, cy), Col(kWhite, dim * A), Fit(f.text, box.name, rowW - cw - 84 * S));
+                TextAt(pdl, f.label, q.x - 12 * S - cw, CentredTextY(f.label, cy), Col(kWhite, 0.72f * A), count);
+                ImGui::PopID();
+            }
+            ImGui::EndPopup();
+        }
+        ImGui::PopStyleColor();
+        ImGui::PopStyleVar();
+        y += h + 26 * S;
+    }
+
+    // --- Upgrades --------------------------------------------------------------------------------
+    TextAt(dl, f.heading, a.x, y, Col(kWhite, A), "Upgrades");
+    {
+        const std::string points = ship.points > 0 ? Counted(ship.points, "point", "points") + " to spend" : "No points to spend";
+        const ImU32 color = ship.points > 0 ? Col(kGold, A) : Col(kWhite, 0.72f * A);
+        const float px = b.x - TextW(f.text, points);
+        TextAt(dl, f.text, px, CentredTextY(f.text, y + f.heading->FontSize / 2), color, points);
+        if (ship.points > 0) Icon(dl, icons::kStar, ImVec2(px - 18 * S, y + f.heading->FontSize / 2), 18 * S, color);
+    }
+    y += f.heading->FontSize + 12 * S;
+    if (ship.upgrades.empty()) TextAt(dl, f.text, a.x, y + 10 * S, Col(kWhite, 0.72f * A), "This ship can't be upgraded");
+    const float w = (b.x - a.x - (kShipColumns - 1) * gap) / kShipColumns, h = kShipUpgrade * S;
+    for (size_t i = 0; i < ship.upgrades.size(); ++i) {
+        const state::ShipUpgrade& u = ship.upgrades[i];
+        const ImVec2 ua(a.x + float(i % kShipColumns) * (w + gap), y + float(i / kShipColumns) * (h + gap)), ub(ua.x + w, ua.y + h);
+        float& flash = g.levelFlash[size_t(u.stat)];
+        dl->AddRectFilled(ua, ub, Col(Mix({0, 0, 0}, kGold, 0.35f * flash), (0.28f + 0.3f * flash) * A), 12 * S);
+        const float cy = (ua.y + ub.y) / 2, icon = 44 * S, r = 19 * S, tx = ua.x + 16 * S + icon + 14 * S;
+        GameIcon(dl, u.icon, u.name, ImVec2(ua.x + 16 * S, cy - icon / 2), ImVec2(ua.x + 16 * S + icon, cy + icon / 2), Col(kWhite, 0.95f * A), A);
+        const float plusX = ub.x - 16 * S - r, tw = plusX - r - 10 * S - tx;
+        const float ty = cy - (f.label->FontSize + f.heading->FontSize + 3 * S) / 2;
+        TextAt(dl, f.label, tx, ty, Col(kWhite, 0.8f * A), Fit(f.label, u.name, tw));
+        TextAt(dl, f.heading, tx, ty + f.label->FontSize + 3 * S, Col(kWhite, A), u.value);
+        // With points to spend and the game refusing this one, it's at its cap.
+        const bool maxed = ship.points > 0 && !u.canLevel;
+        const std::string gain = maxed ? "maxed" : u.gain;
+        TextAt(dl, f.text, tx + TextW(f.heading, u.value) + 12 * S, ty + f.label->FontSize + 3 * S + (f.heading->FontSize - f.text->FontSize) * 0.75f,
+               maxed ? Col(kWhite, 0.6f * A) : Col(kXp, A), gain);
+        ImGui::PushID(int(i));
+        if (PlusButton("plus", ImVec2(plusX, cy), r, ship.points > 0 && u.canLevel, A, S)) {
+            inventory::Request({inventory::Op::ShipLevelUp, {}, u.stat});
+            flash = 1;
+        }
+        ImGui::PopID();
+    }
+}
+
 }  // namespace
 
 void Draw(const state::Snapshot& s) {
@@ -2024,6 +2288,7 @@ void Draw(const state::Snapshot& s) {
     g.alpha = open ? Approach(g.alpha, 1.0f, 14.0f, dt) : 0.0f;
     g_active = open;
     g_typing = g_overItem = g_captureAll = false;
+    const bool ship = inv.ship.open;
     inventory::SetCraftingVisible(open && !inv.remote && g.tab == Tab::Crafting);
     if (!open) return;
     const float S = fonts::Get().scale;
@@ -2040,7 +2305,7 @@ void Draw(const state::Snapshot& s) {
     const float pad = 22 * S, gap = 6 * S, cell = 62 * S, colGap = 26 * S;
     const float wornW = 210 * S, detailsW = 300 * S, hotCell = 56 * S, hotGap = 8 * S;
     const bool storage = inv.storage.open;  // two grids side by side: it needs more room
-    const float height = (storage ? 920 : 880) * S;
+    const float height = ship ? ShipHeight(inv.ship, pad, S) : (storage ? 920 : 880) * S;
     ImVec2 size(std::min(screen.x - 120 * S, (storage ? 1680 : 1320) * S), 0);
     ImVec2 pos(std::round((screen.x - size.x) / 2), 0);
     pos.y = std::round(std::max(110 * S, (screen.y - height) / 2 + 40 * S));
@@ -2067,7 +2332,9 @@ void Draw(const state::Snapshot& s) {
     const float midW = 280 * S, sideGap = 24 * S, sideW = std::floor((right - x0 - midW) / 2 - sideGap);  // a storage box's columns
 
     // --- Header: title, the inventory/crafting switch, item count and weight -------------
-    {
+    if (ship) {
+        DrawShip(inv.ship, ImVec2(x0, y), ImVec2(right, p1.y - pad), A, S);
+    } else {
         const float headH = 32 * S, chipH = std::round(f.text->FontSize + 11 * S);
         const bool station = inv.station.open;
         const char* title = storage ? "" : station ? inv.station.name.c_str() : g.tab == Tab::Character ? "Character" : g.tab == Tab::Crafting ? "Crafting" : "Inventory";
@@ -2100,7 +2367,9 @@ void Draw(const state::Snapshot& s) {
         y += 16 * S;
     }
     const float bodyTop = y;
-    if (inv.station.open) {
+    if (ship) {
+        // all drawn already
+    } else if (inv.station.open) {
         DrawStation(s, ImVec2(x0, bodyTop), ImVec2(right, p1.y - pad), A, S);
     } else if (storage) {
         DrawStorage(s, ImVec2(x0, bodyTop), ImVec2(right, p1.y - pad), sideW, sideGap, A, S);
