@@ -1075,9 +1075,16 @@ void* OpenedInventoryWidget(void* controller) {
     return widget;
 }
 
+// Floating, sunken and other loot crates. Their blueprints are loot.
+bool IsLootCrate(const OpenStation& open) {
+    return ue::IsA(open.structure, "PrimalStructureItemContainer_SupplyCrate") ||
+           ue::IsA(open.inventory, "PrimalInventoryBP_SupplyCrate_C");  // flotsam kept on a cargo rack
+}
+
 // Reads the station; false if it isn't one (a chest: no fuel and nothing to make).
 bool ReadStation(const OpenStation& open, void* bag, void* controller, double now, state::Station& out,
                  std::function<state::StationRole(void*)>* roleOf = nullptr) {
+    if (IsLootCrate(open)) return false;
     static RecipeCache cache;
     static std::unordered_map<void*, state::StationRole> roles;  // by item class, for this station's recipes
     static double rolesFor = -1;
@@ -1100,8 +1107,10 @@ bool ReadStation(const OpenStation& open, void* bag, void* controller, double no
     StationContext context{open.structure, bag, out.active};
     ReadCrafting(open.inventory, controller, cache, &context, out.queue, out.recipes);
     // Blueprints lying in a chest don't make it a station, but some stations (shipyards, the
-    // Shipyardsman) hold their own recipes as blueprints, and say so.
-    const bool ownBlueprints = Flag(open.inventory, "bForceInventoryBlueprints");
+    // Shipyardsman) hold their own recipes as blueprints, and say so. So do cargo racks and
+    // other plain containers, but those can't craft. (A station that's switched off can't either.)
+    const bool ownBlueprints = Flag(open.inventory, "bForceInventoryBlueprints") &&
+                               (Flag(open.inventory, "bCraftingEnabled") || out.canToggle);
     bool makes = false;
     for (const CachedRecipe& c : cache.recipes) makes |= c.recipe.automatic || ownBlueprints || Flag(c.item, "bIsEngram");
     if (!out.usesFuel && !makes) return false;
