@@ -67,6 +67,7 @@ struct {
 
     uint64_t tick = 0;
     double tickAt = 0;
+    bool loaded = false;  // the game has been loading the world that was started
 } g;
 
 std::atomic<bool> g_active{false};
@@ -907,6 +908,16 @@ void DrawScreen(Frame& fr) {
     ImGui::PopStyleVar(2);
 }
 
+void DrawLoading(const Frame& fr) {
+    ImDrawList* dl = ImGui::GetForegroundDrawList();
+    dl->AddRectFilled(ImVec2(0, 0), fr.screen, IM_COL32(8, 10, 13, 255));
+    const char* text = "Entering the world...";
+    ImGui::PushFont(fr.f.title);
+    const ImVec2 size = ImGui::CalcTextSize(text);
+    dl->AddText(ImVec2(std::round((fr.screen.x - size.x) / 2), std::round((fr.screen.y - size.y) / 2)), IM_COL32(225, 218, 200, 255), text);
+    ImGui::PopFont();
+}
+
 }  // namespace
 
 void Draw(const state::Snapshot& s) {
@@ -918,6 +929,7 @@ void Draw(const state::Snapshot& s) {
     // While a world loads the game doesn't tick, and shows its loading screen: that's not ours
     // to cover.
     const bool loading = s.start.starting && now - g.tickAt > 0.4;
+    g.loaded = s.start.starting && (g.loaded || loading);
     const bool open = s.start.open && s.start.ours && !loading;
     if (open && !g_active) g.wishes.clear();
     if (!open && g_active) ImGui::GetIO().ClearInputKeys();  // the key that closed it is let go elsewhere
@@ -936,6 +948,10 @@ void Draw(const state::Snapshot& s) {
     if (!fr.huge) fr.huge = fr.f.title;
     for (const auto& w : s.start.worlds)
         if (w.selected) fr.world = &w;
+    if (g.loaded) {  // the menu lives on for a second after loading: don't go back to it
+        DrawLoading(fr);
+        return;
+    }
     ForgetWishes(fr);
     DrawScreen(fr);
 }

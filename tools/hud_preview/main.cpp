@@ -501,7 +501,7 @@ int wmain(int argc, wchar_t** argv) {
         snap.hub.open = snap.hub.ours = true;
         snap.hub.active = int(af::state::HubTab::Atlas);
     }
-    if (scenario.starts_with("start")) {  // with any of: rules, changed, mods, host, delete, blackwood, new, many, plain, updating, failed; "#<category>"; "?<search>" at the end
+    if (scenario.starts_with("start")) {  // with any of: rules, changed, mods, host, delete, blackwood, new, many, plain, updating, failed, loading; "#<category>"; "?<search>" at the end
         af::map_tiles::Init(dev);
         CHECK(af::preview::LoadStart(scenario, snap) ? S_OK : E_FAIL, "the game's world map");
     }
@@ -546,7 +546,7 @@ int wmain(int argc, wchar_t** argv) {
         af::atlas_screen::Draw(snap);
         af::preview::ApplyMarkers(snap.atlas);
         af::start_screen::Draw(snap);
-        ++snap.tick;
+        if (!scenario.ends_with("loading") || i < 10 || i > kFrames - 10) ++snap.tick;  // the game stands still
         af::preview::ApplyStart(snap.start);
         af::options_screen::Draw(snap);
         af::preview::ApplyOptions(snap.options);

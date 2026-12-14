@@ -140,6 +140,7 @@ bool LoadStart(const std::string& scenario, state::Snapshot& snap) {
     }
     for (const char* what : {"rules", "changed", "mods", "backups", "host", "delete"})
         if (has(what)) start_screen::Open(what);
+    if (has("loading")) s.starting = true;
     if (const size_t at = scenario.find('#'); at != std::string::npos) start_screen::ShowCategory(std::atoi(scenario.c_str() + at + 1));
     if (const size_t at = scenario.find('?'); at != std::string::npos) start_screen::Search(scenario.c_str() + at + 1);
     return true;

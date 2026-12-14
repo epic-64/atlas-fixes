@@ -62,6 +62,7 @@ bool g_passive = false;  // it's out of the mouse's reach
 uint8_t g_visibility = 0;
 std::vector<float> g_values;
 ULONGLONG g_valuesAt = 0, g_savesAt = 0, g_startedAt = 0, g_updateAskedAt = 0;
+ULONGLONG g_startLeft = 0, g_readAt = 0;  // ms a start may still take, see Read
 bool g_failed = false;
 
 using save_backup::Save;
@@ -223,6 +224,7 @@ void Ask(std::function<void(void*)> request) {
 
 void Started(bool ok) {
     g_startedAt = ok ? GetTickCount64() : 0;
+    g_startLeft = 15000;
     g_failed = !ok;
     if (!ok) log::Error("start screen: starting the world failed");
 }
@@ -354,10 +356,18 @@ void Read(state::Start& out) {
     SetPassive(menu, out.ours);
     if (!out.ours) return;
 
-    if (g_startedAt && now - g_startedAt > 15000) {  // it should be gone by now
-        g_startedAt = 0;
-        g_failed = true;
-        log::Error("start screen: the world didn't start");
+    // The menu should be gone soon. Only time the game runs counts: it loads the world in a single
+    // frame, which takes half a minute the first time, and closes the menu a second after that.
+    const ULONGLONG passed = std::min<ULONGLONG>(now - g_readAt, 100);
+    g_readAt = now;
+    if (g_startedAt) {
+        if (g_startLeft > passed) {
+            g_startLeft -= passed;
+        } else {
+            log::Error("start screen: the world didn't start, {:.0f} s after play", (now - g_startedAt) / 1000.0);
+            g_startedAt = 0;
+            g_failed = true;
+        }
     }
     out.starting = g_startedAt != 0;
     out.failed = g_failed;
