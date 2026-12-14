@@ -53,6 +53,10 @@ struct Frame {
 // Resolves and installs the hooks. Call after hooks::Init(), with the PDB loaded.
 bool Init();
 
+// A prompt of our own ("[E] : Climb Rigging"), in the middle below the crosshair, for this frame.
+// Game thread, before EndFrame.
+void AddPrompt(std::string text);
+
 // Publishes the lines captured since the last call. Game thread, once per engine tick
 // (the viewport, HUD included, is drawn inside UGameEngine::Tick).
 void EndFrame();

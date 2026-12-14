@@ -570,6 +570,17 @@ void __fastcall TileDrawDetour(void* item, void* canvas) {
 
 }  // namespace
 
+void AddPrompt(std::string text) {
+    Line l;
+    l.text = std::move(text);
+    l.canvasW = g_canvasW;
+    l.canvasH = g_canvasH;
+    l.centreX = l.centreY = l.screenCentre = true;
+    l.kind = Kind::Prompt;
+    l.caller = "atlas-fixes";
+    Record(std::move(l));
+}
+
 void EndFrame() {
     ++g_stats.frames;
     MaybeReport();

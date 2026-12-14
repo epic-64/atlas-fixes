@@ -10,6 +10,7 @@
 #include "core/hooks.h"
 #include "core/log.h"
 #include "core/pdb.h"
+#include "game/rigging.h"
 #include "game/safe_read.h"
 #include "game/state.h"
 #include "game/ue.h"
@@ -159,11 +160,13 @@ struct Rebase {
 };
 
 void __fastcall MoveForwardDetour(void* character, float value) {
+    if (rigging::OnMoveForward(character, value)) return;
     Rebase rebase(character);
     origMoveForward(character, value);
 }
 
 void __fastcall MoveRightDetour(void* character, float value) {
+    if (rigging::OnMoveRight(character, value)) return;
     Rebase rebase(character);
     origMoveRight(character, value);
 }

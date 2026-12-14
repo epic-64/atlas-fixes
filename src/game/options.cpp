@@ -501,6 +501,22 @@ void Ask(std::function<void(void*)> request) {
 
 }  // namespace
 
+std::string KeyOf(std::string_view action) {
+    void* settings = nullptr;
+    if (!fnInputSettings) return {};
+    Guarded([&] { settings = fnInputSettings(); });
+    int count = 0;
+    const uint32_t size = pdb::SizeOf("FInputActionKeyMapping");
+    const std::vector<uint8_t> items = Items(settings, off.actions, size, count);
+    for (int i = 0; i < count; ++i) {
+        const uint8_t* item = items.data() + size_t(i) * size;
+        if (!Same(ue::NameToString(At<ue::FName>(item, off.acName)), std::string(action))) continue;
+        const std::string key = ue::NameToString(At<ue::FName>(item, off.acKey));
+        if (key != "None" && !key.starts_with("Gamepad")) return KeyName(key);
+    }
+    return {};
+}
+
 bool Init() {
     off.closing = pdb::Offset("UPrimalUI", "bIsClosing");
     off.tree = pdb::Offset("UUserWidget", "WidgetTree");

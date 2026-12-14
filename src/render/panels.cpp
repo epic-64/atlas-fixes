@@ -242,6 +242,10 @@ void Draw(const state::Snapshot& s) {
             ImGui::TextDisabled("How much of a ship's rocking the camera takes on while you're aboard.\n"
                                 "0 keeps it level with the horizon, as in the plain game.");
             ImGui::Spacing();
+            bool rigging = config::GetBool("gameplay:climbRigging", true);
+            if (ImGui::Checkbox("Climb the rigging", &rigging)) config::SetBool("gameplay:climbRigging", rigging);
+            ImGui::TextDisabled("Use at the nets of a small mast climbs them, up to the crow's nest.");
+            ImGui::Spacing();
             bool harvest = config::GetBool("gameplay:harvestWithWeapon", true);
             if (ImGui::Checkbox("Harvest with a weapon in hand", &harvest))
                 config::SetBool("gameplay:harvestWithWeapon", harvest);

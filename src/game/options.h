@@ -4,6 +4,9 @@
 // shows into the snapshot and sets it through its own widgets and calls, while our options
 // screen covers it. What's changed is applied and saved by the menu's own "Apply".
 
+#include <string>
+#include <string_view>
+
 #include "game/state.h"
 
 namespace af::options {
@@ -21,6 +24,9 @@ void KeepPicture(bool keep);        // the answer to state::Options::pictureAsk
 constexpr int kWheelUp = 0x100, kWheelDown = 0x101;
 void SetKey(int use, int key);  // index into KeyUses()
 void ResetKeys();
+// The key or mouse button set for one of the game's actions ("Use", "Jump"), as we write it; "" if
+// there's none. Game thread.
+std::string KeyOf(std::string_view action);
 void Close();
 void Update();
 
