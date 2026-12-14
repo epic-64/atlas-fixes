@@ -199,6 +199,11 @@ Preview it offline: `build\Release\hud_preview.exe bg.png out.png start` with an
 2. **RmlUi** (HTML/CSS-style UI) with a D3D11 render backend and hot reload. ImGui stays on as the developer inspector.
 3. Replace vanilla screens one at a time: hide each UMG widget, draw ours, and route actions through game functions on the game thread.
 
+## Crashes
+
+- **Exit to main menu.** The game could stop with `Assertion failed: IsInRHIThread()`: while it saves the world it switches off its check for which thread is which, and the loading screen drew a frame meanwhile. Nothing of the interface is drawn during a save now, and the render thread waits should a frame get through (`src/game/save_guard.cpp`).
+- **Crash record.** Fatal errors, crashes and forced exits go to `atlas-fixes.log` with their call stacks (`src/core/crash_log.cpp`). The log starts over with the game, so copy it before playing on.
+
 ## Gameplay
 
 These are set in the overlay's **Gameplay** tab, and all of them are on by default.
