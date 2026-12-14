@@ -35,6 +35,12 @@ python tools/pdb_query.py type APrimalCharacter            # field layout (also 
 python tools/pdb_query.py types "*Inventory*"              # find type names
 ```
 
+## Save backups
+
+Each time the game starts, before it opens a save, `src/core/save_backup.cpp` copies the single player saves (every `*SavedAtlasLocal` folder, and `LocalProfiles` with the uncovered map) to `ShooterGame/Saved/atlas-fixes-backups/<date and time>`. It keeps the 10 newest; `saves:keepBackups` in `atlas-fixes.ini` changes that, and 0 turns it off. If nothing changed since the newest one, it makes no new one. A copy is compared with the saves before it gets its name, and old ones go only after that. Rename a backup and it's never deleted.
+
+To go back to one: quit the game, then copy the folders inside the backup over the ones in `ShooterGame/Saved`. The game's own backups are no help there: it keeps one per file (`*_AntiCorruptionBackup.bak`, `.profilebak`, `.tribebak`), made when it loads.
+
 ## HUD
 
 `src/render/hud.cpp` draws the replacement HUD. It has two layouts, chosen in the overlay's **HUD** tab.

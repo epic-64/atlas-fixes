@@ -7,6 +7,7 @@
 #include "core/hooks.h"
 #include "core/log.h"
 #include "core/pdb.h"
+#include "core/save_backup.h"
 #include "game/atlas.h"
 #include "game/state.h"
 #include "game/canvas_text.h"
@@ -61,6 +62,7 @@ DWORD WINAPI InitThread(LPVOID) {
     config::Init(g_module);
     proxy::Init();
     log::Info("atlas-fixes starting");
+    save_backup::AtStartup();  // before the game opens them, and whatever fails below
 
     auto t0 = Clock::now();
     if (!pdb::Load()) {

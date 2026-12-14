@@ -62,6 +62,7 @@ add_library(atlas_fixes SHARED
     src/core/config.cpp
     src/core/log.cpp
     src/core/pdb.cpp
+    src/core/save_backup.cpp
     src/core/hooks.cpp
     src/game/safe_read.cpp
     src/game/ue.cpp
