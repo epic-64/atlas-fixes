@@ -391,6 +391,23 @@ struct Start {
     int maxPlayers = 0;
 };
 
+// The game's options menu (our options screen).
+struct GamepadPage {  // what the buttons do in one situation
+    std::string name;
+    std::vector<std::pair<std::string, std::string>> buttons;  // the button, what it does
+    std::string combos;  // of several buttons, one per line
+};
+struct Options {
+    bool open = false;  // the game's menu is up
+    bool ours = false;  // ... and our screen covers it
+    std::vector<float> values;  // by options::All(); NaN for one the menu doesn't have
+    std::shared_ptr<const std::vector<std::vector<std::string>>> choices;  // by options::All()
+    std::shared_ptr<const std::vector<std::string>> keys;  // by options::KeyUses(): the game's name of the key, "None", or "" if it can't be set
+    std::shared_ptr<const std::vector<GamepadPage>> gamepad;
+    std::string keyNote;  // how setting the last key went, if there's something to say
+    int pictureAsk = 0;   // seconds left to keep the new resolution or window; 0: nothing to ask
+};
+
 struct Snapshot {
     uint64_t tick = 0;
     int32_t objectCount = 0;
@@ -403,6 +420,7 @@ struct Snapshot {
     Skills skills;
     Atlas atlas;
     Start start;
+    Options options;
 };
 
 bool Init();               // resolves offsets; call after ue::Resolve()

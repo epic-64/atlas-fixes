@@ -20,29 +20,23 @@
 #include "game/rules.h"
 #include "game/safe_read.h"
 #include "game/ue.h"
+#include "game/widgets.h"
 
 namespace af::host {
 namespace {
 
+using namespace af::widgets;
+
 struct {
-    int32_t closing = -1, visibility = -1;                                   // UPrimalUI, UWidget
+    int32_t closing = -1;                                                    // UPrimalUI
     int32_t worlds = -1, mods = -1, activeMods = -1, loadedMods = -1;        // UUI_HostSession, arrays
     int32_t play = -1, listen = -1, accept = -1, cancel = -1;                // ... buttons
     int32_t pushMod = -1, popMod = -1, updateMods = -1;
     int32_t sessionName = -1, password = -1, maxPlayers = -1, progress = -1;  // ... text
     int32_t deleteIndex = -1, dialog = -1;                                   // ... what a dialog is about
     int32_t enName = -1, enMap = -1, enMod = -1, enId = -1, enButton = -1;   // UDataListEntryButton_HostSession
-    int32_t boxText = -1, blockText = -1, displayString = -1;                // UEditableTextBox, UTextBlock, FText
 } off;
 std::vector<int32_t> g_fields, g_sliders;  // by rules::All()
-
-struct GameString {  // FString
-    wchar_t* data = nullptr;
-    int32_t num = 0, max = 0;
-};
-struct alignas(8) GameText {  // FText
-    uint8_t bytes[0x40] = {};
-};
 
 using TickFn = void(__fastcall*)(void* menu, void* geometry, float delta);
 using MenuFn = void(__fastcall*)(void* menu);
@@ -50,33 +44,14 @@ using MenuWidgetFn = void(__fastcall*)(void* menu, void* widget);
 using MenuStringFn = void(__fastcall*)(void* menu, GameString* out);
 using MenuIndexFn = int(__fastcall*)(void* menu);
 using GetNumberFn = float(__fastcall*)(void* menu, void* box);
-using MallocFn = void*(__fastcall*)(size_t bytes, uint32_t align);
-using FreeFn = void(__fastcall*)(void* memory);
-// Strings and texts passed by value are hidden references, and freed by whoever gets them.
-using TextFromStringFn = void*(__fastcall*)(GameText* out, GameString* string);
-using SetTextFn = void(__fastcall*)(void* box, GameText* text);
-using SetSliderFn = void(__fastcall*)(void* slider, float value);
-using IsCheckedFn = bool(__fastcall*)(const void* box);
-using SetCheckedFn = void(__fastcall*)(void* box, bool on);
-using SetVisibilityFn = void(__fastcall*)(void* widget, const uint8_t* visibility);
-
 TickFn origTick = nullptr;
 MenuFn fnSaveSettings = nullptr, fnDialogAccepted = nullptr;
 MenuWidgetFn fnClicked = nullptr, fnWorldSelected = nullptr, fnModSelected = nullptr, fnActiveModSelected = nullptr;
 MenuStringFn fnUpdateSettings = nullptr;
 MenuIndexFn fnSelectedWorld = nullptr;
 GetNumberFn fnGetNumber = nullptr;
-MallocFn fnMalloc = nullptr;
-FreeFn fnFree = nullptr;
-TextFromStringFn fnTextFromString = nullptr;
-SetTextFn fnSetText = nullptr;
-SetSliderFn fnSetSlider = nullptr;
-IsCheckedFn fnIsChecked = nullptr;
-SetCheckedFn fnSetChecked = nullptr;
-SetVisibilityFn fnSetVisibility = nullptr;
 bool g_ok = false;
 
-constexpr uint8_t kHitTestInvisible = 3;    // drawn and ticking, but the mouse goes through it
 constexpr int kDeleteSingleplayerSave = 3;  // UUI_HostSession::ConfirmationDialogHostSessionOptions
 
 // Game thread only.
@@ -104,53 +79,15 @@ std::vector<std::pair<int, float>> g_ruleRequests;  // the latest value of each
 
 // --- Calls into the game -------------------------------------------------------------------
 
-template <typename Fn>
-bool Guarded(Fn fn) {
-    __try {
-        fn();
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
-}
-
-void* Field(const void* object, int32_t offset) {
-    void* p = nullptr;
-    SafeRead(object, offset, p);
-    return p;
-}
-
 bool Click(void* menu, int32_t button) {
     void* widget = Field(menu, button);
     return widget && Guarded([&] { fnClicked(menu, widget); });
 }
 
-bool SetText(void* box, const std::string& utf8) {
-    if (!box) return false;
-    const int n = MultiByteToWideChar(CP_UTF8, 0, utf8.c_str(), -1, nullptr, 0);  // the terminator too
-    if (n <= 0) return false;
-    GameString string;
-    string.data = static_cast<wchar_t*>(fnMalloc(size_t(n) * sizeof(wchar_t), 0));
-    if (!string.data) return false;
-    string.num = string.max = n;
-    MultiByteToWideChar(CP_UTF8, 0, utf8.c_str(), -1, string.data, n);
-    GameText text;
-    return Guarded([&] {
-        fnTextFromString(&text, &string);
-        fnSetText(box, &text);
-    });
-}
-
-std::string ReadText(const void* widget, int32_t offset) {
-    void* string = nullptr;
-    if (offset < 0 || !SafeRead(widget, offset + off.displayString, string)) return {};
-    return ue::ReadFString(string, 0, 200);
-}
-
 bool SaveSettings(void* menu) {  // writes what the menu shows to the game's ini files
     GameString unused;
     const bool ok = Guarded([&] { fnUpdateSettings(menu, &unused); }) && Guarded([&] { fnSaveSettings(menu); });
-    if (unused.data) fnFree(unused.data);
+    Free(unused);
     return ok;
 }
 
@@ -174,9 +111,8 @@ void* OpenMenu() {
 void SetPassive(void* menu, bool passive) {
     if (passive == g_passive) return;
     g_passive = passive;
-    if (passive && (!SafeRead(menu, off.visibility, g_visibility) || g_visibility == kHitTestInvisible)) g_visibility = 0;
-    const uint8_t to = passive ? kHitTestInvisible : g_visibility;
-    if (!Guarded([&] { fnSetVisibility(menu, &to); })) log::Error("start screen: changing the menu's visibility failed");
+    if (passive && (!Visibility(menu, g_visibility) || g_visibility == kHitTestInvisible)) g_visibility = 0;
+    if (!SetVisibility(menu, passive ? kHitTestInvisible : g_visibility)) log::Error("start screen: changing the menu's visibility failed");
 }
 
 std::vector<void*> Entries(void* menu, int32_t list) {
@@ -210,7 +146,7 @@ void ReadValues(void* menu) {
     for (size_t i = 0; i < rules.size(); ++i) {
         void* widget = Field(menu, g_fields[i]);
         if (!widget) continue;
-        Guarded([&] { g_values[i] = rules[i].kind == rules::Kind::Switch ? (fnIsChecked(widget) ? 1.0f : 0.0f) : fnGetNumber(menu, widget); });
+        Guarded([&] { g_values[i] = rules[i].kind == rules::Kind::Switch ? (IsChecked(widget) ? 1.0f : 0.0f) : fnGetNumber(menu, widget); });
     }
 }
 
@@ -220,11 +156,11 @@ void WriteRule(void* menu, int index, float value) {
     if (!widget) return;
     bool ok;
     if (rule.kind == rules::Kind::Switch) {
-        ok = Guarded([&] { fnSetChecked(widget, value > 0.5f); });
+        ok = SetChecked(widget, value > 0.5f);
     } else {
         ok = SetText(widget, rules::GameText(rule, value));  // the box is what the game goes by
         if (void* slider = Field(menu, g_sliders[size_t(index)]); slider && rule.high > rule.low)
-            Guarded([&] { fnSetSlider(slider, std::clamp((value - rule.low) / (rule.high - rule.low), 0.0f, 1.0f)); });
+            SetSlider(slider, std::clamp((value - rule.low) / (rule.high - rule.low), 0.0f, 1.0f));
     }
     if (!ok) log::Error("start screen: setting \"{}\" failed", rule.name);
 }
@@ -336,7 +272,6 @@ void RunMoveMod(void* menu, uint64_t id, int place) {
 
 bool Init() {
     off.closing = pdb::Offset("UPrimalUI", "bIsClosing");
-    off.visibility = pdb::Offset("UWidget", "Visiblity");  // sic, the engine's spelling
     auto menu = [](const char* field) { return pdb::Offset("UUI_HostSession", field); };
     off.worlds = menu("EntryWidgets");
     off.mods = menu("ModEntryWidgets");
@@ -361,9 +296,6 @@ bool Init() {
     off.enMod = entry("ModName");
     off.enId = entry("ModItemId");
     off.enButton = entry("Button");
-    off.boxText = pdb::Offset("UEditableTextBox", "Text");
-    off.blockText = pdb::Offset("UTextBlock", "Text");
-    off.displayString = pdb::Offset("FText", "DisplayString");
 
     auto find = [](auto& fn, const char* name, int params = -1) { fn = reinterpret_cast<std::decay_t<decltype(fn)>>(pdb::Address(name, params)); };
     find(fnClicked, "UUI_HostSession::ClickedButton", 1);
@@ -375,18 +307,9 @@ bool Init() {
     find(fnDialogAccepted, "UUI_HostSession::ConfirmationDialogAccepted");
     find(fnSelectedWorld, "UUI_HostSession::GetSelectedSlotButtonIndex");
     find(fnGetNumber, "UUI_HostSession::GetNumericValue");
-    find(fnMalloc, "FMemory::Malloc");
-    find(fnFree, "FMemory::Free", 1);
-    find(fnTextFromString, "FText::FromString");
-    find(fnSetText, "UEditableTextBox::SetText");
-    find(fnSetSlider, "USlider::SetValue");
-    find(fnIsChecked, "UCheckBox::IsChecked");
-    find(fnSetChecked, "UCheckBox::SetIsChecked");
-    find(fnSetVisibility, "UWidget::SetVisibility", 1);
 
     g_ok = fnClicked && fnWorldSelected && fnModSelected && fnActiveModSelected && fnUpdateSettings && fnSaveSettings && fnDialogAccepted &&
-           fnSelectedWorld && fnGetNumber && fnMalloc && fnFree && fnTextFromString && fnSetText && fnSetSlider && fnIsChecked && fnSetChecked &&
-           fnSetVisibility && pdb::SizeOf("FText") <= sizeof(GameText);
+           fnSelectedWorld && fnGetNumber && widgets::Init();
     if (!g_ok) log::Error("start screen: a function is missing");
     static_assert(sizeof(off) % sizeof(int32_t) == 0);
     const int32_t* fields = reinterpret_cast<const int32_t*>(&off);
@@ -472,10 +395,10 @@ void Read(state::Start& out) {
     if (g_updateAskedAt) {
         void* progress = Field(menu, off.progress);
         uint8_t shown = 1;  // the game hides it once it's done
-        if (SafeRead(progress, off.visibility, shown) && shown != 1 && shown != 2) out.updating = ReadText(progress, off.blockText);
+        if (Visibility(progress, shown) && shown != 1 && shown != 2) out.updating = BlockText(progress);
         if (out.updating.empty() && now - g_updateAskedAt < 2000) out.updating = "Looking for updates";
     }
-    out.sessionName = ReadText(Field(menu, off.sessionName), off.boxText);
+    out.sessionName = BoxText(Field(menu, off.sessionName));
     if (void* box = Field(menu, off.maxPlayers)) Guarded([&] { out.maxPlayers = int(fnGetNumber(menu, box)); });
 }
 

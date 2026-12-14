@@ -15,6 +15,7 @@
 #include "game/host.h"
 #include "game/hub.h"
 #include "game/inventory.h"
+#include "game/options.h"
 #include "game/skills.h"
 #include "game/weapon_harvest.h"
 #include "game/wild_levels.h"
@@ -45,6 +46,7 @@ bool IsGameClient() {
 // Runs on the game thread after every engine tick.
 void OnGameTick(float delta) {
     af::host::Update();  // before the snapshot, so it shows what was changed at once
+    af::options::Update();
     af::state::Update(delta);
     af::free_camera::Update(delta);
     af::inventory::Update();
@@ -90,6 +92,7 @@ DWORD WINAPI InitThread(LPVOID) {
     if (!hooks::Init()) return 1;
     if (!ue::InstallTickHook(&OnGameTick)) return 1;
     if (!host::Init()) log::Error("start screen unavailable");
+    if (!options::Init()) log::Error("options screen unavailable");
     if (!vanilla_hud::InstallHooks()) log::Error("hiding the ship info box unavailable");
     if (!canvas_text::Init()) log::Error("canvas text restyling unavailable");
     if (!wild_levels::Init()) log::Error("fixed wild levels unavailable");

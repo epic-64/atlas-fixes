@@ -29,6 +29,7 @@
 
 #include "game/state.h"
 #include "atlas_sample.h"
+#include "options_sample.h"
 #include "start_sample.h"
 #include "game_textures_stub.h"
 #include "skills_sample.h"
@@ -37,6 +38,7 @@
 #include "render/hud.h"
 #include "render/hub_bar.h"
 #include "render/skills_screen.h"
+#include "render/options_screen.h"
 #include "render/start_screen.h"
 #include "render/atlas_screen.h"
 #include "render/map_tiles.h"
@@ -503,6 +505,7 @@ int wmain(int argc, wchar_t** argv) {
         af::map_tiles::Init(dev);
         CHECK(af::preview::LoadStart(scenario, snap) ? S_OK : E_FAIL, "the game's world map");
     }
+    if (scenario.starts_with("options")) af::preview::LoadOptions(scenario, snap);
     // Start from full values so the bars animate down like real damage, then settle.
     af::state::Snapshot start = snap;
     for (size_t i = 0; i < 2; ++i) start.player.current[i] = start.player.max[i];
@@ -545,6 +548,8 @@ int wmain(int argc, wchar_t** argv) {
         af::start_screen::Draw(snap);
         ++snap.tick;
         af::preview::ApplyStart(snap.start);
+        af::options_screen::Draw(snap);
+        af::preview::ApplyOptions(snap.options);
         af::hub_bar::Draw(snap);
         ImGui::Render();
         const float clear[4] = {0, 0, 0, 1};

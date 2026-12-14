@@ -71,5 +71,13 @@ inline constexpr char kPickaxe[] = "\xEE\x97\x86";      // U+E5C6 pickaxe
 inline constexpr char kEgg[] = "\xEE\x89\x9D";          // U+E25D egg
 inline constexpr char kTrendingUp[] = "\xEE\x86\x91";   // U+E191 trending-up
 inline constexpr char kEye[] = "\xEE\x82\xBA";          // U+E0BA eye
+inline constexpr char kMonitor[] = "\xEE\x84\x9D";  // U+E11D monitor
+inline constexpr char kVolume[] = "\xEE\x86\xAB";  // U+E1AB volume-2
+inline constexpr char kMouse[] = "\xEE\x8A\x8E";  // U+E28E mouse
+inline constexpr char kKeyboard[] = "\xEE\x8A\x84";  // U+E284 keyboard
+inline constexpr char kGamepad[] = "\xEE\x83\x9F";  // U+E0DF gamepad-2
+inline constexpr char kVideo[] = "\xEE\x86\xA5";  // U+E1A5 video
+inline constexpr char kMessage[] = "\xEE\x84\x97";  // U+E117 message-square
+inline constexpr char kChevronDown[] = "\xEE\x81\xAD";  // U+E06D chevron-down
 
 }  // namespace af::icons

@@ -219,6 +219,10 @@ void Draw(const state::Snapshot& s) {
             bool start = config::GetBool("start:enabled", true);
             if (ImGui::Checkbox("Our start screen", &start)) config::SetBool("start:enabled", start);
             ImGui::TextDisabled("Replaces the game's single player menu.");
+            ImGui::Spacing();
+            bool options = config::GetBool("options:enabled", true);
+            if (ImGui::Checkbox("Our options screen", &options)) config::SetBool("options:enabled", options);
+            ImGui::TextDisabled("Replaces the game's options menu. Most of what's in here is there too.");
             ImGui::EndTabItem();
         }
         if (ImGui::BeginTabItem("Gameplay")) {

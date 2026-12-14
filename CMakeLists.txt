@@ -70,6 +70,9 @@ add_library(atlas_fixes SHARED
     src/game/vanilla_hud.cpp
     src/game/hub.cpp
     src/game/host.cpp
+    src/game/options.cpp
+    src/game/widgets.cpp
+    src/game/option_list.cpp
     src/game/rules.cpp
     src/game/skills.cpp
     src/game/atlas.cpp
@@ -91,6 +94,8 @@ add_library(atlas_fixes SHARED
     src/render/skill_chart.cpp
     src/render/skill_tree.cpp
     src/render/skills_screen.cpp
+    src/render/controls.cpp
+    src/render/options_screen.cpp
     src/render/start_screen.cpp
     src/render/overlay.cpp
     src/render/panels.cpp
@@ -108,6 +113,7 @@ add_executable(hud_preview
     tools/hud_preview/main.cpp
     src/core/config.cpp
     src/core/log.cpp
+    src/game/option_list.cpp
     src/game/rules.cpp
     src/game/world_map.cpp
     src/render/fonts.cpp
@@ -120,6 +126,8 @@ add_executable(hud_preview
     src/render/skill_chart.cpp
     src/render/skill_tree.cpp
     src/render/skills_screen.cpp
+    src/render/controls.cpp
+    src/render/options_screen.cpp
     src/render/start_screen.cpp
     src/render/world_text.cpp
     src/render/ui_kit.cpp
@@ -130,6 +138,7 @@ add_executable(hud_preview
     tools/hud_preview/skills_sample.cpp
     tools/hud_preview/skills_stub.cpp
     tools/hud_preview/atlas_sample.cpp
+    tools/hud_preview/options_sample.cpp
     tools/hud_preview/start_sample.cpp
     tools/hud_preview/storage_sample.cpp
     "${CMAKE_CURRENT_BINARY_DIR}/resources.rc")

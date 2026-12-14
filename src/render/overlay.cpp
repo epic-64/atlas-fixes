@@ -28,6 +28,7 @@
 #include "render/hub_bar.h"
 #include "render/inventory_screen.h"
 #include "render/map_tiles.h"
+#include "render/options_screen.h"
 #include "render/panels.h"
 #include "render/skills_screen.h"
 #include "render/start_screen.h"
@@ -143,15 +144,18 @@ LRESULT CALLBACK WndProcDetour(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     }
     if (msg == WM_KEYUP && wp == kMasterSwitchKey) return 0;
 
-    // Our start screen covers the whole of the game's menu: everything is ours, and the menu
-    // below doesn't hear the mouse move either.
-    if (!g_visible && start_screen::Active()) {
+    // Our options screen takes the next key or mouse button itself while it's asking for one.
+    if (!g_visible && options_screen::Active() && options_screen::TakeKey(msg, wp, lp)) return 0;
+
+    // Our start and options screens cover the whole of the game's menu: everything is ours, and
+    // the menu below doesn't hear the mouse move either.
+    if (!g_visible && (start_screen::Active() || options_screen::Active())) {
         if (msg == WM_SETCURSOR && LOWORD(lp) == HTCLIENT) {
             SetCursor(LoadCursorW(nullptr, IDC_ARROW));
             return TRUE;
         }
         if (msg == WM_MOUSEMOVE) return 0;
-        if (IsMouseMsg(msg) || (IsKeyMsg(msg) && start_screen::WantsKey(UINT(wp)))) {
+        if (IsMouseMsg(msg) || (IsKeyMsg(msg) && (options_screen::Active() ? options_screen::WantsKey(UINT(wp)) : start_screen::WantsKey(UINT(wp))))) {
             std::lock_guard lock(g_inputMutex);
             g_pending.push_back({msg, wp, lp});
             return 0;
@@ -271,7 +275,7 @@ void RenderFrame() {
             cy = g_cursorY;
         }
         io.AddMousePosEvent(cx, cy);  // after the backend's own update, so ours wins
-    } else if (start_screen::Active() || inventory_screen::Active() || skills_screen::Active() || atlas_screen::Active() || hub_bar::Active()) {
+    } else if (start_screen::Active() || options_screen::Active() || inventory_screen::Active() || skills_screen::Active() || atlas_screen::Active() || hub_bar::Active()) {
         POINT pt;  // the game's own cursor is free while its inventory screen is up
         if (GetCursorPos(&pt) && ScreenToClient(g_hwnd, &pt)) io.AddMousePosEvent(float(pt.x), float(pt.y));
     } else {
@@ -289,6 +293,7 @@ void RenderFrame() {
     atlas_screen::Draw(snapshot);      // only while the game's map page is open and ours is on
     start_screen::Draw(snapshot);      // only while the game's single player menu is open and ours is on
     hub_bar::Draw(snapshot);           // only while the game's hub is open and ours is on
+    options_screen::Draw(snapshot);    // only while the game's options menu is open and ours is on
     if (visible) panels::Draw(snapshot);
     else vanilla_hud::SetInspecting(false);
     ImGui::Render();
