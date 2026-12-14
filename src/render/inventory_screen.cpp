@@ -124,6 +124,10 @@ std::atomic<float> g_x0{0}, g_y0{0}, g_x1{0}, g_y1{0};
 
 void Do(inventory::Op op, const InventoryItem& it, int slot = -1) { inventory::Request({op, it.id, slot}); }
 
+void MoveAll(const std::vector<const InventoryItem*>& items, bool put) {
+    for (const InventoryItem* it : items) Do(put ? inventory::Op::StationPut : inventory::Op::StationTake, *it, std::max(it->quantity, 1));
+}
+
 // What a double-click does: the item's main action.
 void DefaultAction(const InventoryItem& it) {
     if (it.equipped) Do(inventory::Op::Unequip, it);
@@ -1636,10 +1640,24 @@ void StationSide(const state::Station& st, ImVec2 a, ImVec2 b, float A, float S)
 
     // What's inside.
     dl->AddText(f.text, f.text->FontSize, ImVec2(a.x, CentredTextY(f.text, y + chipH / 2)), Col(kWhite, 0.95f * A), "Inside");
-    if (std::any_of(st.items.begin(), st.items.end(), [](const InventoryItem& it) { return it.role == state::StationRole::Product; })) {
+    // Products first and fuel last: what's wanted most comes along if there isn't room for all.
+    using Role = state::StationRole;
+    std::vector<const InventoryItem*> all;
+    for (Role role : {Role::Product, Role::Other, Role::Ingredient, Role::Fuel})
+        for (const InventoryItem& it : st.items)
+            if (it.role == role && !it.fixed) all.push_back(&it);
+    if (!all.empty()) {
+        const bool products = all.front()->role == Role::Product, rest = all.back()->role != Role::Product;
         ImGui::PushFont(f.label);
-        ImGui::SetCursorScreenPos(ImVec2(b.x - ChipWidth("Take products"), y));
-        if (Chip("Take products", false, S)) inventory::Request({inventory::Op::StationTakeAll, {}, -1});
+        float x = b.x - ChipWidth("Take all");
+        ImGui::SetCursorScreenPos(ImVec2(x, y));
+        if (Chip("Take all", false, S)) MoveAll(all, false);
+        if (rest && ImGui::IsItemHovered()) ImGui::SetTooltip(st.usesFuel ? "Ingredients and fuel too" : "Ingredients too");
+        if (products && rest) {
+            x -= ChipWidth("Take products") + 8 * S;
+            ImGui::SetCursorScreenPos(ImVec2(x, y));
+            if (Chip("Take products", false, S)) inventory::Request({inventory::Op::StationTakeAll, {}, -1});
+        }
         ImGui::PopFont();
     }
     y += chipH + 10 * S;
@@ -1723,10 +1741,6 @@ int CountKind(const std::vector<InventoryItem>& items, const InventoryItem& kind
 // What "Put away" moves: carried items the box already holds some of. The hotbar stays as it is.
 bool BelongsIn(const state::Storage& box, const InventoryItem& it) {
     return it.hotbarSlot < 0 && it.accepted && CountKind(box.items, it) > 0;
-}
-
-void MoveAll(const std::vector<const InventoryItem*>& items, bool put) {
-    for (const InventoryItem* it : items) Do(put ? inventory::Op::StationPut : inventory::Op::StationTake, *it, std::max(it->quantity, 1));
 }
 
 // One side's items in a scrolling grid, with empty slots up to `slots`, or to fill the view.
@@ -1999,15 +2013,15 @@ void DrawStorage(const state::Snapshot& s, ImVec2 a, ImVec2 b, float sideW, floa
     ImGui::SetCursorScreenPos(ImVec2(mx, y));
     ImGui::BeginDisabled(loose.empty());
     if (some) snprintf(text, sizeof(text), "Put in what's shown (%d)###put", int(loose.size()));
-    else snprintf(text, sizeof(text), "Put everything in###put");
+    else snprintf(text, sizeof(text), "Put all in###put");
     if (ActionButton(text, false, mw, S)) MoveAll(loose, true);
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Except what's on your hotbar");
     ImGui::EndDisabled();
     ImGui::SetCursorScreenPos(ImVec2(mx, y + bh + rowGap));
     ImGui::BeginDisabled(inside.empty());
     if (some) snprintf(text, sizeof(text), "Take what's shown (%d)###take", int(inside.size()));
-    else snprintf(text, sizeof(text), "Take everything###take");
-    if (ActionButton(text, false, mw, S)) MoveAll(inside, false);
+    else snprintf(text, sizeof(text), "Take all###take");
+    if (ActionButton(text, away.empty() && !inside.empty(), mw, S)) MoveAll(inside, false);  // a loot crate: what you're here for
     ImGui::EndDisabled();
 
     TransferTarget("##put", ImVec2(b.x - sideW, top), ImVec2(b.x, bottom), true, A, S);

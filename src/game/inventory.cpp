@@ -1169,6 +1169,7 @@ bool ReadStation(const OpenStation& open, void* bag, void* controller, double no
         if (fuel >= 0 && fuel < intervals.num && SafeRead(intervals.data, fuel * int32_t(sizeof(float)), interval))
             out.fuelLeft += float(std::max(it.quantity, 1)) / std::max(perInterval, 1.0f) * interval * multiplier;
         it.role = role(item);
+        it.fixed = !Flag(item, "bAllowRemovalFromInventory") || (it.blueprint && Flag(item, "bIsInitialItem"));
         out.items.push_back(std::move(it));
     }
     // The fuel to offer, of what's carried: wood first and thatch last, else in the structure's order.
@@ -1195,8 +1196,9 @@ bool ReadStation(const OpenStation& open, void* bag, void* controller, double no
         logged = open.inventory;
         int engrams = 0, automatic = 0;
         for (const CachedRecipe& c : cache.recipes) ++(c.recipe.automatic ? automatic : engrams);
-        log::Info("station {} \"{}\": {} recipes, {} automatic, {} items, fuel kinds {} ({:.0f}s left), lit {}, can toggle {}, shop {}",
-                  ue::ClassName(open.structure), out.name, engrams, automatic, out.items.size(), fuelCount, out.fuelLeft, out.active,
+        const auto fixed = std::count_if(out.items.begin(), out.items.end(), [](const state::InventoryItem& it) { return it.fixed; });
+        log::Info("station {} \"{}\": {} recipes, {} automatic, {} items ({} fixed), fuel kinds {} ({:.0f}s left), lit {}, can toggle {}, shop {}",
+                  ue::ClassName(open.structure), out.name, engrams, automatic, out.items.size(), fixed, fuelCount, out.fuelLeft, out.active,
                   out.canToggle, out.shop);
     }
     return true;

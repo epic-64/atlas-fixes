@@ -164,6 +164,7 @@ struct InventoryItem {
     Repair repair = Repair::No;
     std::vector<Ingredient> repairNeeds;  // for a full repair; only when Ready or Missing
     StationRole role = StationRole::Other;  // only while a station is open
+    bool fixed = false;          // belongs to the open station, as a shipyard's own recipes do: not for taking
     const void* cls = nullptr;   // its UClass: the same for every stack of a kind
     bool accepted = true;        // the open storage box would take it now
 };
