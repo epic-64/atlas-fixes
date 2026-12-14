@@ -16,6 +16,7 @@
 #include "game/hub.h"
 #include "game/inventory.h"
 #include "game/options.h"
+#include "game/pirates.h"
 #include "game/rigging.h"
 #include "core/crash_log.h"
 #include "game/save_guard.h"
@@ -59,6 +60,7 @@ void OnGameTick(float delta) {
     af::atlas::Update();
     af::vanilla_hud::Update();
     af::rigging::Update();
+    af::pirates::Update();
     af::canvas_text::EndFrame();
 }
 
@@ -104,6 +106,7 @@ DWORD WINAPI InitThread(LPVOID) {
     if (!weapon_harvest::Init()) log::Error("harvesting with a weapon unavailable");
     if (!free_camera::Init()) log::Error("free camera unavailable");
     if (!rigging::Init()) log::Error("climbing the rigging unavailable");
+    if (!pirates::Init()) log::Error("pirate ships unavailable");
     if (!crash_log::Init()) log::Error("crash log unavailable");
     if (!save_guard::Init()) log::Error("save guard unavailable");
     if (!ship_sway::Init()) log::Error("ship sway unavailable");

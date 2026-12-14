@@ -13,6 +13,7 @@
 #include "core/config.h"
 #include "render/fonts.h"
 #include "game/canvas_text.h"
+#include "game/pirates.h"
 #include "game/state.h"
 #include "game/vanilla_hud.h"
 
@@ -252,6 +253,11 @@ void Draw(const state::Snapshot& s) {
             if (ImGui::Checkbox("Harvest with a weapon in hand", &harvest))
                 config::SetBool("gameplay:harvestWithWeapon", harvest);
             ImGui::TextDisabled("Pick berries, fibre and the like without putting your weapon away.");
+            ImGui::Spacing();
+            if (ImGui::Button("Test: pirate sloop")) pirates::SpawnTestShip();
+            const std::string pirateStatus = pirates::TestStatus();
+            ImGui::TextDisabled("%s", pirateStatus.empty() ? "Puts one pirate sloop into open water, 400 m ahead of you."
+                                                           : pirateStatus.c_str());
             ImGui::EndTabItem();
         }
         if (ImGui::BeginTabItem("Status")) {
