@@ -85,6 +85,7 @@ void SetVisibility(void* widget, uint8_t visibility) { fnSetVisibility(widget, &
 
 struct {
     int32_t myHud = -1, visibility = -1, widgetTree = -1, rootWidget = -1, panelSlots = -1, slotContent = -1;
+    int32_t health = -1, maxHealth = -1;      // APrimalTargetableActor
     int32_t topOverlay = -1, hintLabel = -1;  // AShooterHUD::MyTopOverlayHUD, UUI_HudOverlay::TutorialHintLabel
 } off;
 
@@ -192,6 +193,22 @@ using ShowOverlayTooltipFn = void(__fastcall*)(void* overlay, void* controller, 
                                                const void* worldPosition, const void* screenOffset, int priority);
 ShowOverlayTooltipFn origShowOverlayTooltip = nullptr;
 
+// The window with what repairing a structure takes. The game shows it at the slightest scratch when
+// you look at the structure, and also when you point at Repair on its wheel (`onWheel`), where it's
+// always wanted.
+using DrawStructureTooltipFn = void(__fastcall*)(void* structure, void* hud, bool onWheel);
+DrawStructureTooltipFn origDrawStructureTooltip = nullptr;
+bool g_lightDamage = false;  // while drawing the tooltip of a structure that isn't worth repairing yet
+
+void __fastcall DrawStructureTooltipDetour(void* structure, void* hud, bool onWheel) {
+    float health = 0, maxHealth = 0;
+    g_lightDamage = !onWheel && config::UiEnabled() && SafeRead(structure, off.health, health) &&
+                    SafeRead(structure, off.maxHealth, maxHealth) && maxHealth > 0 &&
+                    health > maxHealth * config::GetFloat("text:repairFrom", 75) / 100;
+    origDrawStructureTooltip(structure, hud, onWheel);
+    g_lightDamage = false;
+}
+
 void __fastcall ShowOverlayTooltipDetour(void* overlay, void* controller, void* object, void* tooltipClass, uint64_t padding, int alignX,
                                          int alignY, const void* scale, const void* offset, bool project, const void* worldPosition,
                                          const void* screenOffset, int priority) {
@@ -199,6 +216,12 @@ void __fastcall ShowOverlayTooltipDetour(void* overlay, void* controller, void* 
         ue::IsA(ue::DefaultObject(tooltipClass), "PrimalDinoToolTipWidget")) {
         static bool logged = false;
         if (!logged) log::Info("vanilla_hud: ship info box hidden ({})", ue::ClassName(object));
+        logged = true;
+        return;
+    }
+    if (g_lightDamage && tooltipClass && ue::IsA(ue::DefaultObject(tooltipClass), "PrimalStructureToolTipWidget")) {
+        static bool logged = false;
+        if (!logged) log::Info("vanilla_hud: repair window hidden, the damage is light ({})", ue::ClassName(object));
         logged = true;
         return;
     }
@@ -243,7 +266,14 @@ bool Init() {
 
 bool InstallHooks() {
     uintptr_t show = pdb::Address("UUI_HudOverlay::ShowOverlayTooltip", 12);
-    return show && hooks::Install("UUI_HudOverlay::ShowOverlayTooltip", show, &ShowOverlayTooltipDetour, &origShowOverlayTooltip);
+    if (!show || !hooks::Install("UUI_HudOverlay::ShowOverlayTooltip", show, &ShowOverlayTooltipDetour, &origShowOverlayTooltip)) return false;
+    off.health = pdb::Offset("APrimalTargetableActor", "Health");
+    off.maxHealth = pdb::Offset("APrimalTargetableActor", "MaxHealth");
+    uintptr_t draw = pdb::Address("APrimalStructure::DrawStructureTooltip", 2);
+    if (off.health < 0 || off.maxHealth < 0 || !draw ||
+        !hooks::Install("APrimalStructure::DrawStructureTooltip", draw, &DrawStructureTooltipDetour, &origDrawStructureTooltip))
+        log::Error("vanilla_hud: the repair window stays as the game has it");
+    return true;
 }
 
 void Update() {

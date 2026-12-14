@@ -122,6 +122,8 @@ void TextTab() {
         config::SetBool("text:hideStructureInfo", structureInfo);
     bool shipInfo = config::GetBool("text:hideShipInfo", true);
     if (ImGui::Checkbox("Hide the ship info box (weight, level, planks, crew)", &shipInfo)) config::SetBool("text:hideShipInfo", shipInfo);
+    float repairFrom = config::GetFloat("text:repairFrom", 75);
+    if (ImGui::SliderFloat("Repair window from durability", &repairFrom, 0, 100, "%.0f%%")) config::SetFloat("text:repairFrom", repairFrom);
     canvas_text::Frame frame = canvas_text::Latest();
     ImGui::TextDisabled("canvas %.0fx%.0f, %d lines", frame.canvasW, frame.canvasH, int(frame.lines.size()));
     if (ImGui::BeginTable("text", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable | ImGuiTableFlags_ScrollY,
