@@ -149,6 +149,7 @@ const std::vector<Option>& All() {
         {Category::Mod, Kind::Switch, Store::Setting, "Free camera outside combat", "You face where you walk, and the camera turns around you.", "gameplay:freeCamera", 0, 1, 1, Unit::X, "Playing", nullptr},
         {Category::Mod, Kind::Slider, Store::Setting, "Camera sways with the ship", "How much of its rocking you take on while aboard. 0 keeps the view level.", "gameplay:shipSway", 0, 100, 50, Unit::Percent, "Playing", nullptr},
         {Category::Mod, Kind::Switch, Store::Setting, "Climb the rigging", "Up the nets of a small mast, to its crow's nest.", "gameplay:climbRigging", 0, 1, 1, Unit::X, "Playing", nullptr},
+        {Category::Mod, Kind::Switch, Store::Setting, "Ship menus only at bow and stern", "The anchor at the stern, the ship's details at the bow. With a repair hammer in hand, every part has its menu.", "gameplay:shipSpots", 0, 1, 1, Unit::X, "Playing", nullptr},
         {Category::Mod, Kind::Switch, Store::Setting, "Gather with a weapon in hand", "Pick berries and the like without putting it away.", "gameplay:harvestWithWeapon", 0, 1, 1, Unit::X, "Playing", nullptr},
         {Category::Mod, Kind::Slider, Store::Setting, "Save backups to keep", "Made when the game starts. 0 turns that off.", "saves:keepBackups", 0, 50, 10, Unit::Count, "Playing", nullptr},
         {Category::Mod, Kind::Switch, Store::Setting, "Inventory", "", "inventory:enabled", 0, 1, kNone, Unit::X, "Our screens instead of the game's", nullptr},

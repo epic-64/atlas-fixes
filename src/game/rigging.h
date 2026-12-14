@@ -17,4 +17,9 @@ void Update();  // game thread, every tick, before canvas_text::EndFrame
 bool OnMoveForward(void* character, float value);
 bool OnMoveRight(void* character, float value);
 
+// The Use key is hooked here, for ship_spots.cpp too: whether that worked, and whether the key is
+// for the rigging just now.
+bool HasUseKey();
+bool WantsUse();
+
 }  // namespace af::rigging

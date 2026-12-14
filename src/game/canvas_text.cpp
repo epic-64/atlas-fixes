@@ -15,6 +15,7 @@
 #include "core/hooks.h"
 #include "core/log.h"
 #include "core/pdb.h"
+#include "game/options.h"
 #include "game/safe_read.h"
 #include "game/ue.h"
 
@@ -579,6 +580,21 @@ void AddPrompt(std::string text) {
     l.kind = Kind::Prompt;
     l.caller = "atlas-fixes";
     Record(std::move(l));
+}
+
+void AddKeyPrompt(const char* action, const char* otherwise, std::string_view what) {
+    struct Key {
+        std::string name;
+        ULONGLONG read = 0;
+    };
+    static std::unordered_map<std::string, Key> keys;
+    Key& key = keys[action];
+    const ULONGLONG now = GetTickCount64();
+    if (!key.read || now - key.read > 5000) {
+        key = {options::KeyOf(action), now};
+        if (key.name.empty()) key.name = otherwise;
+    }
+    AddPrompt("[" + key.name + "] : " + std::string(what));
 }
 
 void EndFrame() {

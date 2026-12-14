@@ -249,6 +249,12 @@ void Draw(const state::Snapshot& s) {
             if (ImGui::Checkbox("Climb the rigging", &rigging)) config::SetBool("gameplay:climbRigging", rigging);
             ImGui::TextDisabled("Use at the nets of a small mast climbs them, up to the crow's nest.");
             ImGui::Spacing();
+            bool spots = config::GetBool("gameplay:shipSpots", true);
+            if (ImGui::Checkbox("Ship menus only at bow and stern", &spots)) config::SetBool("gameplay:shipSpots", spots);
+            ImGui::TextDisabled("No prompts on planks, decks and walls of your ship. Look out over the stern for\n"
+                                "the anchor, over the bow for the ship's details. With a repair hammer in hand,\n"
+                                "every part has its menu.");
+            ImGui::Spacing();
             bool harvest = config::GetBool("gameplay:harvestWithWeapon", true);
             if (ImGui::Checkbox("Harvest with a weapon in hand", &harvest))
                 config::SetBool("gameplay:harvestWithWeapon", harvest);

@@ -10,6 +10,7 @@
 
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace af::canvas_text {
@@ -56,6 +57,8 @@ bool Init();
 // A prompt of our own ("[E] : Climb Rigging"), in the middle below the crosshair, for this frame.
 // Game thread, before EndFrame.
 void AddPrompt(std::string text);
+// The same with the key set for one of the game's actions ("Use"), or `otherwise` if there's none.
+void AddKeyPrompt(const char* action, const char* otherwise, std::string_view what);
 
 // Publishes the lines captured since the last call. Game thread, once per engine tick
 // (the viewport, HUD included, is drawn inside UGameEngine::Tick).

@@ -13,9 +13,9 @@
 #include "core/log.h"
 #include "core/pdb.h"
 #include "game/canvas_text.h"
-#include "game/options.h"
 #include "game/rigging_math.h"
 #include "game/safe_read.h"
+#include "game/ship_spots.h"
 #include "game/ue.h"
 
 // A climb is the game's own ladder climb (APrimalStructureLadder::StartClimbingLadder), minus the
@@ -482,7 +482,8 @@ void __fastcall UsePressDetour(void* controller, bool gamepad) {
             offer.kind = Offer::None;
             return;
         }
-        g_swallowRelease = false;
+        g_swallowRelease = ship_spots::OnUse(controller);
+        if (g_swallowRelease) return;
     }
     origUsePress(controller, gamepad);
 }
@@ -516,21 +517,11 @@ Transform* __fastcall LadderTransformDetour(void* character, Transform* result) 
     return origLadderTransform(character, result);
 }
 
-void Prompt(bool jump, const char* what) {
-    static std::string useKey, jumpKey;
-    static ULONGLONG read = 0;
-    const ULONGLONG now = GetTickCount64();
-    if (!read || now - read > 5000) {
-        read = now;
-        useKey = options::KeyOf("Use");
-        jumpKey = options::KeyOf("Jump");
-        if (useKey.empty()) useKey = "E";
-        if (jumpKey.empty()) jumpKey = "Space";
-    }
-    canvas_text::AddPrompt("[" + (jump ? jumpKey : useKey) + "] : " + what);
-}
-
 }  // namespace
+
+bool HasUseKey() { return g_ready; }
+
+bool WantsUse() { return climb.stage != Stage::None || offer.kind != Offer::None; }
 
 bool OnMoveForward(void* character, float value) {
     if (climb.stage == Stage::None || character != climb.character) return false;
@@ -549,7 +540,7 @@ void Update() {
     ++g_tick;
     if (climb.stage == Stage::None) {
         Look();
-        if (offer.kind != Offer::None) Prompt(false, offer.kind == Offer::Up ? "Climb Rigging" : "Climb Down");
+        if (offer.kind != Offer::None) canvas_text::AddKeyPrompt("Use", "E", offer.kind == Offer::Up ? "Climb Rigging" : "Climb Down");
         return;
     }
     offer.kind = Offer::None;
@@ -563,7 +554,7 @@ void Update() {
     if (!ue::IsLive(climb.sail) || !ue::IsLive(climb.component)) End("the mast is gone");
     else if (Flag(climb.character, "bIsSleeping") || Flag(climb.character, "bIsDead")) End("out cold");
     else if (mode != kCustom || custom != kOurs) End("the game moves the character otherwise");
-    else if (climb.stage == Stage::Climb && GetTickCount64() - climb.began < 5000) Prompt(true, "Let Go");
+    else if (climb.stage == Stage::Climb && GetTickCount64() - climb.began < 5000) canvas_text::AddKeyPrompt("Jump", "Space", "Let Go");
 }
 
 bool Init() {
