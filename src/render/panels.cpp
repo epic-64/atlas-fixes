@@ -237,6 +237,11 @@ void Draw(const state::Snapshot& s) {
             ImGui::TextDisabled("Third person, out of combat mode: the character faces where it walks (never\n"
                                 "backwards) and the camera orbits freely. Attacking turns it to the camera.");
             ImGui::Spacing();
+            float shipSway = config::GetFloat("gameplay:shipSway", 50);
+            if (ImGui::SliderFloat("Camera sways with the ship", &shipSway, 0, 100, "%.0f%%")) config::SetFloat("gameplay:shipSway", shipSway);
+            ImGui::TextDisabled("How much of a ship's rocking the camera takes on while you're aboard.\n"
+                                "0 keeps it level with the horizon, as in the plain game.");
+            ImGui::Spacing();
             bool harvest = config::GetBool("gameplay:harvestWithWeapon", true);
             if (ImGui::Checkbox("Harvest with a weapon in hand", &harvest))
                 config::SetBool("gameplay:harvestWithWeapon", harvest);

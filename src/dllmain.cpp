@@ -16,6 +16,7 @@
 #include "game/hub.h"
 #include "game/inventory.h"
 #include "game/options.h"
+#include "game/ship_sway.h"
 #include "game/skills.h"
 #include "game/weapon_harvest.h"
 #include "game/wild_levels.h"
@@ -98,6 +99,7 @@ DWORD WINAPI InitThread(LPVOID) {
     if (!wild_levels::Init()) log::Error("fixed wild levels unavailable");
     if (!weapon_harvest::Init()) log::Error("harvesting with a weapon unavailable");
     if (!free_camera::Init()) log::Error("free camera unavailable");
+    if (!ship_sway::Init()) log::Error("ship sway unavailable");
     if (!overlay::Install(g_module)) log::Error("overlay hooks failed; running without overlay");
     log::Info("atlas-fixes ready");
     return 0;
