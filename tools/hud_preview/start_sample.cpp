@@ -62,6 +62,22 @@ void HostGame(std::string name, std::string password, int maxPlayers) {
     printf("host: host \"%s\" \"%s\" %d\n", name.c_str(), password.c_str(), maxPlayers);
 }
 void DeleteSave(int index, std::string map) { printf("host: delete %d %s\n", index, map.c_str()); }
+void BackUp() { printf("host: back up\n"); }
+void RestoreBackup(std::string id, std::string map) {
+    printf("host: restore \"%s\" of %s\n", id.c_str(), map.c_str());
+    g_asked.push_back([=](state::Start& s) {
+        for (auto& b : s.backups) b.current = b.id == id;
+        s.backupNote = "Restored. What you had before is in the list too.";
+    });
+}
+void KeepBackup(std::string id, bool keep) {
+    printf("host: keep \"%s\" %d\n", id.c_str(), keep);
+    g_asked.push_back([=](state::Start& s) {
+        for (auto& b : s.backups)
+            if (b.id == id) b.kept = keep;
+    });
+}
+void DeleteBackup(std::string id) { printf("host: delete backup \"%s\"\n", id.c_str()); }
 void Back() { printf("host: back\n"); }
 
 }  // namespace host
@@ -108,7 +124,21 @@ bool LoadStart(const std::string& scenario, state::Snapshot& snap) {
     s.failed = has("failed");
     s.sessionName = "Freeport";
     s.maxPlayers = 8;
-    for (const char* what : {"rules", "changed", "mods", "host", "delete"})
+    s.keepBackups = 10;
+    if (!has("new") && !has("blackwood")) {
+        const int64_t now = std::time(nullptr);
+        constexpr uint64_t kMB = 1 << 20;
+        s.backups = {{"a", true, false, now - 600, now - 5400, 2 * kMB, 1, 1, 7, true},
+                     {"b", true, true, now - 90000, now - 93000, 19 * kMB / 10, 2, 1, 8},
+                     {"Before the kraken, with the big galleon", false, true, 0, now - 270000, 17 * kMB / 10, 1, 3, 4},
+                     {"d", true, false, now - 900000, now - 990000, 140 * kMB, 1, 5, 5}};
+        for (int i = 0; has("many") && i < 12; ++i) s.backups.push_back({"m" + std::to_string(i), true, false, now - 1000000 - i * 90000, now - 1003000 - i * 90000, kMB, 1, 2, 2});
+    }
+    if (has("failed")) {
+        s.backupNote = "Not restored. The log says why.";
+        s.backupFailed = true;
+    }
+    for (const char* what : {"rules", "changed", "mods", "backups", "host", "delete"})
         if (has(what)) start_screen::Open(what);
     if (const size_t at = scenario.find('#'); at != std::string::npos) start_screen::ShowCategory(std::atoi(scenario.c_str() + at + 1));
     if (const size_t at = scenario.find('?'); at != std::string::npos) start_screen::Search(scenario.c_str() + at + 1);

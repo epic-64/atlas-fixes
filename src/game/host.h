@@ -24,6 +24,10 @@ void UpdateMods();
 void Play();
 void HostGame(std::string name, std::string password, int maxPlayers);
 void DeleteSave(int index, std::string map);
+void BackUp();  // all worlds, now; the backup is kept until deleted by hand
+void RestoreBackup(std::string id, std::string map);
+void KeepBackup(std::string id, bool keep);
+void DeleteBackup(std::string id);
 void Back();  // to the main menu; what was changed is kept
 void Update();
 

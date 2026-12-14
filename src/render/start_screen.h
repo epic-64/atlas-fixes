@@ -14,7 +14,7 @@ void Draw(const state::Snapshot& s);  // render thread
 bool Active();
 bool WantsKey(unsigned int vk);
 
-// For the offline preview: "rules", "changed", "mods", "host" or "delete"; a search in it; a
+// For the offline preview: "rules", "changed", "mods", "backups", "host" or "delete"; a search in it; a
 // category of rules.
 void Open(const char* what);
 void Search(const char* text);

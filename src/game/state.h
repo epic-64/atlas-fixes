@@ -324,6 +324,16 @@ struct StartMod {
     uint64_t id = 0;
     std::string name;
 };
+struct StartBackup {  // of the chosen world
+    std::string id;       // what host:: knows it by
+    bool dated = false;   // named by us, not by the player
+    bool kept = false;    // never deleted by itself
+    int64_t madeAt = 0, savedAt = 0;  // seconds since 1970; madeAt 0: unknown
+    uint64_t bytes = 0;
+    int worlds = 1;       // how many are in it
+    int x = -1, y = -1;   // the region last played in, if known
+    bool current = false; // it's the same as the save there is now
+};
 struct Start {
     bool open = false;      // the game's menu is up
     bool ours = false;      // ... and our screen covers it
@@ -334,6 +344,10 @@ struct Start {
     std::vector<StartMod> on, off;  // the ones that are on by priority
     std::string updating;      // how far updating the mods is, "" if it isn't
     std::string sessionName;   // for hosting, as last time
+    std::vector<StartBackup> backups;  // the latest save first
+    int keepBackups = 0;       // how many are kept by themselves, 0 if none are made
+    std::string backupNote;    // how the last thing done with them went
+    bool backupFailed = false;
     int maxPlayers = 0;
 };
 

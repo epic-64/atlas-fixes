@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <ctime>
+#include <functional>
 #include <map>
 #include <string>
 #include <vector>
@@ -36,14 +37,18 @@ constexpr Rgb kBack{0.028f, 0.043f, 0.067f};
 constexpr Rgb kDark{0.027f, 0.067f, 0.059f};  // text on the main button
 constexpr Rgb kRed{0.90f, 0.54f, 0.50f};
 
-enum class Drawer { None, Rules, Mods, Host };
+enum class Drawer { None, Rules, Mods, Backups, Host };
 
 struct {
     Drawer drawer = Drawer::None, shown = Drawer::None;  // shown: still sliding away
     float slide = 0;
-    bool deleting = false;  // asking whether to
-    std::string deleteName, deleteMap;
-    int deleteIndex = -1;
+    struct {  // "are you sure"
+        bool open = false;
+        std::string title, text, no, yes;
+        const char* icon = nullptr;
+        Rgb color = kXp;
+        std::function<void()> action;
+    } ask;
 
     int category = 0;
     bool changedOnly = false, toTop = false;
@@ -202,10 +207,10 @@ const world_map::Region* RegionOf(const state::StartWorld& w, const world_map::W
     return map->At({float(w.x) + 0.5f, float(w.y) + 0.5f});
 }
 
-std::string When(int64_t at) {
+std::string Day(int64_t at) {  // "today at 18:04"
     const time_t then = time_t(at), now = std::time(nullptr);
     tm a{}, b{};
-    if (localtime_s(&a, &then) || localtime_s(&b, &now)) return "Saved";
+    if (localtime_s(&a, &then) || localtime_s(&b, &now)) return "some time ago";
     tm midnight = b;
     midnight.tm_hour = midnight.tm_min = midnight.tm_sec = 0;
     const double before = std::difftime(std::mktime(&midnight), then);  // seconds before today began
@@ -223,7 +228,7 @@ std::string When(int64_t at) {
         else snprintf(day, sizeof(day), "on %d %s %d", a.tm_mday, month, a.tm_year + 1900);
     }
     char out[96];
-    snprintf(out, sizeof(out), "Saved %s at %02d:%02d", day, a.tm_hour, a.tm_min);
+    snprintf(out, sizeof(out), "%s at %02d:%02d", day, a.tm_hour, a.tm_min);
     return out;
 }
 
@@ -628,6 +633,102 @@ void ModsDrawer(const Frame& fr, ImVec2 a, ImVec2 b) {
     EndList();
 }
 
+// --- Backups -------------------------------------------------------------------------------
+
+void Ask(std::string title, std::string text, std::string no, std::string yes, const char* icon, Rgb color, std::function<void()> action) {
+    g.ask = {true, std::move(title), std::move(text), std::move(no), std::move(yes), icon, color, std::move(action)};
+}
+
+void AskDeleteSave(const std::string& name, const std::string& map, int index, int backups) {
+    std::string text = "Your character, your ships and everything you built there will be gone";
+    text += backups ? ", except in the backups you have of it." : " for good: there's no backup of it.";
+    Ask("Delete the save of " + name + "?", text, "Keep it", "Delete", icons::kTrash, kRed, [=] { host::DeleteSave(index, map); });
+}
+
+std::string Size(uint64_t bytes) {
+    char t[32];
+    const double mb = double(bytes) / (1024 * 1024);
+    snprintf(t, sizeof(t), mb < 10 ? "%.1f MB" : "%.0f MB", std::max(mb, 0.1));
+    return t;
+}
+
+void BackupsDrawer(const Frame& fr, const world_map::World* map, ImVec2 a, ImVec2 b) {
+    const float S = fr.S, left = a.x + 26 * S, right = b.x - 26 * S, w = right - left;
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const float end = Head(fr, "Backups", a, b);
+    if (Button(fr, icons::kPlus, "Back up now", ImVec2(end - ButtonWidth(fr, "Back up now"), a.y + 24 * S), ImVec2(end, a.y + 64 * S), fr.world && fr.world->saved))
+        host::BackUp();
+    float y = a.y + 100 * S;
+    const std::string about = fr.s.keepBackups > 0 ? "Made each time the game starts, if you've played since. The newest " + std::to_string(fr.s.keepBackups) +
+                                                         " stay, and the ones you lock."
+                                                   : "Backing up when the game starts is turned off.";
+    for (const std::string& line : Wrap(fr.f.text, about, w)) {
+        Text(dl, fr.f.text, left, y, Col(kWhite, 0.75f), line);
+        y += 27 * S;
+    }
+    if (!fr.s.backupNote.empty()) {
+        Text(dl, fr.f.text, left, y + 6 * S, Col(fr.s.backupFailed ? kRed : kXp, 1), Shorten(fr.f.text, fr.s.backupNote, w));
+        y += 33 * S;
+    }
+    y += 4 * S;
+    if (fr.world && BeginList("##backups", fr, ImVec2(left, y), ImVec2(b.x - 12 * S, b.y - 14 * S))) {
+        ImDrawList* ldl = ImGui::GetWindowDrawList();
+        const float rowH = 76 * S, pad = 16 * S, restoreW = ButtonWidth(fr, "Restore");
+        float ry = ImGui::GetCursorScreenPos().y;
+        for (const state::StartBackup& k : fr.s.backups) {
+            ImGui::PushID(k.id.c_str());
+            const ImVec2 r0(left, std::round(ry)), r1(left + w, r0.y + rowH);
+            const float cy = (r0.y + r1.y) / 2;
+            ldl->AddRectFilled(r0, r1, Col(k.current ? Mix(kPanel, kXp, 0.14f) : Mix(kPanel, kWhite, 0.055f), 1), 10 * S);
+            if (k.current) ldl->AddRect(r0, r1, Col(kXp, 0.6f), 10 * S, 0, 1 * S);
+
+            std::string when = Day(k.savedAt);
+            when[0] = char(std::toupper(static_cast<unsigned char>(when[0])));
+            state::StartWorld at = *fr.world;  // where it was saved
+            at.saved = true;
+            at.x = k.x;
+            at.y = k.y;
+            const world_map::Region* region = RegionOf(at, map);
+            std::string note = region ? region->name + " (" + region->id + ")" : "";
+            if (!k.dated) note += (note.empty() ? "" : ", ") + ("\"" + k.id + "\"");
+            else if (k.madeAt) note += (note.empty() ? "Backed up " : ", backed up ") + Day(k.madeAt);
+            note += (note.empty() ? "" : ", ") + Size(k.bytes);
+
+            const float buttons = r1.x - pad - restoreW, trash = buttons - 32 * S, lock = trash - 44 * S, room = lock - 30 * S - (r0.x + pad);
+            Text(ldl, fr.f.heading, r0.x + pad, cy - 14 * S, Col(kWhite, 1), Shorten(fr.f.heading, when, room));
+            Text(ldl, fr.f.label, r0.x + pad, cy + 16 * S, Col(kWhite, 0.68f), Shorten(fr.f.label, note, room));
+            if (k.current) {
+                const std::string same = "Your save now";
+                Text(ldl, fr.f.text, r1.x - pad - (restoreW + Width(fr.f.text, same)) / 2, cy, Col(kXp, 1), same);
+            } else if (Button(fr, nullptr, "Restore", ImVec2(buttons, cy - 21 * S), ImVec2(r1.x - pad, cy + 21 * S), !fr.s.starting)) {
+                const std::string id = k.id, world = fr.world->map;
+                Ask("Go back to " + Day(k.savedAt) + "?",
+                    fr.world->saved ? "Everything in " + fr.world->name + " will be as it was then. What you have now is backed up first, so you can come back to it."
+                                    : "Everything in " + fr.world->name + " will be as it was then.",
+                    "Cancel", "Restore", icons::kUndo, kXp, [=] { host::RestoreBackup(id, world); });
+            }
+            if (IconButton("##trash", icons::kTrash, ImVec2(trash, cy), 20 * S, kRed)) {
+                const std::string id = k.id;
+                Ask("Delete this backup?", "The save from " + Day(k.savedAt) + (k.worlds > 1 ? ", and the other worlds in it, will be gone for good." : " will be gone for good."),
+                    "Keep it", "Delete", icons::kTrash, kRed, [=] { host::DeleteBackup(id); });
+            }
+            if (k.dated) {  // one the player renamed is kept as it is
+                if (IconButton("##lock", icons::kLock, ImVec2(lock, cy), 20 * S, k.kept ? kGold : Mix(kPanel, kWhite, 0.45f))) host::KeepBackup(k.id, !k.kept);
+            } else {
+                Icon(ldl, icons::kLock, ImVec2(lock, cy), 20 * S, Col(kGold, 0.85f));
+            }
+            ImGui::PopID();
+            ry += rowH + 10 * S;
+        }
+        if (fr.s.backups.empty()) {
+            Text(ldl, fr.f.text, left, ry + 20 * S, Col(kWhite, 0.65f), "There's no backup of " + fr.world->name + " yet.");
+            ry += 48 * S;
+        }
+        ListEnd(ry);
+    }
+    if (fr.world) EndList();
+}
+
 // --- Hosting -------------------------------------------------------------------------------
 
 int OnlyLettersAndDigits(ImGuiInputTextCallbackData* data) {  // all the game takes
@@ -818,7 +919,7 @@ void LeftColumn(const Frame& fr, const world_map::World* map) {
         y += 27 * S;
     }
     const world_map::Region* region = RegionOf(world, map);
-    std::string saved = world.saved ? When(world.savedAt) : "Not played yet";
+    std::string saved = world.saved ? "Saved " + Day(world.savedAt) : "Not played yet";
     if (region) saved += ", in " + region->name + " (" + region->id + ")";
     Icon(dl, world.saved ? icons::kMapPin : icons::kCompass, ImVec2(x + 10 * S, y + 29 * S), 20 * S, Col(kXp, 1));
     Text(dl, fr.f.text, x + 30 * S, y + 29 * S, Col(kWhite, 1), Shorten(fr.f.text, saved, w - 30 * S));
@@ -835,10 +936,7 @@ void LeftColumn(const Frame& fr, const world_map::World* map) {
     }
     if (g.drawer == Drawer::Host) dl->AddRect(h0, h1, Col(kXp, 1), 8 * S, 0, 1.5f * S);
     if (world.saved && Button(fr, icons::kTrash, "Delete save...", ImVec2(right - half, y), ImVec2(right, y + 44 * S), ready, kRed)) {
-        g.deleting = true;
-        g.deleteName = world.name;
-        g.deleteMap = world.map;
-        g.deleteIndex = int(fr.world - fr.s.worlds.data());
+        AskDeleteSave(world.name, world.map, int(fr.world - fr.s.worlds.data()), int(fr.s.backups.size()));
     }
     y += 72 * S;
     if (fr.s.failed) {
@@ -858,12 +956,16 @@ void LeftColumn(const Frame& fr, const world_map::World* map) {
     const size_t on = fr.s.on.size(), off = fr.s.off.size();
     const std::string mods = on + off == 0 ? "None installed" : on == 0 ? "All " + std::to_string(off) + " off" : std::to_string(on) + " on, " + std::to_string(off) + " off";
     DrawerRow(fr, Drawer::Mods, icons::kPuzzle, "Mods", mods, false, ImVec2(x, y), ImVec2(right, y + 64 * S));
+    y += 74 * S;
+    const size_t backups = fr.s.backups.size();
+    DrawerRow(fr, Drawer::Backups, icons::kArchive, "Backups", backups ? std::to_string(backups) + (backups == 1 ? " save" : " saves") : "None yet", false, ImVec2(x, y),
+              ImVec2(right, y + 64 * S));
 }
 
-void DeleteDialog(const Frame& fr) {
+void AskDialog(const Frame& fr) {
     const float S = fr.S, w = 560 * S, pad = 30 * S;
-    const std::vector<std::string> title = Wrap(fr.f.title, "Delete the save of " + g.deleteName + "?", w - 2 * pad);
-    const std::vector<std::string> lines = Wrap(fr.f.text, "Your character, your ships and everything you built there will be gone for good.", w - 2 * pad);
+    const std::vector<std::string> title = Wrap(fr.f.title, g.ask.title, w - 2 * pad);
+    const std::vector<std::string> lines = Wrap(fr.f.text, g.ask.text, w - 2 * pad);
     const float h = (146 + 38 * float(title.size()) + 27 * float(lines.size())) * S;
     const ImVec2 a(std::round((fr.screen.x - w) / 2), std::round((fr.screen.y - h) / 2)), b(a.x + w, a.y + h);
     ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -880,10 +982,10 @@ void DeleteDialog(const Frame& fr) {
         y += 27 * S;
     }
     const float half = (w - 2 * pad - 14 * S) / 2, top = b.y - pad - 52 * S;
-    if (Button(fr, nullptr, "Keep it", ImVec2(a.x + pad, top), ImVec2(a.x + pad + half, top + 52 * S), true)) g.deleting = false;
-    if (MainButton(fr, icons::kTrash, "Delete", ImVec2(b.x - pad - half, top), ImVec2(b.x - pad, top + 52 * S), true, kRed)) {
-        host::DeleteSave(g.deleteIndex, g.deleteMap);
-        g.deleting = false;
+    if (Button(fr, nullptr, g.ask.no, ImVec2(a.x + pad, top), ImVec2(a.x + pad + half, top + 52 * S), true)) g.ask.open = false;
+    if (MainButton(fr, g.ask.icon, g.ask.yes, ImVec2(b.x - pad - half, top), ImVec2(b.x - pad, top + 52 * S), true, g.ask.color)) {
+        if (g.ask.action) g.ask.action();
+        g.ask.open = false;
     }
 }
 
@@ -904,7 +1006,7 @@ void DrawScreen(Frame& fr) {
         ImGui::PushFont(fr.f.text);
         // Escape in a text field only leaves the field.
         if (ImGui::IsKeyPressed(ImGuiKey_Escape, false) && !ImGui::IsAnyItemActive() && !fr.s.starting) {
-            if (g.deleting) g.deleting = false;
+            if (g.ask.open) g.ask.open = false;
             else if (g.drawer != Drawer::None) g.drawer = Drawer::None;
             else host::Back();
         }
@@ -920,15 +1022,15 @@ void DrawScreen(Frame& fr) {
             g.shown = Drawer::None;
             g.slide = 0;
         }
-        const float want = (g.shown == Drawer::Rules ? 1180 : g.shown == Drawer::Mods ? 760 : 600) * S, drawerW = std::min(want, fr.screen.x - 80 * S);
+        const float want = (g.shown == Drawer::Rules ? 1180 : g.shown == Drawer::Mods || g.shown == Drawer::Backups ? 760 : 600) * S, drawerW = std::min(want, fr.screen.x - 80 * S);
         const ImVec2 d1(std::round(fr.screen.x - 40 * S + (1 - g.slide) * 60 * S), fr.screen.y - 40 * S), d0(std::round(d1.x - drawerW), 40 * S);
         const bool covered = g.shown != Drawer::None && d0.x < 605 * S;
 
-        fr.enabled = !g.deleting && !covered;
+        fr.enabled = !g.ask.open && !covered;
         LeftColumn(fr, map.get());
         if (g.shown != Drawer::None) {
             ImGui::PushStyleVar(ImGuiStyleVar_DisabledAlpha, 1.0f);
-            ImGui::BeginDisabled(g.deleting || fr.s.starting || g.drawer == Drawer::None);
+            ImGui::BeginDisabled(g.ask.open || fr.s.starting || g.drawer == Drawer::None);
             ImGui::SetCursorScreenPos(d0);
             if (ImGui::BeginChild("##drawer", ImVec2(d1.x - d0.x, d1.y - d0.y), ImGuiChildFlags_None, kStill)) {
                 ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -936,15 +1038,16 @@ void DrawScreen(Frame& fr) {
                 dl->AddRect(d0, d1, Col(kWhite, 0.13f), 14 * S, 0, 1 * S);
                 if (g.shown == Drawer::Rules) RulesDrawer(fr, d0, d1);
                 else if (g.shown == Drawer::Mods) ModsDrawer(fr, d0, d1);
+                else if (g.shown == Drawer::Backups) BackupsDrawer(fr, map.get(), d0, d1);
                 else HostDrawer(fr, d0, d1);
             }
             ImGui::EndChild();
             ImGui::EndDisabled();
             ImGui::PopStyleVar();
         }
-        if (g.deleting) {  // a child of its own, to lie on top of the drawer
+        if (g.ask.open) {  // a child of its own, to lie on top of the drawer
             ImGui::SetCursorScreenPos(ImVec2(0, 0));
-            if (ImGui::BeginChild("##dialog", fr.screen, ImGuiChildFlags_None, kStill)) DeleteDialog(fr);
+            if (ImGui::BeginChild("##dialog", fr.screen, ImGuiChildFlags_None, kStill)) AskDialog(fr);
             ImGui::EndChild();
         }
         ImGui::PopFont();
@@ -972,7 +1075,7 @@ void Draw(const state::Snapshot& s) {
         if (!s.start.open) {  // starts afresh the next time
             g.drawer = g.shown = Drawer::None;
             g.slide = 0;
-            g.deleting = false;
+            g.ask.open = false;
             g.editing = g.sliding = -1;
             g.dragMod = 0;
         }
@@ -995,10 +1098,8 @@ void Open(const char* what) {
     if (w == "rules") g.drawer = Drawer::Rules;
     if (w == "mods") g.drawer = Drawer::Mods;
     if (w == "host") g.drawer = Drawer::Host;
-    if (w == "delete") {
-        g.deleting = true;
-        g.deleteName = "Ocean";
-    }
+    if (w == "backups") g.drawer = Drawer::Backups;
+    if (w == "delete") AskDeleteSave("Ocean", "Ocean", 0, 3);
     if (w == "changed") {
         g.drawer = Drawer::Rules;
         g.changedOnly = true;

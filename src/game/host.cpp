@@ -3,11 +3,8 @@
 #include <windows.h>
 
 #include <algorithm>
-#include <chrono>
 #include <cmath>
-#include <cstring>
-#include <filesystem>
-#include <fstream>
+#include <exception>
 #include <functional>
 #include <iterator>
 #include <limits>
@@ -19,6 +16,7 @@
 #include "core/hooks.h"
 #include "core/log.h"
 #include "core/pdb.h"
+#include "core/save_backup.h"
 #include "game/rules.h"
 #include "game/safe_read.h"
 #include "game/ue.h"
@@ -91,13 +89,14 @@ std::vector<float> g_values;
 ULONGLONG g_valuesAt = 0, g_savesAt = 0, g_startedAt = 0, g_updateAskedAt = 0;
 bool g_failed = false;
 
-struct Save {
-    std::string map;
-    bool there = false;
-    int64_t at = 0;
-    int x = -1, y = -1;
-};
-std::vector<Save> g_saves;
+using save_backup::Save;
+std::vector<std::pair<std::string, Save>> g_saves;  // by map
+
+// The chosen world's backups, read again when that or they change.
+std::vector<state::StartBackup> g_backups;
+std::string g_backupsOf;
+bool g_backupsRead = false, g_backupFailed = false;
+std::string g_backupNote;
 
 std::mutex g_mutex;
 std::vector<std::function<void(void* menu)>> g_requests;
@@ -232,53 +231,51 @@ void WriteRule(void* menu, int index, float value) {
 
 // --- Saves ---------------------------------------------------------------------------------
 
-std::filesystem::path SavedFolder() {  // ShooterGame/Saved, two up from Binaries/Win64
-    wchar_t path[MAX_PATH * 2];
-    const DWORD n = GetModuleFileNameW(nullptr, path, DWORD(std::size(path)));
-    return std::filesystem::path(std::wstring(path, n)).parent_path().parent_path().parent_path() / L"Saved";
-}
-
-Save FindSave(const std::string& map) {
-    namespace fs = std::filesystem;
-    Save save{map};
-    // The game's own names: Ocean's folder has no prefix.
-    std::string folder = map == "Ocean" ? "SavedAtlasLocal" : map + "SavedAtlasLocal";
-    if (map.empty() || folder.find_first_of("/\\:") != std::string::npos || std::any_of(folder.begin(), folder.end(), [](char c) { return c < 0; })) return save;
-    std::error_code ec;
-    fs::file_time_type newest{}, grid{};
-    fs::path gridFile;
-    for (fs::directory_iterator it(SavedFolder() / std::wstring(folder.begin(), folder.end()), ec), end; !ec && it != end; it.increment(ec)) {
-        std::error_code bad;
-        const auto time = it->last_write_time(bad);
-        if (bad) continue;
-        if (_wcsicmp(it->path().extension().c_str(), L".atlas") == 0) {
-            if (!save.there || time > newest) newest = time;
-            save.there = true;
-        } else if (it->path().filename().wstring().rfind(L"LastGridCoord_", 0) == 0 && (gridFile.empty() || time > grid)) {
-            grid = time;
-            gridFile = it->path();
-        }
-    }
-    if (!save.there) return save;
-    // File times count from 1601 in 100 ns steps.
-    save.at = std::chrono::duration_cast<std::chrono::seconds>(newest.time_since_epoch()).count() - 11644473600LL;
-    if (gridFile.empty()) return save;
-    std::ifstream in(gridFile, std::ios::binary);
-    std::string text((std::istreambuf_iterator<char>(in)), {});
-    std::erase(text, '\0');  // in case it's UTF-16
-    auto number = [&](const char* key) {  // "ServerX=1?ServerY=7?HomeServerX=..."
-        const size_t at = text.find(key);
-        return at == std::string::npos ? -1 : std::atoi(text.c_str() + at + std::strlen(key));
-    };
-    save.x = number("ServerX=");
-    save.y = number("ServerY=");
-    return save;
+// The game's own names: Ocean's folder has no prefix. "" if the map's name makes no sense.
+std::string WorldFolder(const std::string& map) {
+    const std::string folder = map == "Ocean" ? "SavedAtlasLocal" : map + "SavedAtlasLocal";
+    if (map.empty() || folder.find_first_of("/\\:") != std::string::npos || std::any_of(folder.begin(), folder.end(), [](char c) { return c < 0; })) return {};
+    return folder;
 }
 
 const Save& SaveOf(const std::string& map) {
-    for (const Save& s : g_saves)
-        if (s.map == map) return s;
-    return g_saves.emplace_back(FindSave(map));
+    for (const auto& [of, save] : g_saves)
+        if (of == map) return save;
+    const std::string folder = WorldFolder(map);
+    return g_saves.emplace_back(map, folder.empty() ? Save{} : save_backup::ReadSave(save_backup::SavedFolder() / folder)).second;
+}
+
+const std::vector<state::StartBackup>& BackupsOf(const std::string& map) {
+    if (g_backupsRead && g_backupsOf == map) return g_backups;
+    if (g_backupsOf != map) g_backupNote.clear();
+    g_backupsRead = true;
+    g_backupsOf = map;
+    g_backups.clear();
+    try {
+        for (const save_backup::Backup& b : save_backup::List(save_backup::SavedFolder(), WorldFolder(map)))
+            g_backups.push_back({b.name, b.dated, b.kept, b.madeAt, b.save.at, b.bytes, b.worlds, b.save.x, b.save.y, b.current});
+    } catch (const std::exception& e) {
+        log::Error("start screen: reading the backups failed: {}", e.what());
+    }
+    return g_backups;
+}
+
+// Runs on the game thread, so no world can start while files are being moved.
+void WithBackups(const std::function<bool()>& action, const char* done, const char* failed) {
+    bool ok = false;
+    if (g_startedAt) {
+        log::Error("start screen: a world is starting, the backups have to wait");
+    } else {
+        try {
+            ok = action();
+        } catch (const std::exception& e) {
+            log::Error("start screen: {}", e.what());
+        }
+    }
+    g_backupNote = ok ? done : failed;
+    g_backupFailed = !ok;
+    g_backupsRead = false;
+    g_saves.clear();
 }
 
 // --- Requests ------------------------------------------------------------------------------
@@ -422,6 +419,8 @@ void Read(state::Start& out) {
         g_failed = false;
         g_startedAt = g_valuesAt = g_updateAskedAt = 0;
         g_saves.clear();
+        g_backupsRead = false;
+        g_backupNote.clear();
         static int opened = 0;
         if (++opened <= 5)
             log::Info("start screen: menu open, {} worlds, {} mods, {} on", Entries(menu, off.worlds).size(), Entries(menu, off.mods).size(),
@@ -456,6 +455,12 @@ void Read(state::Start& out) {
         w.y = save.y;
         out.worlds.push_back(std::move(w));
     }
+    if (selected >= 0 && selected < int(out.worlds.size())) {
+        out.backups = BackupsOf(out.worlds[size_t(selected)].map);
+        out.backupNote = g_backupNote;
+        out.backupFailed = g_backupFailed;
+    }
+    out.keepBackups = save_backup::Keep();
     if (!g_valuesAt || now - g_valuesAt > 500) {
         g_valuesAt = now;
         ReadValues(menu);
@@ -542,7 +547,40 @@ void DeleteSave(int index, std::string map) {
             fnDialogAccepted(menu);
         });
         g_saves.clear();
+        g_backupsRead = false;
         log::Info("start screen: delete the save of {}: {}", map, ok && !SaveOf(map).there ? "done" : "failed");
+    });
+}
+
+void BackUp() {
+    Ask([](void*) {
+        WithBackups(
+            [] {
+                std::string name;
+                const auto saved = save_backup::SavedFolder();
+                const auto made = save_backup::Make(saved, save_backup::Keep(), &name);
+                return (made == save_backup::Made::New || made == save_backup::Made::Already) && save_backup::SetKept(saved, name, true);
+            },
+            "Backed up, and locked so it stays.", "The backup failed. The log says why.");
+    });
+}
+
+void RestoreBackup(std::string id, std::string map) {
+    Ask([=](void*) {
+        WithBackups([&] { return save_backup::Restore(save_backup::SavedFolder(), id, WorldFolder(map), save_backup::Keep()); },
+                    "Restored. What you had before is in the list too.", "Not restored. The log says why.");
+    });
+}
+
+void KeepBackup(std::string id, bool keep) {
+    Ask([=](void*) {
+        WithBackups([&] { return save_backup::SetKept(save_backup::SavedFolder(), id, keep); }, "", "That didn't work. The log says why.");
+    });
+}
+
+void DeleteBackup(std::string id) {
+    Ask([=](void*) {
+        WithBackups([&] { return save_backup::Delete(save_backup::SavedFolder(), id); }, "Backup deleted.", "The backup couldn't be deleted. The log says why.");
     });
 }
 
