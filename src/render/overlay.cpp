@@ -19,10 +19,12 @@
 #include "core/config.h"
 #include "core/hooks.h"
 #include "core/log.h"
+#include "game/creature_tag.h"
 #include "game/state.h"
 #include "game/vanilla_hud.h"
 #include "render/fonts.h"
 #include "render/atlas_screen.h"
+#include "render/creature_tag_view.h"
 #include "render/game_textures.h"
 #include "render/hud.h"
 #include "render/hub_bar.h"
@@ -302,6 +304,8 @@ void RenderFrame() {
     if (config::UiEnabled()) {
         hud::SetLayout(config::GetBool("hud:singleRow", true) ? hud::Layout::SingleRow : hud::Layout::Classic);
         world_text::Draw();
+        if (const creature_tag::Tag tag = creature_tag::Latest(); tag.valid && GetTickCount64() - tag.timeMs < 250)
+            creature_tag_view::Draw(tag);  // the game stopped asking: not looking at one any more
         hud::Draw(snapshot);
     }
     inventory_screen::Draw(snapshot);  // only while the game's inventory is open and ours is on

@@ -75,6 +75,8 @@ add_library(atlas_fixes SHARED
     src/talk/services.cpp
     src/talk/talk.cpp
     src/game/crew.cpp
+    src/game/footpath.cpp
+    src/game/creature_tag.cpp
     src/game/safe_read.cpp
     src/game/ue.cpp
     src/game/state.cpp
@@ -122,6 +124,7 @@ add_library(atlas_fixes SHARED
     src/render/panels.cpp
     src/render/talk_view.cpp
     src/render/world_text.cpp
+    src/render/creature_tag_view.cpp
     src/render/ui_kit.cpp
     "${CMAKE_CURRENT_BINARY_DIR}/resources.rc")
 target_include_directories(atlas_fixes PRIVATE src ${json_SOURCE_DIR}/include)
@@ -153,6 +156,7 @@ add_executable(hud_preview
     src/render/start_screen.cpp
     src/render/talk_view.cpp
     src/render/world_text.cpp
+    src/render/creature_tag_view.cpp
     src/render/ui_kit.cpp
     tools/hud_preview/canvas_text_stub.cpp
     tools/hud_preview/game_textures_stub.cpp
@@ -164,6 +168,7 @@ add_executable(hud_preview
     tools/hud_preview/options_sample.cpp
     tools/hud_preview/start_sample.cpp
     tools/hud_preview/storage_sample.cpp
+    tools/hud_preview/crew_mock.cpp
     tools/hud_preview/talk_stub.cpp
     "${CMAKE_CURRENT_BINARY_DIR}/resources.rc")
 target_include_directories(hud_preview PRIVATE src)

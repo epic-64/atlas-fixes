@@ -51,7 +51,9 @@ Fighting: they're no fools and value their skins. Picking a fight with something
 
 Orders: when the captain wants something done, call the tool in the same answer as the spoken line; don't wait for its result to speak. Give an order only when the captain clearly wants it: talk about sails or fighting is not an order. If no tool can do what's asked, the sailor says so in their own words and never pretends to have done it. If an order turns out to have failed, you get the reason: then the sailor tells the captain.
 
-Work: sailors do chores when told. A fire, when the captain wants one, is built, fed and lit in one go. Anything that goes into or comes out of a chest, a campfire, a forge or other container goes through use_container, with what the captain carries and what the container holds as the situation lists them: to roast meat, raw meat and wood go into a campfire and it's lit, and the cooked meat comes out later; to stock a chest, things go in. A sailor sent gathering goes off ashore for a few minutes, out of earshot, and comes back with what grows around there: they can't hear or answer until they're back. "Come closer" and "keep your distance" are about how far behind the captain they walk. "Man the front sail" or "take the wheel" sends a sailor to that station; pick it from the stations the situation lists by its name and where it is.)";
+Several steps: when the captain asks for several things in one breath ("build a fire and roast the fish"), the crew do all of it without asking again. Call the tools for every step you can right away; when a step makes something the next one needs, such as a new campfire, its result gives its number and you carry on with the next step then. After results come back, speak again only if something went wrong or there's news; what was said already was heard.
+
+Work: sailors do chores when told. A fire, when the captain wants one, is built, fed and lit in one go. Anything that goes into or comes out of a chest, a campfire, a forge or other container goes through use_container, with what the captain carries and what the container holds as the situation lists them: to roast meat, raw meat and wood go into a campfire and it's lit, and the cooked meat comes out later; to stock a chest, things go in. A sailor sent to fetch a kill walks to the dead beast or fish, butchers it and brings back what it gives; that's how a kill gets to the captain. A sailor sent gathering walks to the nearest place where it grows, works there a little while and walks back with it, to the captain if they were following; until then they're busy, and out of earshot when far off. "Come closer" and "keep your distance" are about how far behind the captain they walk. "Man the front sail" or "take the wheel" sends a sailor to that station; pick it from the stations the situation lists by its name and where it is.)";
 
 const std::vector<std::string> kCrewOrders = {"follow",        "stay",      "peaceful",    "defend",       "attack_on_sight",
                                               "attack_target", "make_fire", "come_closer", "keep_distance", "leave_station"};
@@ -86,13 +88,27 @@ const Json& Tools() {
         })");
         Json gather = Json::parse(R"({
             "name": "gather",
-            "description": "Sends one sailor ashore to gather for a few minutes. They come back with what grows or lies around there and hand it to the captain. While away they're out of earshot. The result says what grows there when the thing asked for doesn't.",
+            "description": "Sends one sailor ashore to gather. They walk to the nearest place where it grows or lies, work there a little while, walk back and hand it to the captain. Until then they're busy with it. The result says what grows there when the thing asked for doesn't.",
             "strict": true,
             "input_schema": {
                 "type": "object",
                 "properties": {
                     "sailor": {"type": "integer", "description": "Number of the sailor from the situation."},
                     "what": {"type": "string", "description": "What to gather, in plain words: wood, thatch, fiber, stone, flint, berries, or anything."}
+                },
+                "required": ["sailor", "what"],
+                "additionalProperties": false
+            }
+        })");
+        Json fetch = Json::parse(R"({
+            "name": "fetch",
+            "description": "Sends one sailor to a dead beast or fish near the captain. They walk to it, butcher it and bring back what it gives (meat, hide, fish...), as gathering does. Until then they're busy with it. The result says what lies dead nearby when the thing asked for doesn't.",
+            "strict": true,
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "sailor": {"type": "integer", "description": "Number of the sailor from the situation."},
+                    "what": {"type": "string", "description": "Which dead beast, in plain words: fish, turtle, that kill; empty words for the nearest."}
                 },
                 "required": ["sailor", "what"],
                 "additionalProperties": false
@@ -133,6 +149,7 @@ const Json& Tools() {
         all.push_back(std::move(crew));
         all.push_back(std::move(sails));
         all.push_back(std::move(gather));
+        all.push_back(std::move(fetch));
         all.push_back(std::move(box));
         all.push_back(std::move(station));
         return all;
@@ -309,7 +326,7 @@ Outcome Run(const Json& call, const Scene& scene) {
             for (const Json& id : input["sailors"])
                 if (id.is_number_integer() && Find(scene, id.get<int>())) order.who.push_back(id.get<int>());
         if (order.who.empty()) return {false, "None of those sailors is within earshot."};
-    } else if (name == "gather" || name == "use_container" || name == "man_station") {
+    } else if (name == "gather" || name == "fetch" || name == "use_container" || name == "man_station") {
         order.what = name;
         if (const int id = input.value("sailor", 0); Find(scene, id)) order.who.push_back(id);
         if (order.who.empty()) return {false, "That sailor isn't within earshot."};
@@ -394,11 +411,12 @@ bool Converse(const std::string& said, const Scene& scene, std::vector<Spoken>& 
         if (kDump) fprintf(stderr, "%s\n", answer.dump(1).c_str());  // talk_test only: never in the game's log
 
         Json results = Json::array();
-        bool failed = false;
+        bool failed = false, more = false;
         for (const Json& block : answer["content"]) {
             if (block.value("type", "") != "tool_use") continue;
             const Outcome outcome = Run(block, scene);
             failed |= !outcome.ok;
+            more |= outcome.ok && outcome.more;
             Json result = Json::object();
             result["type"] = "tool_result";
             result["tool_use_id"] = block.value("id", "");
@@ -406,10 +424,11 @@ bool Converse(const std::string& said, const Scene& scene, std::vector<Spoken>& 
             if (!outcome.ok) result["is_error"] = true;
             results.push_back(std::move(result));
         }
-        lines = ReadLines(answer["content"], scene);
+        for (Spoken& line : ReadLines(answer["content"], scene)) lines.push_back(std::move(line));
         // All went well and somebody answered: no need to wait for Claude to hear about it. The
-        // results go with the next thing the captain says.
-        if (results.empty() || (!failed && !lines.empty()) || round == 2) {
+        // results go with the next thing the captain says. Unless an order made something the
+        // next step of it needs (a campfire to roast in): then Claude goes on with it.
+        if (results.empty() || (!failed && !more && !lines.empty()) || round == 3) {
             g_results = std::move(results);
             return true;
         }

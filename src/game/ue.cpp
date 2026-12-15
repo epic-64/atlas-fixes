@@ -155,6 +155,12 @@ bool IsA(const void* object, std::string_view className) {
     return result;
 }
 
+void* SuperOf(const void* cls) {
+    void* super = nullptr;
+    SafeRead(cls, off.structSuper, super);
+    return super;
+}
+
 void* ClassOf(const void* object) {
     void* cls = nullptr;
     SafeRead(object, off.objClass, cls);

@@ -12,7 +12,9 @@
 #include "game/state.h"
 #include "game/camps.h"
 #include "game/canvas_text.h"
+#include "game/creature_tag.h"
 #include "game/crew.h"
+#include "game/footpath.h"
 #include "game/free_camera.h"
 #include "game/host.h"
 #include "game/hub.h"
@@ -112,6 +114,7 @@ DWORD WINAPI InitThread(LPVOID) {
     if (!options::Init()) log::Error("options screen unavailable");
     if (!vanilla_hud::InstallHooks()) log::Error("hiding the ship info box unavailable");
     if (!canvas_text::Init()) log::Error("canvas text restyling unavailable");
+    if (!creature_tag::Init()) log::Error("the tag over crew and tames unavailable");
     if (!wild_levels::Init()) log::Error("fixed wild levels unavailable");
     if (!weapon_harvest::Init()) log::Error("harvesting with a weapon unavailable");
     if (!free_camera::Init()) log::Error("free camera unavailable");
@@ -121,6 +124,7 @@ DWORD WINAPI InitThread(LPVOID) {
     if (!ship_spots::Init()) log::Error("places on ships unavailable");
     if (!pirates::Init()) log::Error("pirate ships unavailable");
     if (!camps::Init()) log::Error("sailors' camps unavailable");
+    footpath::Init();
     if (!crew::Init()) log::Error("talking to the crew unavailable");
     if (!shipyards::Init()) log::Error("the Tiny Shipyard's sloop unavailable");
     if (!crash_log::Init()) log::Error("crash log unavailable");

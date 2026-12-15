@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cfloat>
 #include <climits>
 #include <cmath>
 #include <cstring>
@@ -21,6 +22,7 @@
 #include "core/pdb.h"
 #include "game/atlas.h"
 #include "game/camps.h"
+#include "game/footpath.h"
 #include "game/safe_read.h"
 #include "game/state.h"
 #include "game/world_map.h"
@@ -41,7 +43,6 @@ constexpr uint8_t kAuthority = 3;          // ENetRole: this game runs the world
 constexpr int kPawns = 3;                  // EServerOctreeGroup::PAWNS
 constexpr int kStructures = 4;             // EServerOctreeGroup::STRUCTURES
 constexpr float kReach = 1500;             // cm, containers near the captain
-constexpr double kTripSeconds = 150;       // a gathering trip, in game time
 constexpr int kHaul = 100;                 // what a trip brings back, all kinds together
 constexpr float kEarshot = 4000;           // cm
 constexpr float kSight = 10000;            // cm, for what's to be attacked
@@ -68,6 +69,16 @@ void* g_objects = nullptr;  // GUObjectArray
 RaftFn fnRaft = nullptr;
 CountFn fnMannedSails = nullptr;
 LevelFn fnLevel = nullptr;
+// bool AActor::Destroy(bool bNetForce, bool bShouldModifyLevel)
+using DestroyFn = bool(__fastcall*)(void* actor, bool netForce, bool modifyLevel);
+DestroyFn fnDestroy = nullptr;
+// void APrimalDinoCharacter::GetAttackTargets(AActor*& target, FVector& at)
+using AttackTargetsFn = void(__fastcall*)(void* dino, void** target, float* at);
+// FRotator AHumanDinoCharacter::GetAimOffsets(float DeltaTime, FRotator& RootRotOffset, float& RootYawSpeed,
+// float MaxYawAimClamp, FVector& RootLocOffset): the FRotator comes back through a hidden pointer
+using AimFn = float*(__fastcall*)(void* self, float* out, float dt, float* rootRot, float* yawSpeed, float maxYaw, float* rootLoc);
+AttackTargetsFn fnAttackTargets = nullptr;
+AimFn origAim = nullptr;
 
 struct {
     int32_t root = -1, componentToWorld = -1, controlRotation = -1, role = -1, team = -1;
@@ -77,6 +88,7 @@ struct {
     int32_t inventory = -1, ownerId = -1, ownerName = -1, linkedId = -1, requirements = -1;
     int32_t boxInventory = -1, fuelTypes = -1, items = -1, quantity = -1, maxQuantity = -1, itemName = -1, itemId = -1, boxName = -1;
     int32_t seats = -1, perSeat = -1, followDistance = -1, bounds = -1, attached = -1, instances = -1, harvest = -1, baseHarvest = -1;
+    int32_t deathHarvest = -1, deathHarvestClass = -1, harvestHealth = -1, giveInterval = -1;
 } off;
 
 struct Known {
@@ -224,8 +236,11 @@ using TransferToFn = void(__fastcall*)(void* controller, void* remote, uint64_t 
 using TransferFromFn = void(__fastcall*)(void* controller, void* remote, uint64_t id, int amount, int toIndex, bool equip, bool alt);
 using AllowViewingFn = bool(__fastcall*)(void* inventory, void* controller, float extra);
 using SetActiveFn = void(__fastcall*)(void* container, bool active);
-using HideFn = void(__fastcall*)(void* actor, bool hidden);
-using CollisionFn = void(__fastcall*)(void* actor, bool enable, bool);
+// EPathFollowingRequestResult::Type AAIController::MoveToLocation(const FVector&, float acceptance, bool stopOnOverlap,
+//     bool usePathfinding, bool projectToNavigation, bool canStrafe, TSubclassOf<UNavigationQueryFilter>, bool allowPartialPath)
+// The filter class goes by value (a null one is the default).
+using MoveToFn = int(__fastcall*)(void* ai, const void* dest, float acceptance, bool stopOnOverlap, bool usePathfinding,
+                                  bool project, bool strafe, void* filter, bool partial);
 // UPrimalItem* UPrimalItem::AddNewItem(TSubclassOf<UPrimalItem>, UPrimalInventoryComponent*, bool equip, bool dontStack,
 //     float quality, bool forceNoBlueprint, int quantity, bool forceBlueprint, float clamp, bool onClient, TSubclassOf, bool)
 using AddNewItemFn = void*(__fastcall*)(void* cls, void* inventory, bool equip, bool dontStack, float quality, bool noBlueprint,
@@ -233,8 +248,8 @@ using AddNewItemFn = void*(__fastcall*)(void* cls, void* inventory, bool equip, 
 TransferToFn fnTransferTo = nullptr;
 TransferFromFn fnTransferFrom = nullptr;
 AllowViewingFn origAllowViewing = nullptr;
-uintptr_t addrSetActive = 0, addrHide = 0;
-CollisionFn fnCollision = nullptr;
+uintptr_t addrSetActive = 0;
+MoveToFn fnMoveTo = nullptr;
 AddNewItemFn fnAddNewItem = nullptr;
 void* g_reach = nullptr;  // the inventory a sailor is at; game thread only
 
@@ -290,12 +305,38 @@ bool CallWith(void* object, int slot, uintptr_t direct, void* argument) {  // sl
     }
 }
 
-bool Collide(void* actor, bool enable) {
+// What the game's own crews do to get aboard: a free place on the ship's highest deck, then there,
+// standing on it so they sail with it.
+using FindTeleportFn = bool(__fastcall*)(void* character, void* out, void* raft, const void* target);  // target: zero for any
+using TeleportFn = void(__fastcall*)(void* character, const void* at, void* raft, bool);
+FindTeleportFn fnFindTeleport = nullptr;
+TeleportFn fnTeleport = nullptr;
+
+bool Board(void* character, void* raft) {
+    if (!fnFindTeleport || !fnTeleport) return false;
     __try {
-        fnCollision(actor, enable, false);
+        const float zero[3] = {};
+        float at[3] = {};
+        if (!fnFindTeleport(character, at, raft, zero)) return false;
+        fnTeleport(character, at, raft, false);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
+    }
+}
+
+// 0 no way there, 1 there already, 2 on the way; -1 failed. A path to the walkable ground nearest
+// the place first, else a path to the place itself (as far as it goes), else straight there.
+// `straight`: no path, straight there (a leg of our own footpath).
+int WalkTo(void* ai, const void* dest, float acceptance, bool straight = false) {
+    __try {
+        int r = 0;
+        if (!straight) r = fnMoveTo(ai, dest, acceptance, false, true, true, false, nullptr, true);
+        if (r == 0 && !straight) r = fnMoveTo(ai, dest, acceptance, false, true, false, false, nullptr, true);
+        if (r == 0) r = fnMoveTo(ai, dest, acceptance, false, false, false, false, nullptr, true);
+        return r;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return -1;
     }
 }
 
@@ -820,12 +861,17 @@ talk::Outcome MakeFire(void* pawn, void* sailor) {
         const int r = n.find("wood") != std::string::npos ? 0 : n.find("thatch") != std::string::npos ? 2 : 1;
         if (r < rank) rank = r, fuel = s.name;
     }
-    if (fuel.empty() || !inside) return {true, "A campfire stands beside them, but the captain has nothing left that burns, so it isn't lit."};
+    // It's a container from now on, for the next step of the order (meat in to roast).
+    int& id = g_boxIds[fire];
+    if (!id) id = ++g_lastBox;
+    g_boxes.push_back({fire, id});
+    const std::string which = std::format(" It's container {}: things to roast go in with use_container.", id);
+    if (fuel.empty() || !inside) return {true, "A campfire stands beside them, but the captain has nothing left that burns, so it isn't lit." + which, true};
     const Moved m = Move(bag, inside, fuel, rank == 0 ? 20 : 30, true);
     const std::string lit = Fire(fire, true);
     log::Info("crew: campfire fed {} {}: {}", m.moved, m.name, lit);
-    if (!m.moved) return {true, "A campfire stands beside them, but the fuel wouldn't go in, so it isn't lit."};
-    return {true, std::format("A campfire stands beside them with {} {} from the captain's bag in it; {}.", m.moved, m.name, lit)};
+    if (!m.moved) return {true, "A campfire stands beside them, but the fuel wouldn't go in, so it isn't lit." + which, true};
+    return {true, std::format("A campfire stands beside them with {} {} from the captain's bag in it; {}.{}", m.moved, m.name, lit, which), true};
 }
 
 // --- Follow distance -----------------------------------------------------------------------
@@ -866,7 +912,13 @@ talk::Outcome Distance(const talk::Order& order) {
 // What grows or lies around `at`: the game's plants and rocks are instances of foliage meshes,
 // each kind with a harvesting component that says what it gives. Walks every object once, so
 // only when a sailor is sent off.
-std::map<void*, float> Growing(const Vec3& at, float radius) {
+struct Patch {  // one kind of thing to gather
+    float weight = 0;  // how much of it grows around
+    Vec3 nearest;      // the plant or rock nearest to where the search began
+    float d2 = FLT_MAX;
+};
+
+std::map<void*, Patch> Growing(const Vec3& at, float radius) {
     struct Bounds {
         Vec3 origin, extent;
         float sphere;
@@ -879,8 +931,9 @@ std::map<void*, float> Growing(const Vec3& at, float radius) {
         uint8_t rest[0x58];
     };
     static_assert(sizeof(Entry) == 0x78);
-    std::map<void*, float> out;
+    std::map<void*, Patch> out;
     std::map<void*, bool> foliage, harvests;  // by class
+    int meshes = 0, nearby = 0;
     const int32_t count = ue::ObjectCount();
     for (int32_t i = 0; i < count; ++i) {
         void* object = ue::ObjectAt(i);
@@ -889,70 +942,293 @@ std::map<void*, float> Growing(const Vec3& at, float radius) {
         auto f = foliage.find(cls);
         if (f == foliage.end()) f = foliage.emplace(cls, ue::IsA(object, "InstancedStaticMeshComponent")).first;
         if (!f->second) continue;
-        void* attached = Value<void*>(object, off.attached);
-        if (!attached) continue;
-        auto h = harvests.find(attached);
-        if (h == harvests.end()) h = harvests.emplace(attached, ue::IsA(ue::DefaultObject(attached), "PrimalHarvestingComponent")).first;
-        if (!h->second) continue;
+        ++meshes;
         Bounds b{};
         if (!SafeRead(object, off.bounds, b) || b.sphere <= 0) continue;
         const float dx = b.origin.x - at.x, dy = b.origin.y - at.y, dz = b.origin.z - at.z;
         if (dx * dx + dy * dy + dz * dz > (radius + b.sphere) * (radius + b.sphere)) continue;
+        void* attached = Value<void*>(object, off.attached);
+        ue::TArray<uint8_t> instances{};
+        SafeRead(object, off.instances, instances);
+        bool harvest = false;
+        if (attached) {
+            auto h = harvests.find(attached);
+            if (h == harvests.end()) h = harvests.emplace(attached, ue::IsA(ue::DefaultObject(attached), "PrimalHarvestingComponent")).first;
+            harvest = h->second;
+        }
+        // What's around, for finding out why some things aren't found. Only when a sailor is sent.
+        if (++nearby <= 60)
+            log::Info("crew: near: {} ({}), harvests {} ({}), {} instances, bounds {:.0f} m", ue::ObjectName(object), ue::ClassName(object),
+                      attached ? ue::ObjectName(attached) : "-", harvest, instances.num, b.sphere / 100);
+        if (!harvest || !instances.data) continue;
         Vec3 base{};
         void* root = object;  // instances are relative to the component
         SafeRead(root, off.componentToWorld + 16, base);
-        ue::TArray<uint8_t> instances{};
-        if (!SafeRead(object, off.instances, instances) || !instances.data) continue;
         int close = 0;
-        for (int k = 0; k < std::min(instances.num, 50000); ++k) {
-            float t[3];
-            if (!SafeRead(instances.data, k * 0x40 + 48, t)) break;
-            const float ix = base.x + t[0] - at.x, iy = base.y + t[1] - at.y;
-            close += ix * ix + iy * iy < radius * radius;
-        }
-        if (!close) continue;
-        void* cdo = ue::DefaultObject(attached);
-        for (const int32_t list : {off.harvest, off.baseHarvest}) {
-            ue::TArray<Entry> entries{};
-            if (!SafeRead(cdo, list, entries) || !entries.data) continue;
-            for (int k = 0; k < std::clamp(entries.num, 0, 16); ++k) {
-                Entry e{};
-                if (SafeRead(entries.data, k * int32_t(sizeof(Entry)), e) && e.item) out[e.item] += close * std::max(e.weight, 0.01f);
+        Vec3 nearest{};
+        float nearestD2 = FLT_MAX;
+        // A whole island's bushes of one kind can be one component, so read them all, a block at a time.
+        constexpr int kBlock = 512;
+        static float block[kBlock * 16];
+        const int total = std::clamp(instances.num, 0, 2000000);
+        for (int from = 0; from < total; from += kBlock) {
+            const int n = std::min(kBlock, total - from);
+            if (!SafeCopy(block, instances.data + size_t(from) * 0x40, size_t(n) * 0x40)) break;
+            for (int k = 0; k < n; ++k) {
+                const float* t = block + k * 16 + 12;  // the transform's translation
+                const float ix = base.x + t[0] - at.x, iy = base.y + t[1] - at.y, d2 = ix * ix + iy * iy;
+                if (d2 >= radius * radius) continue;
+                ++close;
+                if (d2 < nearestD2) nearestD2 = d2, nearest = {base.x + t[0], base.y + t[1], base.z + t[2]};
             }
         }
+        std::string gives;
+        if (close) {
+            void* cdo = ue::DefaultObject(attached);
+            for (const int32_t list : {off.harvest, off.baseHarvest}) {
+                ue::TArray<Entry> entries{};
+                if (!SafeRead(cdo, list, entries) || !entries.data) continue;
+                for (int k = 0; k < std::clamp(entries.num, 0, 16); ++k) {
+                    Entry e{};
+                    if (!SafeRead(entries.data, k * int32_t(sizeof(Entry)), e) || !e.item) continue;
+                    Patch& p = out[e.item];
+                    p.weight += close * std::max(e.weight, 0.01f);
+                    if (nearestD2 < p.d2) p.d2 = nearestD2, p.nearest = nearest;
+                    gives += (gives.empty() ? "" : ", ") + ue::ObjectName(e.item);
+                }
+            }
+        }
+        if (nearby <= 60) log::Info("crew: near:   {} within {:.0f} m, nearest {:.0f} m, gives {}", close, radius / 100, std::sqrt(nearestD2) / 100, gives);
     }
+    log::Info("crew: {} instanced meshes, {} near, {} kinds to gather", meshes, nearby, out.size());
     return out;
 }
 
+// A sailor sent gathering walks to the nearest plant or rock of the kind, works there a while
+// and walks back: to the captain if they were following, else to where they stood.
+constexpr double kWalkSeconds = 90;  // to get there before they give up, game time
+constexpr double kWorkSeconds = 20;  // at work there
+constexpr double kLookEvery = 3;     // seconds between checks that they're still getting somewhere
+constexpr float kThere = 300;        // cm from where they were sent: arrived
+constexpr float kNearEnough = 1500;  // cm from the plant or rock: where they work if they can't get closer
+constexpr float kHandOver = 1500;    // cm, the captain's this close and they hand it over
+
 struct Trip {
+    enum Stage { kGoing, kWorking, kReturning };
     void* actor;
-    std::string name;
-    Vec3 at;
-    double back;
+    std::string name, what;
+    Vec3 home, goal;  // where they stood, and where they gather
     bool following;
-    std::string what;
     std::vector<std::pair<void*, int>> haul;
+    Stage stage = kGoing;
+    double until = 0;  // going: when they give up; working: when they're done
+    double look = 0;
+    Vec3 last;  // where they were at the last look
+    int stuck = 0;
+    bool reached = true;
+    void* body = nullptr;  // fetching: the dead beast to butcher
 };
 std::vector<Trip> g_trips;
 void* g_tripWorld = nullptr;
 
-bool Away(const void* actor) {
-    return std::any_of(g_trips.begin(), g_trips.end(), [&](const Trip& t) { return t.actor == actor; });
+float Flat(const Vec3& a, const Vec3& b) { return std::sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y)); }
+
+Trip* TripOf(const void* actor) {
+    const auto it = std::find_if(g_trips.begin(), g_trips.end(), [&](const Trip& t) { return t.actor == actor; });
+    return it == g_trips.end() ? nullptr : &*it;
 }
 
-bool Hide(void* actor, bool hidden) {
-    static int slot = -3;
-    if (slot == -3) slot = ue::FindVirtualSlot(actor, "Actor", addrHide);
-    return slot >= 0 && CallSlot(actor, slot, hidden) && Collide(actor, !hidden);
+// A sailor lost ashore, far from the captain, on their way back to their ship.
+constexpr float kLost = 15000;          // cm from the captain, ashore, for one who should be with them
+constexpr float kAtShip = 3000;         // cm from the ship: near enough to climb aboard
+constexpr double kReturnSeconds = 120;  // walking back before they're put aboard anyway
+
+struct Return {
+    void* actor;
+    void* ship;
+    double until, look;
+    Vec3 last;
+    int stuck = 0;
+};
+std::vector<Return> g_returns;
+std::map<void*, void*> g_shipOf;  // the ship each sailor was last aboard
+void* g_captainShip = nullptr;
+
+std::string TripText(const Trip& t);
+
+// What keeps a sailor busy, if anything.
+std::string Busy(const void* actor) {
+    if (const Trip* t = TripOf(actor)) return TripText(*t);
+    if (std::any_of(g_returns.begin(), g_returns.end(), [&](const Return& r) { return r.actor == actor; }))
+        return "lost ashore, making their way back to the ship";
+    return {};
 }
 
-talk::Outcome Gather(void* pawn, void* sailor, const std::string& what) {
+bool Away(const void* actor) { return !Busy(actor).empty(); }
+
+// --- Walking ---------------------------------------------------------------------------------
+
+// A way on foot that a sailor is on: straight legs around what's in the way (footpath), one
+// after the other, planned again when they stop getting anywhere.
+constexpr float kLegDone = 120;  // cm from the end of a leg: on to the next
+constexpr int kMostPlans = 10;
+
+struct Route {
+    std::vector<footpath::Point> legs;
+    size_t next = 0;
+    Vec3 goal;
+    double look = 0;
+    Vec3 last;
+    int stuck = 0, plans = 0;
+    bool refollow = false;  // follow the captain again once there
+};
+std::map<void*, Route> g_routes;
+
+footpath::Point P(const Vec3& v) { return {v.x, v.y, v.z}; }
+Vec3 V(const footpath::Point& p) { return {p.x, p.y, p.z}; }
+
+bool Walking(void* actor) { return g_routes.contains(actor); }
+
+// 0 no way there, 1 there already, 2 on the way; -1 failed.
+int Walk(void* sailor, const Vec3& to) {
+    void* ai = Value<void*>(sailor, off.controller);
     Vec3 at;
-    if (!Where(sailor, at)) return {false, "The sailor can't be found."};
-    if (RaftOf(sailor)) return {false, "There's nothing to gather on a ship; they'd have to be ashore."};
-    const std::map<void*, float> growing = Growing(at, 6000);
-    if (growing.empty()) return {false, "Nothing grows around here to gather."};
-    // What's asked for: words of three letters and more, plurals cut ("berries" finds "Berry").
+    if (!ai || !ue::IsLive(ai) || !Where(sailor, at)) return -1;
+    const auto old = g_routes.find(sailor);
+    const int plans = old == g_routes.end() ? 0 : old->second.plans + 1;
+    const bool refollow = old != g_routes.end() && old->second.refollow;
+    std::vector<footpath::Point> legs = footpath::Find(ue::World(), P(at), P(to), sailor);
+    if (legs.empty()) {  // no way found: the game's own
+        g_routes.erase(sailor);
+        return WalkTo(ai, &to, 100);
+    }
+    const Vec3 first = V(legs.front());
+    const int r = WalkTo(ai, &first, 50, true);
+    if (r < 0) return r;
+    Route& route = g_routes[sailor];
+    route = Route{std::move(legs), 0, to, ue::WorldTime() + 2, at, 0, plans, refollow};
+    return 2;
+}
+
+void Stop(void* sailor) {
+    g_routes.erase(sailor);
+    void* ai = Value<void*>(sailor, off.controller);
+    Vec3 at;
+    if (ai && ue::IsLive(ai) && Where(sailor, at)) WalkTo(ai, &at, 50, true);
+}
+
+void EndRoute(void* pawn, void* actor) {
+    const auto it = g_routes.find(actor);
+    if (it == g_routes.end()) return;
+    const bool refollow = it->second.refollow;
+    g_routes.erase(it);
+    if (refollow && pawn) Tell(pawn, actor, kFollowMe, nullptr);
+}
+
+// Every tick: on to the next leg, or plan again.
+void Steer(void* pawn) {
+    const double now = ue::WorldTime();
+    std::vector<void*> ended, replan;
+    for (auto& [actor, r] : g_routes) {
+        Vec3 at;
+        void* ai = ue::IsLive(actor) ? Value<void*>(actor, off.controller) : nullptr;
+        if (!ai || !Alive(actor) || !Where(actor, at)) {
+            ended.push_back(actor);
+            continue;
+        }
+        if (Flat(at, V(r.legs[r.next])) < kLegDone) {
+            if (++r.next < r.legs.size()) {
+                const Vec3 leg = V(r.legs[r.next]);
+                WalkTo(ai, &leg, 50, true);
+            } else if (Flat(at, r.goal) > 300 && r.plans < kMostPlans) {
+                replan.push_back(actor);  // only as far as the search went: on from here
+            } else {
+                ended.push_back(actor);
+            }
+            continue;
+        }
+        if (now < r.look) continue;
+        r.stuck = Flat(at, r.last) < 30 ? r.stuck + 1 : 0;
+        r.last = at;
+        r.look = now + 2;
+        if (r.stuck >= 2) (r.plans < kMostPlans ? replan : ended).push_back(actor);
+    }
+    for (void* actor : ended) EndRoute(pawn, actor);
+    for (void* actor : replan) {
+        const Vec3 goal = g_routes[actor].goal;
+        if (Walk(actor, goal) <= 0) EndRoute(pawn, actor);
+    }
+}
+
+// Followers the game's AI has walked into something (a boulder, a campfire) and left standing
+// there: they stop following, go round it on a footpath, and follow again once they're there.
+void Unstick(void* pawn, const Vec3& me) {
+    static double next = 0;
+    static std::map<void*, std::pair<Vec3, int>> still;  // where they were, and for how many looks
+    const double now = ue::WorldTime();
+    if (now < next) return;
+    next = now + 1;
+    if (RaftOf(pawn)) return still.clear();
+    std::map<void*, std::pair<Vec3, int>> seen;
+    for (const Known& k : g_crew) {
+        void* actor = k.actor;
+        Vec3 at;
+        if (!ue::IsLive(actor) || Walking(actor) || Away(actor) || ue::ReadWeakObject(actor, off.following) != pawn || RaftOf(actor) ||
+            !Where(actor, at))
+            continue;
+        const auto before = still.find(actor);
+        const int looks = before != still.end() && Flat(at, before->second.first) < 30 ? before->second.second + 1 : 0;
+        seen[actor] = {at, looks};
+        const float d = Flat(at, me);
+        if (looks < 2 || d < 600) continue;
+        // In the way? Up to a little short of the captain, or the captain is what's hit.
+        const float f = (d - 80) / d;
+        const Vec3 end{at.x + (me.x - at.x) * f, at.y + (me.y - at.y) * f, me.z};
+        if (footpath::Clear(ue::World(), {at.x, at.y, at.z - 90}, {end.x, end.y, end.z - 90}, actor)) continue;
+        Tell(pawn, actor, kStopFollowing, nullptr);
+        if (Walk(actor, me) > 0 && Walking(actor)) {
+            g_routes[actor].refollow = true;
+            log::Info("crew: {} is stuck {:.0f} m behind; going round", ue::ObjectName(actor), d / 100);
+        } else {
+            Tell(pawn, actor, kFollowMe, nullptr);
+        }
+        seen.erase(actor);
+    }
+    still = std::move(seen);
+}
+
+void GoBack(void* pawn, Trip& t) {
+    t.stage = Trip::kReturning;
+    if (t.following && pawn && Tell(pawn, t.actor, kFollowMe, nullptr)) return;
+    Walk(t.actor, t.home);
+}
+
+// The captain gave them something else to do: the trip (or the way back) is off, and they stop
+// where they are.
+void CallOff(void* actor) {
+    const bool busy = Away(actor);
+    if (!busy && !Walking(actor)) return;
+    std::erase_if(g_trips, [&](const Trip& t) { return t.actor == actor; });
+    std::erase_if(g_returns, [&](const Return& r) { return r.actor == actor; });
+    Stop(actor);
+    if (busy) log::Info("crew: {}'s errand called off", ue::ObjectName(actor));
+}
+
+std::string TripText(const Trip& t) {
+    if (t.body) switch (t.stage) {
+            case Trip::kGoing: return "walking off to the dead " + t.what;
+            case Trip::kWorking: return "butchering the " + t.what;
+            default: return std::string(t.reached ? "coming back with what the " : "coming back empty-handed from the ") + t.what + (t.reached ? " gave" : "");
+        }
+    switch (t.stage) {
+        case Trip::kGoing: return "walking off to gather " + t.what;
+        case Trip::kWorking: return "gathering " + t.what;
+        default: return std::string(t.reached ? "coming back from gathering " : "coming back empty-handed from gathering ") + t.what;
+    }
+}
+
+// What's asked for: words of three letters and more, plurals cut ("berries" finds "Berry").
+std::vector<std::string> Words(const std::string& what) {
     std::vector<std::string> words;
     std::string w;
     for (char c : Lower(what) + " ") {
@@ -965,60 +1241,178 @@ talk::Outcome Gather(void* pawn, void* sailor, const std::string& what) {
             w.clear();
         }
     }
+    return words;
+}
+
+// Sends them off on the trip: they stop following and walk. The order's answer.
+talk::Outcome SetOff(void* pawn, void* sailor, Trip trip, float distance, const std::string& doing) {
+    const double now = ue::WorldTime();
+    if (trip.following) Tell(pawn, sailor, kStopFollowing, nullptr);
+    const int walk = Walk(sailor, trip.goal);
+    if (walk <= 0) {
+        if (trip.following) Tell(pawn, sailor, kFollowMe, nullptr);
+        log::Info("crew: {} can't walk off {} ({})", ue::ObjectName(sailor), doing, walk);
+        return {false, walk < 0 ? "They can't get away just now." : "They can't find a way there."};
+    }
+    trip.stage = walk == 1 ? Trip::kWorking : Trip::kGoing;
+    trip.until = now + (walk == 1 ? kWorkSeconds : kWalkSeconds);
+    trip.look = now + kLookEvery;
+    trip.last = trip.home;
+    log::Info("crew: {} off {}, {:.0f} m away", ue::ObjectName(sailor), doing, distance / 100);
+    g_trips.push_back(std::move(trip));
+    return {true, std::format("They walk off {}, {:.0f} m away, and will be back shortly.", doing, distance / 100)};
+}
+
+talk::Outcome Gather(void* pawn, void* sailor, const std::string& what) {
+    Vec3 at;
+    if (!Where(sailor, at)) return {false, "The sailor can't be found."};
+    if (RaftOf(sailor)) return {false, "There's nothing to gather on a ship; they'd have to be ashore."};
+    const std::map<void*, Patch> growing = Growing(at, 6000);
+    if (growing.empty()) return {false, "Nothing grows around here to gather."};
+    const std::vector<std::string> words = Words(what);
     std::vector<std::pair<float, void*>> kinds;
     std::string there;
-    for (const auto& [cls, weight] : growing) {
+    for (const auto& [cls, patch] : growing) {
         const std::string name = NameOfClass(cls);
         if (name.empty()) continue;
-        const std::string all = Lower(name + " " + ue::ObjectName(cls));
-        if (there.size() < 300) there += (there.empty() ? "" : ", ") + name;
+        // Resources are named by sort ("Reeds", "Sandstone"); what sort of thing they are is in
+        // the classes they derive from ("Thatch", "Stone"), so those names count as well.
+        std::string all = Lower(name + " " + ue::ObjectName(cls)), kind;
+        int depth = 0;
+        for (void* c = ue::SuperOf(cls); c && depth < 8; c = ue::SuperOf(c), ++depth) {
+            const std::string object = ue::ObjectName(c);
+            if (object == "PrimalItem" || object == "PrimalItemResource" || object == "PrimalItemResource_C") break;
+            const std::string generic = NameOfClass(c);
+            all += " " + Lower(generic + " " + object);
+            if (kind.empty() && !generic.empty() && generic != name) kind = generic;
+        }
+        if (there.size() < 400) there += (there.empty() ? "" : ", ") + name + (kind.empty() ? "" : " (" + kind + ")");
         if (words.empty() || std::any_of(words.begin(), words.end(), [&](const std::string& x) { return all.find(x) != std::string::npos; }))
-            kinds.push_back({weight, cls});
+            kinds.push_back({patch.weight, cls});
     }
-    if (kinds.empty()) return {false, "None of that grows around here. There is: " + there + "."};
+    if (kinds.empty()) {
+        log::Info("crew: nothing like '{}' around; there is: {}", what, there);
+        return {false, "None of that grows around here. There is: " + there + "."};
+    }
     std::sort(kinds.begin(), kinds.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
     kinds.resize(std::min<size_t>(kinds.size(), 3));
+
+    // Where: the nearest plant or rock of those kinds, and there a step short of it, on their side.
+    Vec3 spot{};
+    float best = FLT_MAX;
+    for (const auto& [weight, cls] : kinds)
+        if (const Patch& p = growing.at(cls); p.d2 < best) best = p.d2, spot = p.nearest;
+    const float dx = at.x - spot.x, dy = at.y - spot.y, d = std::max(1.0f, std::sqrt(dx * dx + dy * dy));
+    const float step = std::min(150.0f, d);
+    const Vec3 goal{spot.x + dx / d * step, spot.y + dy / d * step, spot.z};
+
+    Trip trip{sailor, NameOf(sailor), what, at, goal, ue::ReadWeakObject(sailor, off.following) == pawn, {}};
     float sum = 0;
     for (const auto& k : kinds) sum += k.first;
-    Trip trip{sailor, NameOf(sailor), at, ue::WorldTime() + kTripSeconds, ue::ReadWeakObject(sailor, off.following) == pawn, what, {}};
     std::string list;
     for (const auto& [weight, cls] : kinds) {
         trip.haul.push_back({cls, std::max(5, int(kHaul * weight / sum))});
         list += (list.empty() ? "" : ", ") + NameOfClass(cls);
     }
-    if (trip.following) Tell(pawn, sailor, kStopFollowing, nullptr);
-    if (!Hide(sailor, true)) {
-        if (trip.following) Tell(pawn, sailor, kFollowMe, nullptr);
-        return {false, "They can't get away just now."};
-    }
-    log::Info("crew: {} off gathering {} ({})", ue::ObjectName(sailor), what, list);
-    g_trips.push_back(std::move(trip));
-    return {true, std::format("They head off to gather {} and will be back in a few minutes.", list)};
+    return SetOff(pawn, sailor, std::move(trip), d, "to gather " + list);
 }
 
-// Brings sailors back from their trips: when the time is up and the captain is near where they left.
-void Trips() {
-    if (ue::World() != g_tripWorld) g_trips.clear(), g_tripWorld = ue::World();
-    if (g_trips.empty()) return;
-    void* pawn = ue::LocalPawn();
-    Vec3 me;
-    const bool here = pawn && Where(pawn, me) && Alive(pawn) && Value<uint8_t>(pawn, off.role) == kAuthority;
-    const double now = ue::WorldTime();
-    for (auto it = g_trips.begin(); it != g_trips.end();) {
-        Trip& t = *it;
-        if (!ue::IsLive(t.actor) || !Alive(t.actor)) {
-            it = g_trips.erase(it);
-            continue;
+// A dead beast near the captain, fetched: they walk to it, butcher it and bring back what it
+// gives, as the captain would get with a knife.
+talk::Outcome Fetch(void* pawn, void* sailor, const std::string& what) {
+    Vec3 at, me;
+    if (!Where(sailor, at) || !Where(pawn, me)) return {false, "The sailor can't be found."};
+    std::vector<std::string> words = Words(what);
+    static const char* const kAnything[] = {"body", "kill", "carcass", "corpse", "dead", "that", "this", "meat", "catch", "thing", "beast", "animal", "one", "over", "there", "here"};
+    std::erase_if(words, [](const std::string& w) { return std::find(std::begin(kAnything), std::end(kAnything), w) != std::end(kAnything); });
+    void* best = nullptr;
+    float bestD = FLT_MAX;
+    std::string there, bestName;
+    for (void* actor : PawnsAround(ue::World(), me, 6000)) {
+        if (!ue::IsA(actor, "PrimalCharacter") || ue::IsA(actor, "ShooterCharacter") || ue::IsA(actor, "PrimalRaft") || Alive(actor)) continue;
+        if (std::any_of(g_trips.begin(), g_trips.end(), [&](const Trip& t) { return t.body == actor; })) continue;  // somebody's at it
+        Vec3 b;
+        if (!Where(actor, b)) continue;
+        const std::string name = NameOf(actor);
+        if (there.size() < 300 && there.find(name) == std::string::npos) there += (there.empty() ? "" : ", ") + name;
+        const std::string all = Lower(name + " " + ue::ClassName(actor));
+        if (!words.empty() && std::none_of(words.begin(), words.end(), [&](const std::string& x) { return all.find(x) != std::string::npos; })) continue;
+        const float d = Flat(b, me);
+        if (d < bestD) bestD = d, best = actor, bestName = name;
+    }
+    if (!best) {
+        log::Info("crew: no dead '{}' around; there is: {}", what, there);
+        return {false, there.empty() ? "There's no dead beast anywhere near the captain." : "Nothing like that lies dead near the captain. There is: " + there + "."};
+    }
+    Vec3 b;
+    Where(best, b);
+    const float dx = at.x - b.x, dy = at.y - b.y, d = std::max(1.0f, std::sqrt(dx * dx + dy * dy));
+    const float step = std::min(120.0f, d);
+    const Vec3 goal{b.x + dx / d * step, b.y + dy / d * step, b.z};
+    Trip trip{sailor, NameOf(sailor), Lower(bestName), at, goal, ue::ReadWeakObject(sailor, off.following) == pawn, {}};
+    trip.body = best;
+    return SetOff(pawn, sailor, std::move(trip), d, "to the dead " + Lower(bestName));
+}
+
+void Destroy(void* actor) {
+    if (!fnDestroy) return;
+    __try {
+        fnDestroy(actor, false, true);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+}
+
+// What the dead beast gives, cut up: as many as its harvesting would give, by the weights of its
+// entries. The body's gone after.
+void Butcher(Trip& t) {
+    struct Entry {  // FHarvestResourceEntry
+        uint8_t head[0xC];
+        float weight;
+        uint8_t pad[8];
+        void* item;
+        uint8_t rest[0x58];
+    };
+    static_assert(sizeof(Entry) == 0x78);
+    if (!ue::IsLive(t.body) || Alive(t.body)) {
+        t.reached = false;
+        return;
+    }
+    void* harvest = Value<void*>(t.body, off.deathHarvest);
+    if (!harvest) harvest = ue::DefaultObject(Value<void*>(t.body, off.deathHarvestClass));
+    if (!harvest) {
+        t.reached = false;
+        return;
+    }
+    std::vector<std::pair<void*, float>> gives;
+    for (const int32_t list : {off.harvest, off.baseHarvest}) {
+        ue::TArray<Entry> entries{};
+        if (!SafeRead(harvest, list, entries) || !entries.data) continue;
+        for (int k = 0; k < std::clamp(entries.num, 0, 8); ++k) {
+            Entry e{};
+            if (SafeRead(entries.data, k * int32_t(sizeof(Entry)), e) && e.item && e.weight > 0 &&
+                std::none_of(gives.begin(), gives.end(), [&](const auto& g) { return g.first == e.item; }))
+                gives.push_back({e.item, e.weight});
         }
-        const float dx = me.x - t.at.x, dy = me.y - t.at.y;
-        if (now < t.back || !here || dx * dx + dy * dy > kEarshot * kEarshot) {
-            ++it;
-            continue;
-        }
-        Hide(t.actor, false);
-        if (t.following) Tell(pawn, t.actor, kFollowMe, nullptr);
-        void* bag = Value<void*>(pawn, off.inventory);
-        std::string got;
+        if (!gives.empty()) break;
+    }
+    const float health = Value<float>(harvest, off.harvestHealth, 100), interval = std::max(1.0f, Value<float>(harvest, off.giveInterval, 10));
+    const int total = std::clamp(int(std::lround(health / interval * 2)), 3, 80);
+    float sum = 0;
+    for (const auto& g : gives) sum += g.second;
+    std::string list;
+    for (const auto& [cls, weight] : gives) {
+        t.haul.push_back({cls, std::max(1, int(std::lround(total * weight / sum)))});
+        list += std::format("{}{} {}", list.empty() ? "" : ", ", t.haul.back().second, ue::ObjectName(cls));
+    }
+    log::Info("crew: {} butchered the {}: harvest health {:.0f} every {:.0f}, {}", ue::ObjectName(t.actor), t.what, health, interval, list);
+    Destroy(t.body);
+    t.body = reinterpret_cast<void*>(1);  // still a fetch, but nothing to look at any more
+}
+
+void HandOver(void* pawn, const Trip& t) {
+    void* bag = Value<void*>(pawn, off.inventory);
+    std::string got;
+    if (t.reached)
         for (const auto& [cls, amount] : t.haul) {
             const int most = std::max(1, Value<int32_t>(ue::DefaultObject(cls), off.maxQuantity, 100));
             int given = 0;
@@ -1029,21 +1423,200 @@ void Trips() {
             }
             if (given) got += std::format("{}{} {}", got.empty() ? "" : ", ", given, NameOfClass(cls));
         }
-        log::Info("crew: {} back from gathering: {}", ue::ObjectName(t.actor), got);
-        talk::Happened(got.empty() ? std::format("{} came back from gathering {}, empty-handed: the captain's bag was full", t.name, t.what)
-                                   : std::format("{} came back from gathering {} and put {} in the captain's bag", t.name, t.what, got));
-        it = g_trips.erase(it);
+    const std::string errand = t.body ? "fetching the " + t.what : "gathering " + t.what;
+    log::Info("crew: {} back from {}: {}", ue::ObjectName(t.actor), errand, got);
+    if (!t.reached) talk::Happened(std::format("{} came back from {} empty-handed: they couldn't get to it", t.name, errand));
+    else if (got.empty() && t.haul.empty()) talk::Happened(std::format("{} came back from {} empty-handed: there was nothing on it worth taking", t.name, errand));
+    else if (got.empty()) talk::Happened(std::format("{} came back from {}, empty-handed: the captain's bag was full", t.name, errand));
+    else talk::Happened(std::format("{} came back from {} and put {} in the captain's bag", t.name, errand, got));
+}
+
+// Moves the trips along: arrived, done working, back with the captain.
+void Trips() {
+    if (ue::World() != g_tripWorld) g_trips.clear(), g_returns.clear(), g_routes.clear(), g_shipOf.clear(), g_captainShip = nullptr, g_tripWorld = ue::World();
+    if (g_trips.empty()) return;
+    void* pawn = ue::LocalPawn();
+    Vec3 me;
+    const bool here = pawn && Where(pawn, me) && Alive(pawn) && Value<uint8_t>(pawn, off.role) == kAuthority;
+    const double now = ue::WorldTime();
+    for (auto it = g_trips.begin(); it != g_trips.end();) {
+        Trip& t = *it;
+        Vec3 at;
+        if (!ue::IsLive(t.actor) || !Alive(t.actor) || !Where(t.actor, at)) {
+            it = g_trips.erase(it);
+            continue;
+        }
+        if (t.stage == Trip::kGoing) {
+            const float left = Flat(at, t.goal);
+            bool arrived = left < kThere;
+            if (!arrived && now >= t.look) {  // still getting closer? Else ask again, and in the end make do
+                t.stuck = Flat(at, t.last) < 50 ? t.stuck + 1 : 0;
+                t.last = at;
+                t.look = now + kLookEvery;
+                if (t.stuck >= 2 && left < kNearEnough) arrived = true;
+                else if (t.stuck && !Walking(t.actor)) Walk(t.actor, t.goal);
+            }
+            if (arrived) {
+                t.stage = Trip::kWorking;
+                t.until = now + kWorkSeconds;
+                Stop(t.actor);  // and stay there
+                log::Info("crew: {} at work gathering {}", ue::ObjectName(t.actor), t.what);
+            } else if (now >= t.until || t.stuck >= 4) {
+                t.reached = false;
+                log::Info("crew: {} couldn't get to the {}, {:.0f} m short", ue::ObjectName(t.actor), t.what, left / 100);
+                GoBack(pawn, t);
+            }
+        } else if (t.stage == Trip::kWorking) {
+            if (now >= t.until) {
+                if (t.body && t.body != reinterpret_cast<void*>(1)) Butcher(t);
+                GoBack(pawn, t);
+            }
+        } else if (here) {
+            const float toMe = Flat(at, me);
+            if (toMe < kHandOver || (Flat(at, t.home) < kThere && toMe < kEarshot)) {
+                HandOver(pawn, t);
+                it = g_trips.erase(it);
+                continue;
+            }
+        }
+        ++it;
     }
 }
 
+// --- Aiming low --------------------------------------------------------------------------------
+
+// A sailor's swing sweeps their hands (and what's in them) through the air at chest height, so a
+// beast lower than that (a turtle, a crab) passes under it. The upper body follows where they aim,
+// so while they fight something low within reach, they aim down at its middle.
+bool AttackTarget(void* dino, void*& target) {
+    float at[3] = {};
+    target = nullptr;
+    __try {
+        fnAttackTargets(dino, &target, at);
+        return target != nullptr;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+float* __fastcall AimDetour(void* self, float* out, float dt, float* rootRot, float* yawSpeed, float maxYaw, float* rootLoc) {
+    float* aim = origAim(self, out, dt, rootRot, yawSpeed, maxYaw, rootLoc);
+    if (!aim || !fnAttackTargets || !config::GetBool("crew:aimLow", true)) return aim;
+    void* pawn = ue::LocalPawn();
+    void* target = nullptr;
+    if (!pawn || Value<int32_t>(self, off.team) != Value<int32_t>(pawn, off.team) || !AttackTarget(self, target) || !ue::IsLive(target) ||
+        !ue::IsA(target, "PrimalCharacter"))
+        return aim;
+    Vec3 me, it;
+    if (!Where(self, me) || !Where(target, it)) return aim;
+    const float flat = std::max(30.0f, Flat(me, it));
+    if (flat > 600) return aim;  // not in reach yet
+    const float chest = me.z + 40;  // the capsule's middle is about the belly
+    const float pitch = std::atan2(it.z - chest, flat) * 57.29578f;
+    static int logged = 0;
+    if (logged < 12 && ++logged)
+        log::Info("crew: {} aims at {} {:.1f} m off, {:.0f} cm lower: the game's aim pitch {:.0f} yaw {:.0f}, ours {:.0f}", ue::ObjectName(self),
+                  NameOf(target), flat / 100, chest - it.z, aim[0], aim[1], pitch);
+    if (pitch < aim[0]) aim[0] = std::max(pitch, -75.0f);
+    return aim;
+}
+
+// --- Lost sailors ------------------------------------------------------------------------------
+
+// Sailors who should be with the captain (following, or out gathering) but are ashore far from
+// them: they stop following and walk back to the ship they were last aboard, else the captain's.
+// Every few seconds, over every sailor met since the world was loaded.
+void LookForLost(void* pawn, const Vec3& me) {
+    static double next = 0;
+    if (talk::Now() < next) return;
+    next = talk::Now() + 5;
+    if (void* raft = RaftOf(pawn)) g_captainShip = raft;
+    const int team = Value<int32_t>(pawn, off.team);
+    const double now = ue::WorldTime();
+    for (const auto& [actor, id] : g_ids) {
+        if (!ue::IsLive(actor) || !ue::IsA(actor, "HumanDinoCharacter") || Value<int32_t>(actor, off.team) != team || !Alive(actor)) continue;
+        if (void* raft = RaftOf(actor)) {
+            g_shipOf[actor] = raft;
+            continue;
+        }
+        void* seat = ue::ReadWeakObject(actor, off.seat);
+        if ((seat && ue::IsA(seat, "PrimalStructureSeating")) ||
+            std::any_of(g_returns.begin(), g_returns.end(), [&](const Return& r) { return r.actor == actor; }))
+            continue;
+        const bool following = ue::ReadWeakObject(actor, off.following) == pawn;
+        Vec3 at;
+        if ((!following && !TripOf(actor)) || !Where(actor, at) || Flat(at, me) < kLost) continue;
+        void* ship = nullptr;
+        for (void* s : {g_shipOf.contains(actor) ? g_shipOf[actor] : nullptr, g_captainShip})
+            if (!ship && s && ue::IsLive(s) && Value<int32_t>(s, off.team) == team) ship = s;
+        if (!ship) continue;
+        if (const Trip* t = TripOf(actor); t && t->stage == Trip::kReturning) HandOver(pawn, *t);  // what they gathered isn't lost with them
+        CallOff(actor);
+        if (following) Tell(pawn, actor, kStopFollowing, nullptr);
+        Vec3 to;
+        const int walk = Where(ship, to) ? Walk(actor, to) : -1;
+        log::Info("crew: {} is lost ashore, {:.0f} m from the captain; back to {} ({})", ue::ObjectName(actor), Flat(at, me) / 100,
+                  ue::ObjectName(ship), walk);
+        // No way there on foot (the ship at sea): aboard at once, at the next look.
+        g_returns.push_back({actor, ship, walk > 0 ? now + kReturnSeconds : now, now + kLookEvery, at});
+    }
+}
+
+// Moves those on their way back along, and puts them aboard once they're near the ship, stuck,
+// or have been at it too long.
+void Returns() {
+    const double now = ue::WorldTime();
+    for (auto it = g_returns.begin(); it != g_returns.end();) {
+        Return& r = *it;
+        Vec3 at, ship;
+        if (!ue::IsLive(r.actor) || !Alive(r.actor) || !Where(r.actor, at)) {
+            it = g_returns.erase(it);
+            continue;
+        }
+        if (!ue::IsLive(r.ship) || !Where(r.ship, ship)) {
+            log::Info("crew: {} has no ship to go back to", ue::ObjectName(r.actor));
+            it = g_returns.erase(it);
+            continue;
+        }
+        const std::string name = NameOf(r.actor), shipName = NameOf(r.ship);
+        if (RaftOf(r.actor) == r.ship) {  // climbed aboard by themselves
+            talk::Happened(std::format("{} got lost ashore, far from the captain, and walked back aboard the {}", name, shipName));
+            it = g_returns.erase(it);
+            continue;
+        }
+        bool board = Flat(at, ship) < kAtShip || now >= r.until;
+        if (!board && now >= r.look) {  // still getting closer? The ship may have moved, so ask again either way
+            r.stuck = Flat(at, r.last) < 50 ? r.stuck + 1 : 0;
+            r.last = at;
+            r.look = now + kLookEvery;
+            if (r.stuck >= 3) board = true;
+            else if (!Walking(r.actor)) Walk(r.actor, ship);
+        }
+        if (!board) {
+            ++it;
+            continue;
+        }
+        Stop(r.actor);  // or the path they were on would lead them off again
+        if (Board(r.actor, r.ship)) {
+            log::Info("crew: {} put aboard {}", ue::ObjectName(r.actor), ue::ObjectName(r.ship));
+            talk::Happened(std::format("{} got lost ashore, far from the captain, and is back aboard the {}", name, shipName));
+        } else {
+            log::Info("crew: {} couldn't be put aboard {}", ue::ObjectName(r.actor), ue::ObjectName(r.ship));
+            talk::Happened(std::format("{} is lost ashore, far from the captain, and can't get back aboard the {}", name, shipName));
+        }
+        it = g_returns.erase(it);
+    }
+}
+
+// Sailors busy and out of earshot (the others are in the scene, saying what they do).
 std::string AwayText() {
     std::string out;
-    const double now = ue::WorldTime();
-    for (const Trip& t : g_trips) {
-        const double left = t.back - now;
-        out += std::format("{}{} (gathering {}, {})", out.empty() ? "" : "; ", t.name, t.what,
-                           left > 60 ? "back in a few minutes" : left > 0 ? "back any moment" : "back once the captain is near where they left");
-    }
+    std::vector<const void*> busy;
+    for (const Trip& t : g_trips) busy.push_back(t.actor);
+    for (const Return& r : g_returns) busy.push_back(r.actor);
+    for (const void* actor : busy)
+        if (std::none_of(g_crew.begin(), g_crew.end(), [&](const Known& k) { return k.actor == actor; }))
+            out += std::format("{}{} ({})", out.empty() ? "" : "; ", NameOf(actor), Busy(actor));
     return out;
 }
 
@@ -1176,7 +1749,7 @@ void LookAround() {
         const float distance = std::max(1.0f, std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z));
         const float flat = std::max(1.0f, std::sqrt(d.x * d.x + d.y * d.y));
         const bool crew = Value<int32_t>(actor, off.team) == team;
-        if (crew && (!ue::IsA(actor, "HumanDinoCharacter") || distance > kEarshot || Away(actor))) continue;
+        if (crew && (!ue::IsA(actor, "HumanDinoCharacter") || distance > kEarshot)) continue;
         seen.push_back({actor, distance, (d.x * forward.x + d.y * forward.y + d.z * forward.z) / distance,
                         (-d.x * std::sin(yaw) + d.y * std::cos(yaw)) / flat, crew});
     }
@@ -1207,7 +1780,9 @@ void LookAround() {
         sailor.pan = s.pan;
         sailor.stance = Stance(Value<int32_t>(s.actor, off.aggression));
         void* seat = ue::ReadWeakObject(s.actor, off.seat);
-        if (seat && ue::IsA(seat, "PrimalStructureSeating"))
+        if (const std::string busy = Busy(s.actor); !busy.empty())
+            sailor.doing = busy;
+        else if (seat && ue::IsA(seat, "PrimalStructureSeating"))
             sailor.doing = "stationed at: " + ue::ReadFString(seat, off.seatName, 64);
         else
             sailor.doing = ue::ReadWeakObject(s.actor, off.following) == pawn ? std::string("following the captain, ") + kClosenessWords[Closeness(s.actor)]
@@ -1268,11 +1843,13 @@ talk::Outcome CarryOut(const talk::Order& order) {
     }
 
     if (order.what == "leave_station") return LeaveStation(order);
-    if (order.what == "make_fire" || order.what == "gather" || order.what == "use_container" || order.what == "man_station") {
+    if (order.what == "make_fire" || order.what == "gather" || order.what == "fetch" || order.what == "use_container" || order.what == "man_station") {
         const int id = order.who.empty() ? 0 : order.who.front();
         const auto known = std::find_if(g_crew.begin(), g_crew.end(), [id](const Known& k) { return k.id == id; });
-        if (known == g_crew.end() || !ue::IsLive(known->actor) || Away(known->actor)) return {false, "That sailor isn't here."};
+        if (known == g_crew.end() || !ue::IsLive(known->actor)) return {false, "That sailor isn't here."};
+        CallOff(known->actor);  // a new order replaces whatever they were doing
         if (order.what == "gather") return Gather(pawn, known->actor, order.gather);
+        if (order.what == "fetch") return Fetch(pawn, known->actor, order.gather);
         if (order.what == "man_station") return ManStation(known->actor, order.container);
         if (order.what == "use_container") {
             if (!origAllowViewing) return {false, "They can't get at containers."};
@@ -1296,6 +1873,8 @@ talk::Outcome CarryOut(const talk::Order& order) {
     int did = 0, didnt = 0;
     for (int id : order.who) {
         const auto known = std::find_if(g_crew.begin(), g_crew.end(), [id](const Known& k) { return k.id == id; });
+        // Following, staying or attacking ends a gathering trip; a change of stance doesn't.
+        if (known != g_crew.end() && (code == kFollowMe || code == kStopFollowing || code == kAttackTarget)) CallOff(known->actor);
         if (known == g_crew.end() || !ue::IsLive(known->actor) || !Alive(known->actor) || !Tell(pawn, known->actor, code, target)) {
             ++didnt;
             continue;
@@ -1406,6 +1985,10 @@ bool Init() {
         {"UInstancedStaticMeshComponent", "PerInstanceSMData", &off.instances},
         {"UPrimalHarvestingComponent", "HarvestResourceEntries", &off.harvest},
         {"UPrimalHarvestingComponent", "BaseHarvestResourceEntries", &off.baseHarvest},
+        {"APrimalCharacter", "MyDeathHarvestingComponent", &off.deathHarvest},
+        {"APrimalCharacter", "DeathHarvestingComponent", &off.deathHarvestClass},
+        {"UPrimalHarvestingComponent", "MaxHarvestHealth", &off.harvestHealth},
+        {"UPrimalHarvestingComponent", "HarvestHealthGiveResourceInterval", &off.giveInterval},
     };
     bool ok = true;
     for (const auto& f : fields)
@@ -1430,15 +2013,22 @@ bool Init() {
     find(fnOverlap, "UVictoryCore::ServerOctreeOverlapActors", 5);
     find(fnTransferTo, "AShooterPlayerController::ServerTransferToRemoteInventory", 5);
     find(fnTransferFrom, "AShooterPlayerController::ServerTransferFromRemoteInventory", 6);
-    find(fnCollision, "AActor::SetActorEnableCollision", 2);
+    find(fnMoveTo, "AAIController::MoveToLocation", 8);
+    fnFindTeleport = reinterpret_cast<FindTeleportFn>(pdb::Address("APrimalCharacter::FindTeleportLocation", 3));
+    fnTeleport = reinterpret_cast<TeleportFn>(pdb::Address("APrimalCharacter::TeleportToTargetLocation", 3));
+    if (!fnFindTeleport || !fnTeleport) log::Error("crew: lost sailors can only walk back, not be put aboard");
     find(fnAddNewItem, "UPrimalItem::AddNewItem", 12);
     find(fnArrived, "APrimalStructure::NPC_OnArrivedAtStructure", 1);
     addrRelease = pdb::Address("APrimalStructureSeating::Release", 1);
     if (!addrRelease) log::Error("crew: APrimalStructureSeating::Release not found"), ok = false;
     addrSetActive = pdb::Address("APrimalStructureItemContainer::SetContainerActive", 1);
-    addrHide = pdb::Address("AActor::SetActorHiddenInGame", 1);
-    if (!addrSetActive || !addrHide) log::Error("crew: SetContainerActive or SetActorHiddenInGame not found"), ok = false;
+    if (!addrSetActive) log::Error("crew: SetContainerActive not found"), ok = false;
     if (!ok) return fnOverlap = nullptr, false;
+    fnDestroy = reinterpret_cast<DestroyFn>(pdb::Address("AActor::Destroy", 2));
+    fnAttackTargets = reinterpret_cast<AttackTargetsFn>(pdb::Address("APrimalDinoCharacter::GetAttackTargets", 2));
+    if (const uintptr_t aim = pdb::Address("AHumanDinoCharacter::GetAimOffsets", 5);
+        !fnAttackTargets || !aim || !hooks::Install("AHumanDinoCharacter::GetAimOffsets", aim, &AimDetour, &origAim))
+        log::Error("crew: sailors can't aim low");
     // Containers: a sailor reaches what the captain couldn't from where they stand.
     const uintptr_t viewing = pdb::Address("UPrimalInventoryComponent::RemoteInventoryAllowViewing", 2);
     if (!viewing || !hooks::Install("UPrimalInventoryComponent::RemoteInventoryAllowViewing", viewing, &AllowViewingDetour, &origAllowViewing))
@@ -1451,11 +2041,19 @@ void Update() {
     if (!fnOverlap) return;
     RunErrands();
     Trips();
+    Returns();
+    if (void* pawn = ue::LocalPawn(); pawn && Value<uint8_t>(pawn, off.role) == kAuthority && Alive(pawn)) {
+        Steer(pawn);
+        Vec3 me;
+        if (Where(pawn, me)) LookForLost(pawn, me), Unstick(pawn, me);
+    }
     const double now = talk::Now();
     if (now < g_next) return;
     g_next = now + kEvery;
     if (!config::GetBool("talk:enabled", true) || !talk::Missing().empty()) return talk::SetScene({});
     LookAround();
 }
+
+std::string Doing(const void* actor) { return fnOverlap ? Busy(actor) : std::string(); }
 
 }  // namespace af::crew

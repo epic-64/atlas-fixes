@@ -42,6 +42,7 @@ bool IsA(const void* object, std::string_view className);
 // The object's UClass; whether a class is `base` or derives from it; a class's default
 // object (holds the defaults of its properties, e.g. an item type's name and icon).
 void* ClassOf(const void* object);
+void* SuperOf(const void* cls);  // the class it derives from
 bool IsChildOf(const void* cls, const void* base);
 void* DefaultObject(const void* cls);
 

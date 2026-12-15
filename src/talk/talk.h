@@ -54,6 +54,7 @@ struct Order {
 struct Outcome {
     bool ok = false;
     std::string text;  // for the crew to know
+    bool more = false; // it made something the next step needs (a campfire): Claude goes on with the order
 };
 
 // Carries an order out and waits for that; called on the talk thread.

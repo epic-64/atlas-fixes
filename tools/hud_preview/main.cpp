@@ -10,6 +10,7 @@
 //   hud_preview.exe <background.png> <out.png> crafting [<mouse x> <mouse y>]    (its Crafting tab)
 //   hud_preview.exe <background.png> <out.png> skills[:<skill name>] [<mouse x> <mouse y>]  (the skills screen;
 //                                              "skills?<text>" searches; see skills_sample.h for real data)
+//   hud_preview.exe <background.png> <out.png> crew-hud-a|crew-hud-b|cow-hud-a|cow-hud-b|crew-page-a|crew-page-b  (mock-ups)
 //   hud_preview.exe <background.png> <out.png> atlas[-logbook][-course][-world]...[?<text>]  (the world map; atlas_sample.h)
 
 #include <d3d11.h>
@@ -30,6 +31,7 @@
 
 #include "game/state.h"
 #include "atlas_sample.h"
+#include "crew_mock.h"
 #include "options_sample.h"
 #include "start_sample.h"
 #include "game_textures_stub.h"
@@ -475,6 +477,10 @@ int wmain(int argc, wchar_t** argv) {
         af::preview::LoadStorage(scenario, snap, icons);
         loadIcons();
     }
+    if (scenario.starts_with("crew") || scenario.starts_with("cow")) {
+        af::preview::LoadCrew(scenario, snap, icons);
+        loadIcons();
+    }
     if (scenario.starts_with("ship")) {
         af::preview::LoadShip(scenario, snap, icons);
         loadIcons();
@@ -563,6 +569,7 @@ int wmain(int argc, wchar_t** argv) {
         af::preview::ApplyStart(snap.start);
         af::options_screen::Draw(snap);
         af::preview::ApplyOptions(snap.options);
+        if (scenario.starts_with("crew") || scenario.starts_with("cow")) af::preview::DrawCrew(scenario);
         af::hub_bar::Draw(snap);
         if (scenario.starts_with("talk")) af::talk_view::Draw(talkView);
         ImGui::Render();

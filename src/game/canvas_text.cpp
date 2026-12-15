@@ -15,6 +15,7 @@
 #include "core/hooks.h"
 #include "core/log.h"
 #include "core/pdb.h"
+#include "game/creature_tag.h"
 #include "game/options.h"
 #include "game/safe_read.h"
 #include "game/ue.h"
@@ -315,10 +316,12 @@ void Classify(Line& l) {
     bool corpseName = c && c->name == "APrimalCharacter::DrawHUD" &&
                       (ContainsFold(l.text, "(Dead)") || StartsWithFold(l.text, "Decomposes")) &&
                       config::GetBool("text:hideCorpseName", true);
+    // "Crew costs 1 Gold Coin every 24 Hours" under a crew member with our tag: the tag warns when unpaid.
+    bool wages = c && c->name == "AHumanDinoCharacter::DrawHUD" && creature_tag::Showing();
     bool wetness = StartsWithFold(l.text, "Wetness");
     if (wetness) g_wetness = {l.x, l.y, g_stats.frames, true};
     if (wetness || IsWetnessValue(l) || (c && c->itemLog) || structureInfo || corpseName ||
-        ContainsFold(l.text, "Company ID"))
+        ContainsFold(l.text, "Company ID") || wages)
         l.kind = Kind::Suppressed;
     else if (c && c->actorDrawHud) {
         l.kind = Kind::Nameplate;

@@ -10,6 +10,7 @@
 #include "core/hooks.h"
 #include "core/log.h"
 #include "core/pdb.h"
+#include "game/creature_tag.h"
 #include "game/inventory.h"
 #include "game/safe_read.h"
 #include "game/ue.h"
@@ -219,6 +220,9 @@ void __fastcall ShowOverlayTooltipDetour(void* overlay, void* controller, void* 
         logged = true;
         return;
     }
+    // Our own crew and tames: the tag over their head instead (creature_tag).
+    if (object && tooltipClass && ue::IsA(ue::DefaultObject(tooltipClass), "PrimalDinoToolTipWidget") && creature_tag::Claim(object))
+        return;
     if (g_lightDamage && tooltipClass && ue::IsA(ue::DefaultObject(tooltipClass), "PrimalStructureToolTipWidget")) {
         static bool logged = false;
         if (!logged) log::Info("vanilla_hud: repair window hidden, the damage is light ({})", ue::ClassName(object));
