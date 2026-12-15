@@ -551,6 +551,26 @@ void Read(state::Atlas& out) {
     out.ours = HideGamePage(page);
 }
 
+bool Brief(state::Atlas& out) {
+    const auto world = world_map::Get();
+    void* ps = PlayerState();
+    if (!g_ok || !world || !ps || !ReadPlayer(*world, out)) return false;
+    static ULONGLONG asked = 0;  // the list of ships and beds only comes when asked for
+    if (const ULONGLONG now = GetTickCount64(); !asked || now - asked > 60000) {
+        asked = now;
+        void* hud = Pointer(ue::LocalPlayerController(), off.hud);
+        if (hud && ue::IsA(hud, "ShooterHUD")) CallPlain(fnRequestSpawnPoints, hud);
+    }
+    g.list.clear();
+    ReadSpawnPoints(ps, *world, false);
+    ReadMarkers(*world, false);
+    ReadTreasure(*world, false);
+    ReadFound(ps, false);
+    out.things = g.list;
+    out.found = g.found;
+    return true;
+}
+
 void AddMarker(float x, float y, std::string name, uint32_t color) {
     std::lock_guard lock(g_mutex);
     g_requests.push_back({true, x, y, std::move(name), color});

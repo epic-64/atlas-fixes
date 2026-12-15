@@ -10,7 +10,9 @@
 #include "core/save_backup.h"
 #include "game/atlas.h"
 #include "game/state.h"
+#include "game/camps.h"
 #include "game/canvas_text.h"
+#include "game/crew.h"
 #include "game/free_camera.h"
 #include "game/host.h"
 #include "game/hub.h"
@@ -19,6 +21,7 @@
 #include "game/pirates.h"
 #include "game/rigging.h"
 #include "game/ship_spots.h"
+#include "game/shipyards.h"
 #include "core/crash_log.h"
 #include "game/save_guard.h"
 #include "game/ship_sway.h"
@@ -63,6 +66,8 @@ void OnGameTick(float delta) {
     af::rigging::Update();
     af::ship_spots::Update();
     af::pirates::Update();
+    af::camps::Update();
+    af::crew::Update();
     af::canvas_text::EndFrame();
 }
 
@@ -110,6 +115,9 @@ DWORD WINAPI InitThread(LPVOID) {
     if (!rigging::Init()) log::Error("climbing the rigging unavailable");
     if (!ship_spots::Init()) log::Error("places on ships unavailable");
     if (!pirates::Init()) log::Error("pirate ships unavailable");
+    if (!camps::Init()) log::Error("sailors' camps unavailable");
+    if (!crew::Init()) log::Error("talking to the crew unavailable");
+    if (!shipyards::Init()) log::Error("the Tiny Shipyard's sloop unavailable");
     if (!crash_log::Init()) log::Error("crash log unavailable");
     if (!save_guard::Init()) log::Error("save guard unavailable");
     if (!ship_sway::Init()) log::Error("ship sway unavailable");

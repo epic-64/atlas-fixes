@@ -78,6 +78,7 @@ inline constexpr char kKeyboard[] = "\xEE\x8A\x84";  // U+E284 keyboard
 inline constexpr char kGamepad[] = "\xEE\x83\x9F";  // U+E0DF gamepad-2
 inline constexpr char kVideo[] = "\xEE\x86\xA5";  // U+E1A5 video
 inline constexpr char kMessage[] = "\xEE\x84\x97";  // U+E117 message-square
+inline constexpr char kMic[] = "\xEE\x84\x98";  // U+E118 mic
 inline constexpr char kChevronDown[] = "\xEE\x81\xAD";  // U+E06D chevron-down
 
 }  // namespace af::icons

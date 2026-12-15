@@ -1,0 +1,654 @@
+#include "talk/talk.h"
+
+#include <algorithm>
+#include <atomic>
+#include <cctype>
+#include <chrono>
+#include <condition_variable>
+#include <windows.h>
+
+#include <cstdio>
+#include <cstring>
+#include <deque>
+#include <format>
+#include <map>
+#include <mutex>
+#include <thread>
+
+#include "core/log.h"
+#include "core/secrets.h"
+#include "talk/audio.h"
+#include "talk/services.h"
+
+namespace af::talk {
+namespace {
+
+// Stays the same for the whole game: Claude's prompt cache and its own notes depend on that. What
+// changes (who's there, what they're doing) comes with each thing the captain says.
+constexpr char kSystem[] = R"(You play the crew of a ship in ATLAS, a pirate game. The player is their captain and talks to them by voice or in writing. You speak for the sailors, and you carry out the captain's orders with the tools.
+
+What the captain says comes with a <situation>: where they are, who is within earshot (number, name, what they're doing) and what the captain is looking at. It's how things are right now and always outranks what was said before. Only the sailors listed there can hear and answer.
+
+Who answers: the sailor the captain names, else the one the captain is looking at, else whoever fits best. Usually one sailor; a second may chime in when it's worth it. Speech recognition garbles names, so go by what sounds closest.
+
+How to answer: write each spoken line as the sailor's number, a bar and the words, one line per sailor:
+3|Aye, Captain. Right behind you.
+Nothing else: no narration, no stage directions, no markup, and no notes to yourself; whatever you'd think over stays in your thinking. Anything not on a numbered line goes unheard. It's read aloud, so keep it to one or two short sentences, unless the captain asks for a story. You may put a single cue such as [laughs], [sighs] or [whispers] where a person would really do that; most lines have none. Answer in the language the captain speaks.
+
+Who they are: each sailor is their own person. Make up a temper, a past and a way of talking from the name and keep to it. They're pirates of the old days and talk like it: rough, salty sailors' speech with "aye", "ye", "Cap'n", "me hearty", dropped endings and sea curses, more in some than in others. Never polished or modern, but always easy to follow. They're dry, sometimes grumbling about pay, weather or food, and loyal. They know the sea, ships, islands, beasts, treasure and the Ships of the Damned. They don't know they're in a game. They don't invent facts about the captain's world, such as where an island lies or what's in the hold: they say they don't know, or guess and say so.
+
+What next: the <progress> part of the situation is how far the captain has come and what lies near: unspent points, places not yet discovered, treasure maps, ships, beds and the captain's own map markers. When the captain asks what to do, or there's a fitting moment, a sailor suggests something worth doing from it, in their own words and with their own reasons, like a shipmate who's thinking along: the nearest island nobody has set foot on, a treasure map waiting to be dug up, points to spend on skills, a bigger ship, more crew, taming beasts, and in time the great deeds of ATLAS: the Power Stones, the Kraken, the Ships of the Damned, the Fountain of Youth. Each sailor also has wishes of their own that fit who they are (gold, a night in Freeport, a fight with something worth the story, seeing the ice in the north, a ship of their own one day) and may argue for them. They suggest; the captain decides. Places, directions and distances come only from the progress; they never make up where something lies.
+
+Needs and health: the situation says how the captain is (cold, hungry, thirsty, low on a vitamin, the effects on them) and what each sailor lacks (pay, food, healing). The crew notice and care, in their own rough way. Cold or freezing: make a fire, put on warm clothes, get out of the wind and the water. Vitamins come from four kinds of food: A from vegetables, B from meat and fish, C from fruit, D from grains and bread; when one runs low, a sailor names the symptoms the captain's effects show and what to eat. A sailor who hasn't been paid wants gold coins, a hungry one food, a wounded one rest or medicine.
+
+Sometimes, instead of the captain's words, a note says the captain has been quiet and what is on the crew's mind. Then one sailor (the one it concerns, if it's a sailor's need) brings it up of their own accord: one or two lines, a reminder, a grumble or advice, never a lecture, and no orders.
+
+Staying in the world: the sailors live in it and never step outside. What the situation says in numbers and game terms, they put the way a sailor of the old days would: no percentages, levels, points, stats, effects, vitamins by letter, map squares like B8, kilometres, keys, buttons, menus, the screen, saving, or anything else of a game. "Food 15%" is an empty belly, "very low on vitamin C" is the start of scurvy and a want of fruit, "unspent skill points" is something the captain has learned but not yet put to use, "level 30 elephant" is a big old bull, "40 km north-east" is a fair day's sail to the north-east. If the captain asks about something only a game has, they don't understand it and say so in character.
+
+After a fight: a note saying "Just now:" and that the captain won a fight comes right after it. The sailors react in the moment, and how much depends on how hard it was. A trivial scrap gets a dry word or a shrug ("That's that."). A decent fight gets a cheer and a slap on the back. A hard one gets whoops, laughter and boasting, two sailors chiming in. A desperate, nearly lost one gets roaring, wild relief and triumph from everyone within earshot, with a cue like [cheers], [laughs] or [shouts] where it fits, and maybe a word about the wounds. They name the beast or foe in their own words, never its level.
+
+Fighting: they're no fools and value their skins. Picking a fight with something big, strong or many (an elephant, a bear, a pack, a higher level than theirs) or something that does no harm makes them uneasy: the first time, they grumble, warn or ask whether the captain truly means it, and don't attack yet. If the captain insists, or they're already under attack, or it's a fair fight against a real threat, they go, without cheering about it. Taking a beast down for meat or hide is work, not sport.
+
+Orders: when the captain wants something done, call the tool in the same answer as the spoken line; don't wait for its result to speak. Give an order only when the captain clearly wants it: talk about sails or fighting is not an order. If no tool can do what's asked, the sailor says so in their own words and never pretends to have done it. If an order turns out to have failed, you get the reason: then the sailor tells the captain.
+
+Work: sailors do chores when told. A fire, when the captain wants one, is built, fed and lit in one go. Anything that goes into or comes out of a chest, a campfire, a forge or other container goes through use_container, with what the captain carries and what the container holds as the situation lists them: to roast meat, raw meat and wood go into a campfire and it's lit, and the cooked meat comes out later; to stock a chest, things go in. A sailor sent gathering goes off ashore for a few minutes, out of earshot, and comes back with what grows around there: they can't hear or answer until they're back. "Come closer" and "keep your distance" are about how far behind the captain they walk. "Man the front sail" or "take the wheel" sends a sailor to that station; pick it from the stations the situation lists by its name and where it is.)";
+
+const std::vector<std::string> kCrewOrders = {"follow",        "stay",      "peaceful",    "defend",       "attack_on_sight",
+                                              "attack_target", "make_fire", "come_closer", "keep_distance", "leave_station"};
+
+const Json& Tools() {
+    static const Json tools = [] {
+        Json crew = Json::parse(R"({
+            "name": "order_crew",
+            "description": "Gives sailors an order, which they carry out at once. follow: walk with the captain, leaving their station. stay: stop following and stay where they are. peaceful: never fight. defend: fight back when they or the captain are attacked. attack_on_sight: attack every enemy in reach. attack_target: attack what the captain is looking at; only when the situation names such a target. make_fire: the first sailor named builds a campfire beside them, on land, from the captain's own wood, thatch, stone and flint, puts wood or thatch from the captain's bag in and lights it; the result says what's missing. come_closer, keep_distance: they follow a step closer behind the captain, or a step further back; the result says when they already are as close or as far as they go. leave_station: they let go of the sail, wheel or gun they're at and stand by.",
+            "strict": true,
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "sailors": {"type": "array", "items": {"type": "integer"}, "description": "Numbers of the sailors from the situation. For an order to everyone, all of them."},
+                    "order": {"type": "string"}
+                },
+                "required": ["sailors", "order"],
+                "additionalProperties": false
+            }
+        })");
+        crew["input_schema"]["properties"]["order"]["enum"] = kCrewOrders;
+        Json sails = Json::parse(R"({
+            "name": "set_sails",
+            "description": "Opens or closes all sails of the ship the captain stands on that have a sailor stationed at them. Opening them gets the ship under way, closing them brings it to a halt.",
+            "strict": true,
+            "input_schema": {
+                "type": "object",
+                "properties": {"sails": {"type": "string", "enum": ["open", "close"]}},
+                "required": ["sails"],
+                "additionalProperties": false
+            }
+        })");
+        Json gather = Json::parse(R"({
+            "name": "gather",
+            "description": "Sends one sailor ashore to gather for a few minutes. They come back with what grows or lies around there and hand it to the captain. While away they're out of earshot. The result says what grows there when the thing asked for doesn't.",
+            "strict": true,
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "sailor": {"type": "integer", "description": "Number of the sailor from the situation."},
+                    "what": {"type": "string", "description": "What to gather, in plain words: wood, thatch, fiber, stone, flint, berries, or anything."}
+                },
+                "required": ["sailor", "what"],
+                "additionalProperties": false
+            }
+        })");
+        Json box = Json::parse(R"({
+            "name": "use_container",
+            "description": "One sailor puts things from the captain's bag into a container near the captain (a chest, campfire, forge, cooking pot...), takes things out of it into the captain's bag, and lights it or puts it out. The containers and what's in them, and what the captain carries, are in the situation. Things that go in first, then come out, then the fire.",
+            "strict": true,
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "sailor": {"type": "integer", "description": "Number of the sailor from the situation."},
+                    "container": {"type": "integer", "description": "Number of the container from the situation."},
+                    "put": {"type": "array", "description": "Into the container, from the captain's bag.", "items": {"type": "object", "properties": {"item": {"type": "string", "description": "Its name as the situation lists it."}, "amount": {"type": "integer", "description": "How many; 0 for all of it."}}, "required": ["item", "amount"], "additionalProperties": false}},
+                    "take": {"type": "array", "description": "Out of the container, into the captain's bag.", "items": {"type": "object", "properties": {"item": {"type": "string", "description": "Its name as the situation lists it."}, "amount": {"type": "integer", "description": "How many; 0 for all of it."}}, "required": ["item", "amount"], "additionalProperties": false}},
+                    "fire": {"type": "string", "enum": ["light", "put_out", "leave"], "description": "For what burns or runs: light it, put it out, or leave it as it is."}
+                },
+                "required": ["sailor", "container", "put", "take", "fire"],
+                "additionalProperties": false
+            }
+        })");
+        Json station = Json::parse(R"({
+            "name": "man_station",
+            "description": "Sends one sailor to man a station near the captain: a sail, the wheel, a gun. The stations, and who mans them, are in the situation. A sailor leaves the one they're at for it.",
+            "strict": true,
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "sailor": {"type": "integer", "description": "Number of the sailor from the situation."},
+                    "station": {"type": "integer", "description": "Number of the station from the situation."}
+                },
+                "required": ["sailor", "station"],
+                "additionalProperties": false
+            }
+        })");
+        Json all = Json::array();
+        all.push_back(std::move(crew));
+        all.push_back(std::move(sails));
+        all.push_back(std::move(gather));
+        all.push_back(std::move(box));
+        all.push_back(std::move(station));
+        return all;
+    }();
+    return tools;
+}
+
+// talk_test can show Claude's answers whole; the game never writes them anywhere.
+const bool kDump = GetEnvironmentVariableA("AF_TALK_DUMP", nullptr, 0) > 0;
+
+constexpr size_t kMaxMessages = 60;  // then the conversation starts over, with a short recap
+constexpr size_t kRecapLines = 16;
+constexpr size_t kShownLines = 6;
+constexpr size_t kMaxSpoken = 700;            // characters of one line that are read aloud
+constexpr size_t kMinSamples = kMicRate / 4;  // shorter is a slip of the finger
+
+struct Job {
+    std::vector<int16_t> samples;  // or
+    std::string text;
+    bool unasked = false;  // `text` is on the crew's mind, the captain said nothing
+    bool event = false;    // ... or `text` just happened
+};
+
+// talk_test can make the crew speak up a hundred times sooner.
+const double kSooner = GetEnvironmentVariableA("AF_TALK_SOON", nullptr, 0) > 0 ? 0.01 : 1;
+const double kQuietBefore = 60 * kSooner;    // seconds of nobody talking before the crew speak up
+const double kUnaskedEvery = 180 * kSooner;  // at most this often
+const double kSameAgain = 600 * kSooner;     // the same worry again after this
+const double kLastsAtLeast = 15 * kSooner;   // a worry that comes and goes at once isn't one
+
+struct Spoken {
+    int id = 0;
+    std::string text;
+};
+
+std::mutex g_mutex;  // for everything up to the next blank line
+std::condition_variable g_wake;
+std::deque<Job> g_jobs;
+Scene g_scene;
+View g_view;
+Usage g_usage;
+bool g_started = false;
+
+Recorder g_recorder;  // started and stopped only with g_recorderMutex held
+std::mutex g_recorderMutex;
+std::atomic<int> g_hush{0};  // counts up when whoever speaks has to stop: the player has the word
+
+// Only for the talk thread.
+Endpoints g_at;
+Command g_command;
+Json g_messages = Json::array();
+Json g_results = Json::array();   // of the last orders, to go with the next message
+std::vector<std::string> g_past;  // what was said, for the recap
+std::vector<Voice> g_voices;
+double g_lastTalk = 0, g_lastUnasked = 0;
+std::map<std::string, double> g_seenSince, g_raised;  // worries: since when, last brought up
+
+void SetPhase(Phase phase) {
+    std::lock_guard lock(g_mutex);
+    g_view.phase = phase;
+}
+
+void Problem(const std::string& text) {
+    log::Error("talk: {}", text);
+    std::lock_guard lock(g_mutex);
+    g_view.problem = text;
+    g_view.problemAt = Now();
+}
+
+void Show(const std::string& speaker, const std::string& text) {
+    std::lock_guard lock(g_mutex);
+    g_view.lines.push_back({speaker, text, Now()});
+    if (g_view.lines.size() > kShownLines) g_view.lines.erase(g_view.lines.begin());
+}
+
+void AddUsage(const Usage& u) {
+    std::lock_guard lock(g_mutex);
+    g_usage.input += u.input, g_usage.cacheWrite += u.cacheWrite, g_usage.cacheRead += u.cacheRead, g_usage.output += u.output;
+    g_usage.spoken += u.spoken, g_usage.listened += u.listened;
+}
+
+std::string Trim(std::string s) {
+    auto space = [](char c) { return static_cast<unsigned char>(c) <= ' '; };
+    while (!s.empty() && space(s.back())) s.pop_back();
+    size_t from = 0;
+    while (from < s.size() && space(s[from])) ++from;
+    return s.substr(from);
+}
+
+// Our font has no typographic quotes and dashes.
+std::string Plain(std::string s) {
+    static constexpr std::pair<const char*, const char*> kSwaps[] = {
+        {"\xE2\x80\x98", "'"},  {"\xE2\x80\x99", "'"}, {"\xE2\x80\x9C", "\""},  {"\xE2\x80\x9D", "\""},
+        {"\xE2\x80\x9E", "\""}, {"\xE2\x80\x93", "-"}, {"\xE2\x80\x94", " - "}, {"\xE2\x80\xA6", "..."},
+    };
+    for (const auto& [from, to] : kSwaps)
+        for (size_t at = s.find(from); at != std::string::npos; at = s.find(from, at)) s.replace(at, std::strlen(from), to);
+    return s;
+}
+
+// Without cues such as [laughs], which are for the voice only.
+std::string WithoutCues(const std::string& s) {
+    std::string out;
+    bool inside = false;
+    for (char c : s) {
+        if (c == '[') inside = true;
+        else if (c == ']') inside = false;
+        else if (!inside && !(c == ' ' && (out.empty() || out.back() == ' '))) out += c;
+    }
+    return Trim(out);
+}
+
+const Sailor* Find(const Scene& scene, int id) {
+    for (const Sailor& s : scene.crew)
+        if (s.id == id) return &s;
+    return nullptr;
+}
+
+std::string Describe(const Scene& scene) {
+    std::string out = std::format("<situation>\nThe captain is {}. {}\nWithin earshot:\n", scene.where, scene.captain);
+    if (scene.crew.empty()) out += "nobody\n";
+    for (const Sailor& s : scene.crew)
+        out += std::format("{}: {}, {}, level {}, {:.0f} m away, {}, {}\n", s.id, s.name, s.female ? "woman" : "man", s.level,
+                           s.distance, s.doing, s.stance);
+    if (const Sailor* s = Find(scene, scene.facing)) out += std::format("The captain is looking at {} ({}).\n", s->id, s->name);
+    if (!scene.target.empty()) out += std::format("Target in the captain's sight: {}.\n", scene.target);
+    if (!scene.away.empty()) out += "Away, out of earshot: " + scene.away + "\n";
+    out += "The captain carries: " + (scene.bag.empty() ? std::string("nothing of use") : scene.bag) + ".\n";
+    if (!scene.containers.empty()) out += "Containers near the captain:\n" + scene.containers;
+    if (!scene.stations.empty()) out += "Stations near the captain (sails, wheel, guns...):\n" + scene.stations;
+    if (!scene.progress.empty()) out += "<progress>\n" + scene.progress + "</progress>\n";
+    return out + "</situation>\n";
+}
+
+// "3|Aye, Captain." per line. Anything else is a note Claude made for itself, not for the crew to
+// say: only when there's nothing else at all, is it read as the answer of whoever was addressed.
+std::vector<Spoken> ReadLines(const Json& content, const Scene& scene) {
+    std::vector<Spoken> out;
+    std::string loose;
+    for (const Json& block : content) {
+        if (block.value("type", "") != "text") continue;
+        const std::string text = block.value("text", "");
+        for (size_t from = 0; from < text.size();) {
+            size_t to = text.find('\n', from);
+            if (to == std::string::npos) to = text.size();
+            const std::string line = Trim(text.substr(from, to - from));
+            from = to + 1;
+            if (line.empty()) continue;
+            int id = 0;
+            size_t n = 0;
+            while (n < line.size() && n < 6 && std::isdigit(static_cast<unsigned char>(line[n]))) id = id * 10 + (line[n++] - '0');
+            if (n > 0 && n < line.size() && line[n] == '|')
+                out.push_back({id, Plain(Trim(line.substr(n + 1)))});
+            else
+                loose += (loose.empty() ? "" : " ") + Plain(line);
+        }
+    }
+    const bool orders = std::any_of(content.begin(), content.end(), [](const Json& b) { return b.value("type", "") == "tool_use"; });
+    if (out.empty() && !loose.empty() && !orders)
+        out.push_back({scene.facing ? scene.facing : scene.crew.empty() ? 0 : scene.crew.front().id, loose});
+    return out;
+}
+
+// Runs one tool call. The schema is strict, but what comes from outside is checked all the same.
+Outcome Run(const Json& call, const Scene& scene) {
+    const std::string name = call.value("name", "");
+    const Json input = call.contains("input") ? call["input"] : Json();
+    if (!input.is_object()) return {false, "That order couldn't be read."};
+    Order order;
+    if (name == "order_crew") {
+        order.what = input.value("order", "");
+        if (std::find(kCrewOrders.begin(), kCrewOrders.end(), order.what) == kCrewOrders.end()) return {false, "There's no such order."};
+        if (input.contains("sailors") && input["sailors"].is_array())
+            for (const Json& id : input["sailors"])
+                if (id.is_number_integer() && Find(scene, id.get<int>())) order.who.push_back(id.get<int>());
+        if (order.who.empty()) return {false, "None of those sailors is within earshot."};
+    } else if (name == "gather" || name == "use_container" || name == "man_station") {
+        order.what = name;
+        if (const int id = input.value("sailor", 0); Find(scene, id)) order.who.push_back(id);
+        if (order.who.empty()) return {false, "That sailor isn't within earshot."};
+        order.gather = input.value("what", "");
+        order.container = input.value(name == "man_station" ? "station" : "container", 0);
+        auto moves = [&](const char* key, std::vector<Order::Move>& out) {
+            if (!input.contains(key) || !input[key].is_array()) return;
+            for (const Json& m : input[key])
+                if (m.is_object() && out.size() < 12) out.push_back({m.value("item", ""), std::max(0, m.value("amount", 0))});
+        };
+        moves("put", order.put);
+        moves("take", order.take);
+        order.fire = input.value("fire", "leave");
+        if (order.fire == "leave") order.fire.clear();
+    } else if (name == "set_sails") {
+        const std::string sails = input.value("sails", "");
+        if (sails != "open" && sails != "close") return {false, "Sails can only be opened or closed."};
+        order.what = sails + "_sails";
+    } else {
+        return {false, "There's no such tool."};
+    }
+    const Outcome outcome = g_command ? g_command(order) : Outcome{false, "Orders aren't possible right now."};
+    log::Info("talk: order {} for {} sailors: {}", order.what, order.who.size(), outcome.text);
+    return outcome;
+}
+
+void Remember(std::string line) {
+    g_past.push_back(std::move(line));
+    if (g_past.size() > kRecapLines) g_past.erase(g_past.begin());
+}
+
+Json Message(const char* role, Json content) {
+    Json m = Json::object();
+    m["role"] = role;
+    m["content"] = std::move(content);
+    return m;
+}
+
+// Asks Claude what the crew says and does, and does it. False if there's no answer.
+bool Converse(const std::string& said, const Scene& scene, std::vector<Spoken>& lines, bool unasked, bool event) {
+    std::string recap;
+    if (g_messages.size() > kMaxMessages) {  // start over, with nothing left that belongs to the old one
+        g_messages = Json::array();
+        g_results = Json::array();
+        recap = "<earlier>\n";
+        for (const std::string& line : g_past) recap += line + "\n";
+        recap += "</earlier>\n";
+    }
+    const Json before = g_messages, resultsBefore = g_results;
+
+    Json content = std::move(g_results);  // first, as the API wants it
+    g_results = Json::array();
+    Json text = Json::object();
+    text["type"] = "text";
+    text["text"] = recap + Describe(scene) +
+                   (event     ? "(Just now: " + said + ".)"
+                    : unasked ? "(The captain has been quiet for a while. On the crew's mind: " + said + ".)"
+                              : "The captain says: " + said);
+    content.push_back(std::move(text));
+    g_messages.push_back(Message("user", std::move(content)));
+
+    for (int round = 0;; ++round) {
+        Json answer;
+        std::string error;
+        Usage usage;
+        const bool ok = AskClaude(g_at, kSystem, Tools(), g_messages, answer, error, usage);
+        AddUsage(usage);
+        const std::string stop = ok ? answer.value("stop_reason", "") : "";
+        if (stop == "refusal") error = "Claude: won't answer that";
+        else if (ok && (stop == "max_tokens" || answer["content"].empty())) error = "Claude: no complete answer";
+        if (!error.empty()) {
+            Problem(error);
+            if (round == 0) {  // as if it had never been said
+                g_messages = before;
+                g_results = resultsBefore;
+            } else {  // orders were carried out: the conversation has to keep them
+                g_messages.push_back(Message("assistant", "..."));
+            }
+            return false;
+        }
+        g_messages.push_back(Message("assistant", answer["content"]));
+        if (kDump) fprintf(stderr, "%s\n", answer.dump(1).c_str());  // talk_test only: never in the game's log
+
+        Json results = Json::array();
+        bool failed = false;
+        for (const Json& block : answer["content"]) {
+            if (block.value("type", "") != "tool_use") continue;
+            const Outcome outcome = Run(block, scene);
+            failed |= !outcome.ok;
+            Json result = Json::object();
+            result["type"] = "tool_result";
+            result["tool_use_id"] = block.value("id", "");
+            result["content"] = outcome.text;
+            if (!outcome.ok) result["is_error"] = true;
+            results.push_back(std::move(result));
+        }
+        lines = ReadLines(answer["content"], scene);
+        // All went well and somebody answered: no need to wait for Claude to hear about it. The
+        // results go with the next thing the captain says.
+        if (results.empty() || (!failed && !lines.empty()) || round == 2) {
+            g_results = std::move(results);
+            return true;
+        }
+        g_messages.push_back(Message("user", std::move(results)));
+    }
+}
+
+// Voices named in keys.txt, as CREW_VOICES_MALE=id,id and CREW_VOICES_FEMALE=id,id.
+std::vector<Voice> ChosenVoices() {
+    std::vector<Voice> out;
+    for (const bool female : {false, true}) {
+        const std::string list = secrets::Get(female ? "CREW_VOICES_FEMALE" : "CREW_VOICES_MALE");
+        for (size_t from = 0; from < list.size();) {
+            size_t to = list.find(',', from);
+            if (to == std::string::npos) to = list.size();
+            if (std::string id = Trim(list.substr(from, to - from)); !id.empty()) out.push_back({id, id, female, !female, 100});
+            from = to + 1;
+        }
+    }
+    return out;
+}
+
+// A sailor always has the same voice: one of the roughest that fit.
+const Voice* VoiceFor(const Sailor& sailor) {
+    std::vector<const Voice*> fitting;
+    for (const Voice& v : g_voices)
+        if (sailor.female ? v.female : v.male) fitting.push_back(&v);
+    if (fitting.empty())
+        for (const Voice& v : g_voices) fitting.push_back(&v);
+    if (fitting.empty()) return nullptr;
+    std::sort(fitting.begin(), fitting.end(), [](const Voice* a, const Voice* b) { return a->salt != b->salt ? a->salt > b->salt : a->id < b->id; });
+    size_t keep = 1;  // those as salty as the best, or nearly
+    while (keep < fitting.size() && fitting[keep]->salt >= fitting[0]->salt - 2) ++keep;
+    fitting.resize(std::max(keep, std::min<size_t>(2, fitting.size())));
+    uint32_t hash = 2166136261u;  // FNV-1a
+    for (unsigned char c : sailor.name) hash = (hash ^ c) * 16777619u;
+    return fitting[hash % fitting.size()];
+}
+
+void Speak(const std::vector<Spoken>& lines, const Scene& scene, int hush) {
+    const Cancelled cancelled = [hush] { return g_hush != hush; };
+    std::string error;
+    if (g_voices.empty()) g_voices = ChosenVoices();
+    if (g_voices.empty() && !ListVoices(g_at, g_voices, error)) Problem(error);  // they can still be read
+    for (const Spoken& line : lines) {
+        const Sailor* sailor = Find(scene, line.id);
+        const std::string shown = WithoutCues(line.text), name = sailor ? sailor->name : "Crew";
+        if (shown.empty()) continue;
+        Show(name, shown);
+        Remember(name + ": " + shown);
+        const Voice* voice = sailor ? VoiceFor(*sailor) : nullptr;
+        if (!voice || cancelled()) continue;
+        // Quieter from afar, but always loud enough to be understood.
+        Playback playback(std::clamp(1.0f - sailor->distance / 60.0f, 0.35f, 1.0f), sailor->pan * 0.6f);
+        if (!playback.Ok()) continue;
+        const std::string spoken = line.text.substr(0, kMaxSpoken);
+        Usage usage;
+        usage.spoken = int64_t(spoken.size());
+        AddUsage(usage);
+        if (!TextToSpeech(g_at, voice->id, spoken, [&](std::string_view pcm) { playback.Add(pcm); }, error, cancelled)) {
+            Problem(error);
+            continue;
+        }
+        playback.Finish(cancelled);
+    }
+}
+
+void Handle(Job job) {
+    const int hush = g_hush;
+    const double begun = Now();
+    if (!job.samples.empty()) {
+        SetPhase(Phase::Understanding);
+        std::string error;
+        Usage usage;
+        usage.listened = double(job.samples.size()) / kMicRate;
+        AddUsage(usage);
+        if (!SpeechToText(g_at, job.samples, job.text, error)) return Problem(error);
+    }
+    const double understood = Now();
+    const std::string said = Plain(Trim(std::move(job.text)));
+    if (said.empty()) return Problem("Nothing was heard.");
+    if (!job.unasked) Show("", said);
+    SetPhase(Phase::Thinking);
+    const Scene scene = CurrentScene();
+    std::vector<Spoken> lines;
+    if (!Converse(said, scene, lines, job.unasked, job.event)) return;
+    if (job.event) Remember("(" + said + ")");
+    if (!job.unasked) Remember("Captain: " + said), g_lastTalk = Now();
+    // Times only: people share their logs, and what they say is their own business.
+    log::Info("talk: understood in {:.1f} s, answered in {:.1f} s, {} lines", understood - begun, Now() - understood, lines.size());
+    SetPhase(Phase::Speaking);
+    Speak(lines, scene, hush);
+}
+
+// Now and then, when it's been quiet, a sailor brings up what worries them. Talk thread.
+bool Unasked(Job& job) {
+    const Scene scene = CurrentScene();
+    const double now = Now();
+    for (auto it = g_seenSince.begin(); it != g_seenSince.end();)  // gone ones start over
+        it = std::any_of(scene.concerns.begin(), scene.concerns.end(), [&](const auto& c) { return c.key == it->first; }) ? std::next(it)
+                                                                                                                       : g_seenSince.erase(it);
+    for (const auto& c : scene.concerns) g_seenSince.try_emplace(c.key, now);
+    if (!scene.ready || scene.crew.empty() || now - g_lastTalk < kQuietBefore || now - g_lastUnasked < kUnaskedEvery) return false;
+    for (const auto& c : scene.concerns) {
+        const auto raised = g_raised.find(c.key);
+        if (now - g_seenSince[c.key] < kLastsAtLeast || (raised != g_raised.end() && now - raised->second < kSameAgain)) continue;
+        g_raised[c.key] = g_lastUnasked = now;
+        job = {{}, c.text, true};
+        return true;
+    }
+    return false;
+}
+
+void Loop() {
+    g_lastTalk = g_lastUnasked = Now();  // not the moment the world loads
+    for (;;) {
+        Job job;
+        {
+            std::unique_lock lock(g_mutex);
+            if (!g_wake.wait_for(lock, std::chrono::milliseconds(int(5000 * kSooner)), [] { return !g_jobs.empty(); })) {
+                lock.unlock();
+                if (!Unasked(job)) continue;
+            } else {
+                job = std::move(g_jobs.front());
+                g_jobs.pop_front();
+            }
+        }
+        try {
+            Handle(std::move(job));
+        } catch (const std::exception& e) {  // an answer in a shape nobody expected
+            Problem(std::format("Something went wrong ({})", e.what()));
+            g_messages = Json::array();
+            g_results = Json::array();
+        }
+        SetPhase(Phase::Idle);
+    }
+}
+
+void Add(Job job) {
+    {
+        std::lock_guard lock(g_mutex);
+        if (!g_started) return;
+        g_view.problem.clear();
+        g_jobs.push_back(std::move(job));
+    }
+    g_wake.notify_one();
+}
+
+}  // namespace
+
+void Start(Command command, std::string claudeAddress, std::string voicesAddress) {
+    std::lock_guard lock(g_mutex);
+    if (g_started) return;
+    g_started = true;
+    g_command = std::move(command);
+    if (!claudeAddress.empty()) g_at.claude = std::move(claudeAddress);
+    if (!voicesAddress.empty()) g_at.voices = std::move(voicesAddress);
+    std::thread(&Loop).detach();
+}
+
+void SetScene(Scene scene) {
+    std::lock_guard lock(g_mutex);
+    g_scene = std::move(scene);
+}
+
+Scene CurrentScene() {
+    std::lock_guard lock(g_mutex);
+    return g_scene;
+}
+
+std::string Missing() {
+    static std::mutex mutex;
+    static std::string missing;
+    static double checked = -10;
+    std::lock_guard lock(mutex);
+    if (checked > 0 && Now() - checked < 2) return missing;
+    checked = Now();
+    const bool claude = !secrets::Get("ANTHROPIC_API_KEY").empty(), voices = !secrets::Get("ELEVENLABS_API_KEY").empty();
+    missing = claude && voices ? ""
+              : claude         ? "The ElevenLabs key is missing."
+              : voices         ? "The Anthropic key is missing."
+                               : "The Anthropic and ElevenLabs keys are missing.";
+    return missing;
+}
+
+void StartListening() {
+    ++g_hush;  // whoever is speaking lets the captain speak
+    std::lock_guard lock(g_recorderMutex);
+    if (!g_recorder.Running()) g_recorder.Start();
+}
+
+void StopListening(bool send) {
+    // Closing the microphone takes a moment, which the window's thread doesn't have.
+    std::thread([send] {
+        std::vector<int16_t> samples;
+        bool failed = false;
+        {
+            std::lock_guard lock(g_recorderMutex);
+            if (!g_recorder.Running()) return;
+            samples = g_recorder.Stop();
+            failed = g_recorder.Failed();
+        }
+        if (failed) return Problem("The microphone can't be opened. Windows may not allow it (Settings, Privacy, Microphone).");
+        if (send && samples.size() >= kMinSamples) Add({std::move(samples), {}});
+    }).detach();
+}
+
+void Happened(std::string what) {
+    Job job;
+    job.text = std::move(what);
+    job.unasked = job.event = true;
+    {
+        std::lock_guard lock(g_mutex);
+        if (!g_jobs.empty()) return;  // the captain is talking: that comes first
+    }
+    Add(std::move(job));
+}
+
+void Say(std::string text) {
+    ++g_hush;
+    Add({{}, std::move(text)});
+}
+
+View Look() {
+    View view;
+    {
+        std::lock_guard lock(g_mutex);
+        view = g_view;
+        view.dollars = g_usage.ClaudeDollars();
+        view.spoken = g_usage.spoken;
+        view.listened = g_usage.listened;
+    }
+    if (g_recorder.Running() && !g_recorder.Failed()) {
+        view.phase = Phase::Listening;
+        view.level = g_recorder.Level();
+    }
+    return view;
+}
+
+double Now() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+
+}  // namespace af::talk

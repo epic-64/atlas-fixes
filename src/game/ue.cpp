@@ -201,6 +201,16 @@ int32_t ObjectCount() {
     return n;
 }
 
+void* ObjectAt(int32_t index) {
+    constexpr int32_t kChunk = 0x10000, kItemSize = 0x10;
+    void *chunks = nullptr, *chunk = nullptr, *entry = nullptr;
+    if (index < 0 || index >= ObjectCount()) return nullptr;
+    if (!SafeRead(g.gUObjectArray, off.objectChunks, chunks) || !SafeRead(chunks, (index / kChunk) * int32_t(sizeof(void*)), chunk) ||
+        !SafeRead(chunk, (index % kChunk) * kItemSize, entry))
+        return nullptr;
+    return entry;
+}
+
 bool IsLive(const void* object) {
     constexpr int32_t kChunk = 0x10000, kItemSize = 0x10;  // elements per chunk, sizeof(FUObjectItem)
     int32_t index = -1;

@@ -1,0 +1,108 @@
+// Talks to a made-up crew from the command line, with the mod's own code (src/talk), so voices and
+// answers can be tried without the game. Orders are only printed.
+//
+//   talk_test.exe "Mary, follow me" ["..." more lines]   typed
+//   talk_test.exe mic <seconds>                          records, then sends what was said
+//   talk_test.exe quiet <seconds>                        says nothing: the crew may speak up (with AF_TALK_SOON=1, soon)
+//   talk_test.exe --at http://127.0.0.1:8123 ...         against a stand-in (mock_services.py) instead
+//
+// Uses the keys in %LOCALAPPDATA%\atlas-fixes\keys.txt and costs what the services charge.
+
+#include <windows.h>
+
+#include <cstdio>
+#include <cstdlib>
+#include <string>
+#include <vector>
+
+#include "core/secrets.h"
+#include "talk/talk.h"
+
+using namespace af;
+
+namespace {
+
+talk::Scene MakeScene() {
+    talk::Scene s;
+    s.ready = true;
+    s.where = "aboard the Ramshackle Sloop \"Grey Gull\", with 1 manned sail";
+    s.captain = "Health 80%.";
+    s.facing = 2;
+    s.bag = "40 Wood, 12 Raw Meat, 20 Thatch, 8 Flint";
+    s.containers = "4: Campfire, 3 m away, not lit (burns Wood, Thatch), empty\n";
+    s.stations = "7: Handling Sail, toward the bow, port, 4 m away, unmanned\n";
+    s.concerns = {{"captain:vitaminC", "the captain is very low on vitamin C"}, {"2:pay", "Bawdy Joe Nine Fingers hasn't been paid"}};
+    s.crew = {{1, "Feared Mary the Wanderer", true, 14, "following the captain", "defends", 3, -0.6f},
+              {2, "Bawdy Joe Nine Fingers", false, 9, "at the Handling Sail", "peaceful", 8, 0.7f}};
+    return s;
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    SetConsoleOutputCP(CP_UTF8);
+    std::vector<std::string> args(argv + 1, argv + argc);
+    std::string at;
+    if (args.size() >= 2 && args[0] == "--at") at = args[1], args.erase(args.begin(), args.begin() + 2);
+    if (args.empty()) return printf("what should be said?\n"), 2;
+    if (const std::string missing = talk::Missing(); !missing.empty())
+        return printf("%s Put it into %s\n", missing.c_str(), secrets::FileName().c_str()), 2;
+
+    talk::SetScene(MakeScene());
+    talk::Start(
+        [](const talk::Order& order) {
+            std::string who;
+            for (int id : order.who) who += " " + std::to_string(id);
+            printf("  ORDER %s%s\n", order.what.c_str(), who.c_str());
+            for (const auto& m : order.put) printf("    put %d %s\n", m.amount, m.item.c_str());
+            if (!order.gather.empty()) printf("    gather %s\n", order.gather.c_str());
+            if (order.container) printf("    at %d, fire '%s'\n", order.container, order.fire.c_str());
+            if (order.what == "attack_target") return talk::Outcome{false, "There's nothing to attack in the captain's sight."};
+            return talk::Outcome{true, "Done."};
+        },
+        at, at);
+
+    if (args[0] == "quiet") {
+        const int seconds = args.size() > 1 ? std::atoi(args[1].c_str()) : 10;
+        double shown = 0;
+        for (const double begun = talk::Now(); talk::Now() - begun < seconds;) {
+            Sleep(50);
+            for (const talk::Line& l : talk::Look().lines)
+                if (l.at > shown) printf("%5.1f s  %s: %s\n", l.at - begun, l.speaker.c_str(), l.text.c_str()), shown = l.at;
+        }
+        fflush(stdout);
+        ExitProcess(0);
+    }
+    if (args[0] == "mic") {
+        const int seconds = args.size() > 1 ? std::atoi(args[1].c_str()) : 4;
+        printf("speak now (%d s)\n", seconds);
+        talk::StartListening();
+        Sleep(DWORD(seconds) * 1000);
+        talk::StopListening(true);
+        args = {""};
+    }
+    bool problem = false;
+    double shown = 0;
+    for (const std::string& line : args) {
+        if (!line.empty()) talk::Say(line);
+        const double begun = talk::Now();
+        bool busy = false;
+        for (;;) {
+            Sleep(20);
+            const talk::View v = talk::Look();
+            for (const talk::Line& l : v.lines)
+                if (l.at > shown) {
+                    printf("%5.1f s  %s: %s\n", l.at - begun, l.speaker.empty() ? "Captain" : l.speaker.c_str(), l.text.c_str());
+                    shown = l.at;
+                }
+            if (!v.problem.empty() && v.problemAt > begun) problem = true, printf("PROBLEM %s\n", v.problem.c_str());
+            busy |= v.phase != talk::Phase::Idle;
+            if ((busy && v.phase == talk::Phase::Idle) || problem || talk::Now() - begun > 90) break;
+        }
+        if (!busy || problem) break;
+    }
+    const talk::View v = talk::Look();
+    printf("Claude $%.4f, %lld characters spoken, %.1f s listened\n", v.dollars, v.spoken, v.listened);
+    fflush(stdout);
+    ExitProcess(problem ? 1 : 0);  // the talk thread never ends by itself
+}

@@ -2,6 +2,7 @@
 // offscreen with D3D11, and writes a PNG, so the design can be iterated without the game.
 //
 //   hud_preview.exe <background.png> <out.png> [normal|danger|hot|idle|calm|stamina|sides|lefty] [classic|row]
+//   hud_preview.exe <background.png> <out.png> talk[-listening|-thinking|-problem|-typing]   (talking to the crew)
 //   hud_preview.exe <background.png> <out.png> inventory [<mouse x> <mouse y> [<drag to x> <drag to y>]]
 //                                                                               (the inventory screen)
 //   hud_preview.exe <background.png> <out.png> character [<mouse x> <mouse y>]   (its Character tab)
@@ -40,6 +41,7 @@
 #include "render/skills_screen.h"
 #include "render/options_screen.h"
 #include "render/start_screen.h"
+#include "render/talk_view.h"
 #include "render/atlas_screen.h"
 #include "render/map_tiles.h"
 #include "render/inventory_screen.h"
@@ -506,6 +508,17 @@ int wmain(int argc, wchar_t** argv) {
         CHECK(af::preview::LoadStart(scenario, snap) ? S_OK : E_FAIL, "the game's world map");
     }
     if (scenario.starts_with("options")) af::preview::LoadOptions(scenario, snap);
+    af::talk::View talkView;  // "talk", "talk-listening", "talk-typing"
+    if (scenario.starts_with("talk")) {
+        const double now = af::talk::Now();
+        talkView.lines = {{"", "Mary, come with me. And what do you make of that island?", now},
+                          {"Feared Mary the Wanderer", "Aye, Captain, right behind you. Island like that, I'd keep the powder dry: last time I went ashore on one we came back three short, and the cook was one of them.", now},
+                          {"Bawdy Joe Nine Fingers", "Best cook we ever had, too.", now}};
+        if (scenario == "talk-listening") talkView.phase = af::talk::Phase::Listening, talkView.level = 0.7f;
+        if (scenario == "talk-thinking") talkView.phase = af::talk::Phase::Thinking, talkView.lines.resize(1);
+        if (scenario == "talk-problem") talkView.problem = "ElevenLabs: the key isn't accepted (401)", talkView.problemAt = now, talkView.lines.resize(1);
+        if (scenario == "talk-typing") af::talk_view::Preview("Joe, open the sails");
+    }
     // Start from full values so the bars animate down like real damage, then settle.
     af::state::Snapshot start = snap;
     for (size_t i = 0; i < 2; ++i) start.player.current[i] = start.player.max[i];
@@ -551,6 +564,7 @@ int wmain(int argc, wchar_t** argv) {
         af::options_screen::Draw(snap);
         af::preview::ApplyOptions(snap.options);
         af::hub_bar::Draw(snap);
+        if (scenario.starts_with("talk")) af::talk_view::Draw(talkView);
         ImGui::Render();
         const float clear[4] = {0, 0, 0, 1};
         ctx->OMSetRenderTargets(1, &rtv, nullptr);

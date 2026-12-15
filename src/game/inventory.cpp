@@ -17,6 +17,7 @@
 #include "core/pdb.h"
 #include "game/safe_read.h"
 #include "game/ship.h"
+#include "game/shipyards.h"
 #include "game/ue.h"
 
 namespace af::inventory {
@@ -1332,6 +1333,7 @@ void Read(state::Inventory& out) {
     if (out.remote) {
         other = FindOpenStation(widget);
         if (!other.inventory || !inventory) return;  // a creature, a shop...: the game's screen handles that one
+        shipyards::Opened(other.structure, other.inventory);
         if (ReadStation(other, inventory, controller, now, out.station, &roleOf)) {
             out.station.open = true;
         } else {

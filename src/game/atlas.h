@@ -21,4 +21,8 @@ void AddMarker(float x, float y, std::string name, uint32_t color);  // 0xAARRGG
 void RemoveMarker(const state::AtlasThing& marker);
 void Update();
 
+// Game thread, at any time: where the player is, their ships, beds, markers, treasure maps and
+// discoveries, as in Read() but without the page (nothing of the fog). For the crew's advice.
+bool Brief(state::Atlas& out);
+
 }  // namespace af::atlas

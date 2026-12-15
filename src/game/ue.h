@@ -53,6 +53,7 @@ void* DefaultObject(const void* cls);
 int FindVirtualSlot(const void* object, std::string_view baseClass, uintptr_t function);
 
 int32_t ObjectCount();
+void* ObjectAt(int32_t index);  // the object table's entry, or null
 
 // Whether `object` is a UObject that still exists: the engine's object table has it at its
 // own index. For pointers the game may leave behind after deleting the object.

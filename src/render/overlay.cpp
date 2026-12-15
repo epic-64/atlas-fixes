@@ -32,6 +32,7 @@
 #include "render/panels.h"
 #include "render/skills_screen.h"
 #include "render/start_screen.h"
+#include "render/talk_view.h"
 #include "render/world_text.h"
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND, UINT, WPARAM, LPARAM);
@@ -143,6 +144,21 @@ LRESULT CALLBACK WndProcDetour(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     }
     if (msg == WM_KEYUP && wp == kMasterSwitchKey) return 0;
+
+    // Talking to the crew, while the player is in the world: in menus the cursor shows.
+    if (msg == WM_KILLFOCUS || IsKeyMsg(msg)) {
+        CURSORINFO cursor{sizeof(cursor)};
+        const bool menu = g_visible || start_screen::Active() || options_screen::Active() || inventory_screen::Active() ||
+                          skills_screen::Active() || atlas_screen::Active() || hub_bar::Active() ||
+                          (GetCursorInfo(&cursor) && (cursor.flags & CURSOR_SHOWING));
+        bool forImGui = false;
+        const bool ours = talk_view::TakeKey(msg, wp, lp, !menu && talk::CurrentScene().ready, forImGui);
+        if (forImGui) {
+            std::lock_guard lock(g_inputMutex);
+            g_pending.push_back({msg, wp, lp});
+        }
+        if (ours) return 0;
+    }
 
     // Our options screen takes the next key or mouse button itself while it's asking for one.
     if (!g_visible && options_screen::Active() && options_screen::TakeKey(msg, wp, lp)) return 0;
@@ -294,6 +310,7 @@ void RenderFrame() {
     start_screen::Draw(snapshot);      // only while the game's single player menu is open and ours is on
     hub_bar::Draw(snapshot);           // only while the game's hub is open and ours is on
     options_screen::Draw(snapshot);    // only while the game's options menu is open and ours is on
+    talk_view::Draw(talk::Look());
     if (visible) panels::Draw(snapshot);
     else vanilla_hud::SetInspecting(false);
     ImGui::Render();

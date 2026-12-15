@@ -33,7 +33,12 @@ FetchContent_Declare(lucide
     URL_HASH SHA256=48d3567cd108d28ce6ac71d088d68e5e9aa672eb46443d66c62d736db620b606
     DOWNLOAD_EXTRACT_TIMESTAMP TRUE
     SOURCE_SUBDIR _none)
-FetchContent_MakeAvailable(minhook imgui lucide)
+FetchContent_Declare(json
+    URL https://github.com/nlohmann/json/releases/download/v3.11.3/json.tar.xz
+    URL_HASH SHA256=d6c65aca6b1ed68e7a182f4757257b107ae403032760ed6ef121c9d55e81757d
+    DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+    SOURCE_SUBDIR _none)
+FetchContent_MakeAvailable(minhook imgui lucide json)
 
 set(LUCIDE_TTF "${lucide_SOURCE_DIR}/font/lucide.ttf")
 configure_file(src/resources.rc.in "${CMAKE_CURRENT_BINARY_DIR}/resources.rc" @ONLY)
@@ -64,6 +69,12 @@ add_library(atlas_fixes SHARED
     src/core/pdb.cpp
     src/core/save_backup.cpp
     src/core/hooks.cpp
+    src/core/http.cpp
+    src/core/secrets.cpp
+    src/talk/audio.cpp
+    src/talk/services.cpp
+    src/talk/talk.cpp
+    src/game/crew.cpp
     src/game/safe_read.cpp
     src/game/ue.cpp
     src/game/state.cpp
@@ -86,6 +97,8 @@ add_library(atlas_fixes SHARED
     src/game/rigging.cpp
     src/game/ship_spots.cpp
     src/game/pirates.cpp
+    src/game/camps.cpp
+    src/game/shipyards.cpp
     src/game/save_guard.cpp
     src/core/crash_log.cpp
     src/game/weapon_harvest.cpp
@@ -105,13 +118,14 @@ add_library(atlas_fixes SHARED
     src/render/start_screen.cpp
     src/render/overlay.cpp
     src/render/panels.cpp
+    src/render/talk_view.cpp
     src/render/world_text.cpp
     src/render/ui_kit.cpp
     "${CMAKE_CURRENT_BINARY_DIR}/resources.rc")
-target_include_directories(atlas_fixes PRIVATE src)
+target_include_directories(atlas_fixes PRIVATE src ${json_SOURCE_DIR}/include)
 target_compile_definitions(atlas_fixes PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)
 target_compile_options(atlas_fixes PRIVATE /W4 /permissive- /utf-8)
-target_link_libraries(atlas_fixes PRIVATE minhook imgui d3d11 dxgi dbghelp windowscodecs ole32)
+target_link_libraries(atlas_fixes PRIVATE minhook imgui d3d11 dxgi dbghelp windowscodecs ole32 winhttp winmm)
 set_target_properties(atlas_fixes PROPERTIES OUTPUT_NAME version)
 
 # Offscreen HUD preview: renders src/render/hud.cpp over a screenshot into a PNG.
@@ -135,6 +149,7 @@ add_executable(hud_preview
     src/render/controls.cpp
     src/render/options_screen.cpp
     src/render/start_screen.cpp
+    src/render/talk_view.cpp
     src/render/world_text.cpp
     src/render/ui_kit.cpp
     tools/hud_preview/canvas_text_stub.cpp
@@ -147,11 +162,26 @@ add_executable(hud_preview
     tools/hud_preview/options_sample.cpp
     tools/hud_preview/start_sample.cpp
     tools/hud_preview/storage_sample.cpp
+    tools/hud_preview/talk_stub.cpp
     "${CMAKE_CURRENT_BINARY_DIR}/resources.rc")
 target_include_directories(hud_preview PRIVATE src)
 target_compile_definitions(hud_preview PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)
 target_compile_options(hud_preview PRIVATE /W4 /permissive- /utf-8)
 target_link_libraries(hud_preview PRIVATE imgui d3d11 windowscodecs ole32)
+
+# Talks to a made-up crew from the command line, to try voices and answers without the game.
+add_executable(talk_test
+    tools/talk_test/main.cpp
+    src/core/http.cpp
+    src/core/log.cpp
+    src/core/secrets.cpp
+    src/talk/audio.cpp
+    src/talk/services.cpp
+    src/talk/talk.cpp)
+target_include_directories(talk_test PRIVATE src ${json_SOURCE_DIR}/include)
+target_compile_definitions(talk_test PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)
+target_compile_options(talk_test PRIVATE /W4 /permissive- /utf-8)
+target_link_libraries(talk_test PRIVATE winhttp winmm)
 
 add_custom_target(deploy
     COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:atlas_fixes> "${ATLAS_GAME_BIN}/version.dll"

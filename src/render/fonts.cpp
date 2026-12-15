@@ -91,7 +91,7 @@ const ImWchar kIconRanges[] = {
     0xE284, 0xE284,  // keyboard
     0xE0DF, 0xE0DF,  // gamepad-2
     0xE1A5, 0xE1A5,  // video
-    0xE117, 0xE117,  // message-square
+    0xE117, 0xE118,  // message-square, mic
     0xE06D, 0xE06D,  // chevron-down
     0,
 };

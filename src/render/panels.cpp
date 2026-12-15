@@ -13,9 +13,12 @@
 #include "core/config.h"
 #include "render/fonts.h"
 #include "game/canvas_text.h"
+#include "game/camps.h"
 #include "game/pirates.h"
 #include "game/state.h"
 #include "game/vanilla_hud.h"
+#include "core/secrets.h"
+#include "talk/talk.h"
 
 namespace af::panels {
 namespace {
@@ -177,6 +180,38 @@ void TextTab() {
     }
 }
 
+void CrewTab() {
+    bool on = config::GetBool("talk:enabled", true);
+    if (ImGui::Checkbox("Talk to the crew", &on)) config::SetBool("talk:enabled", on);
+    bool unasked = config::GetBool("talk:unasked", true);
+    if (ImGui::Checkbox("They speak up by themselves now and then", &unasked)) config::SetBool("talk:unasked", unasked);
+    ImGui::SameLine();
+    ImGui::TextDisabled("(about pay, hunger, wounds, cold, what you lack; at most every 3 minutes)");
+    ImGui::TextWrapped("Hold B and speak, or press Enter and write. They answer, and do what you tell them: follow, stay, "
+                       "keep the peace, defend, attack, open or close the sails. Only in your own world.");
+    ImGui::Spacing();
+    ImGui::TextWrapped("What you say is recorded while B is held and sent to ElevenLabs to be understood. The text, the names of "
+                       "your crew and what they're doing go to Anthropic (Claude), the answers to ElevenLabs for the voices. "
+                       "Both charge your accounts.");
+    ImGui::Separator();
+    const std::string missing = talk::Missing();
+    if (!missing.empty()) {
+        ImGui::TextWrapped("%s Put it into this file, it's read again by itself:", missing.c_str());
+        ImGui::TextWrapped("%s", secrets::FileName().c_str());
+        return;
+    }
+    const talk::View v = talk::Look();
+    ImGui::Text("Since the game started: Claude $%.3f, ElevenLabs %lld characters and %.0f s of listening", v.dollars, v.spoken, v.listened);
+    const talk::Scene scene = talk::CurrentScene();
+    if (!on || !scene.ready) return ImGui::TextDisabled("Nobody to talk to right now.");
+    ImGui::TextDisabled("You're %s", scene.where.c_str());
+    for (const talk::Sailor& s : scene.crew)
+        ImGui::Text("%s%s, level %d, %.0f m: %s, %s", s.id == scene.facing ? "> " : "", s.name.c_str(), s.level, s.distance,
+                    s.doing.c_str(), s.stance.c_str());
+    if (scene.crew.empty()) ImGui::TextDisabled("None of your crew is within 40 m.");
+    if (!scene.target.empty()) ImGui::TextDisabled("In sight: %s", scene.target.c_str());
+}
+
 }  // namespace
 
 void Draw(const state::Snapshot& s) {
@@ -260,10 +295,26 @@ void Draw(const state::Snapshot& s) {
                 config::SetBool("gameplay:harvestWithWeapon", harvest);
             ImGui::TextDisabled("Pick berries, fibre and the like without putting your weapon away.");
             ImGui::Spacing();
+            bool tinySloop = config::GetBool("gameplay:tinyShipyardSloop", true);
+            if (ImGui::Checkbox("Ramshackle sloop at the Tiny Shipyard", &tinySloop))
+                config::SetBool("gameplay:tinyShipyardSloop", tinySloop);
+            ImGui::TextDisabled("Build it there for the materials the Shipyardsman asks for.");
+            ImGui::Spacing();
             if (ImGui::Button("Test: pirate sloop")) pirates::SpawnTestShip();
             const std::string pirateStatus = pirates::TestStatus();
             ImGui::TextDisabled("%s", pirateStatus.empty() ? "Puts one pirate sloop into open water, 400 m ahead of you."
                                                            : pirateStatus.c_str());
+            ImGui::Spacing();
+            if (ImGui::Button("Test: crew recruiter")) camps::PlaceTestRecruiter();
+            ImGui::SameLine();
+            if (ImGui::Button("Test: sailors for hire")) camps::PlaceTestSailors();
+            const std::string campStatus = camps::TestStatus();
+            ImGui::TextDisabled("%s", campStatus.empty() ? "Puts a Crew Recruiter, or three sailors to hire with coins, in front of you."
+                                                         : campStatus.c_str());
+            ImGui::EndTabItem();
+        }
+        if (ImGui::BeginTabItem("Crew")) {
+            CrewTab();
             ImGui::EndTabItem();
         }
         if (ImGui::BeginTabItem("Status")) {
