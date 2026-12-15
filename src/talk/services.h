@@ -36,6 +36,18 @@ struct Voice {
 using Cancelled = std::function<bool()>;
 
 // Each returns false and says why in `error` (readable for the player, without any key).
+// The language the captain speaks ("talk:language", an index into kLanguages; 0 = recognise it):
+// fixed, an accent isn't taken for another language, and the crew answer in it.
+struct Language {
+    const char *name, *code;  // code: ISO 639-1, "" to recognise it
+};
+inline constexpr Language kLanguages[] = {
+    {"Recognise it", ""}, {"English", "en"}, {"German", "de"},     {"French", "fr"},   {"Spanish", "es"},
+    {"Italian", "it"},    {"Portuguese", "pt"}, {"Dutch", "nl"},   {"Polish", "pl"},   {"Russian", "ru"},
+    {"Turkish", "tr"},    {"Swedish", "sv"},  {"Japanese", "ja"},  {"Korean", "ko"},   {"Chinese", "zh"},
+};
+const Language& SpokenLanguage();
+
 bool SpeechToText(const Endpoints& at, const std::vector<int16_t>& samples, std::string& text, std::string& error);
 bool ListVoices(const Endpoints& at, std::vector<Voice>& voices, std::string& error);
 // `onAudio` gets 16 bit mono samples at kVoiceRate as they arrive.

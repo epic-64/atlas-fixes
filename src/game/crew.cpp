@@ -11,6 +11,7 @@
 #include <condition_variable>
 #include <format>
 #include <map>
+#include <set>
 #include <memory>
 #include <mutex>
 #include <type_traits>
@@ -85,6 +86,7 @@ struct {
     int32_t inventory = -1, ownerId = -1, ownerName = -1, linkedId = -1, requirements = -1;
     int32_t boxInventory = -1, fuelTypes = -1, items = -1, quantity = -1, maxQuantity = -1, itemName = -1, itemId = -1, boxName = -1;
     int32_t seats = -1, perSeat = -1, followDistance = -1, bounds = -1, attached = -1, instances = -1, harvest = -1, baseHarvest = -1;
+    int32_t foliageType = -1, typeAttached = -1, staticMesh = -1, outer = -1, overrides = -1;
     int32_t dinoTarget = -1, aiTarget = -1;
     int32_t deathHarvest = -1, deathHarvestClass = -1, harvestHealth = -1, giveInterval = -1;
 } off;
@@ -933,6 +935,40 @@ std::map<void*, Patch> Growing(const Vec3& at, float radius) {
     std::map<void*, bool> foliage, harvests;  // by class
     int meshes = 0, nearby = 0;
     const int32_t count = ue::ObjectCount();
+
+    // Islands swap what their plants give: an override volume in the island's level gives a foliage
+    // type (by name) another harvesting component, so the same palm gives fir on one island and oak
+    // on another. As AFoliageAttachmentOverrideVolume::GetOverridenFoliageAttachment(level, type).
+    struct Override {  // FFoliageAttachmentOverride
+        ue::FName type;
+        void* component;
+    };
+    static_assert(sizeof(Override) == 0x10);
+    std::map<std::pair<void*, std::string>, void*> swaps;  // (level, foliage type name) -> component class
+    std::map<std::string, std::set<void*>> swapsAnywhere;   // the same, for any level
+    {
+        std::map<void*, bool> volumes;  // by class
+        for (int32_t i = 0; i < count; ++i) {
+            void* object = ue::ObjectAt(i);
+            void* cls = object ? ue::ClassOf(object) : nullptr;
+            if (!cls) continue;
+            auto v = volumes.find(cls);
+            if (v == volumes.end()) v = volumes.emplace(cls, ue::IsA(object, "FoliageAttachmentOverrideVolume")).first;
+            if (!v->second || ue::DefaultObject(cls) == object) continue;
+            ue::TArray<Override> list{};
+            if (!SafeRead(object, off.overrides, list) || !list.data) continue;
+            void* level = Value<void*>(object, off.outer);
+            for (int k = 0; k < std::clamp(list.num, 0, 512); ++k) {
+                Override o{};
+                if (!SafeRead(list.data, k * int32_t(sizeof(Override)), o) || !o.component) continue;
+                const std::string name = ue::NameToString(o.type);
+                swaps[{level, name}] = o.component;
+                swapsAnywhere[name].insert(o.component);
+            }
+        }
+        static size_t logged = SIZE_MAX;
+        if (swaps.size() != logged) log::Info("crew: islands swap {} kinds of plants", swaps.size()), logged = swaps.size();
+    }
     for (int32_t i = 0; i < count; ++i) {
         void* object = ue::ObjectAt(i);
         void* cls = object ? ue::ClassOf(object) : nullptr;
@@ -946,7 +982,24 @@ std::map<void*, Patch> Growing(const Vec3& at, float radius) {
         const float dx = b.origin.x - at.x, dy = b.origin.y - at.y, dz = b.origin.z - at.z;
         if (dx * dx + dy * dy + dz * dz > (radius + b.sphere) * (radius + b.sphere)) continue;
         void* attached = Value<void*>(object, off.attached);
-        ue::TArray<uint8_t> instances{};
+        void* type = Value<void*>(object, off.foliageType);
+        if (!attached) attached = Value<void*>(type, off.typeAttached);  // trees: set on their foliage type
+        if (type && !swaps.empty()) {  // this island's swap, if it has one
+            const std::string typeName = ue::ObjectName(type);
+            void* level = Value<void*>(Value<void*>(object, off.outer), off.outer);  // component -> foliage actor -> level
+            auto s = swaps.find({level, typeName});
+            void* swapped = s != swaps.end() ? s->second : nullptr;
+            if (!swapped) {  // not by level: only if every island swaps it the same way
+                auto any = swapsAnywhere.find(typeName);
+                if (any != swapsAnywhere.end() && any->second.size() == 1) swapped = *any->second.begin();
+            }
+            if (swapped && swapped != attached) {
+                if (nearby < 120)
+                    log::Info("crew: near:   {} ({}) gives {} on this island, not {}", typeName, s != swaps.end() ? "this level" : "every island",
+                              ue::ObjectName(swapped), attached ? ue::ObjectName(attached) : "-");
+                attached = swapped;
+            }
+        }        ue::TArray<uint8_t> instances{};
         SafeRead(object, off.instances, instances);
         bool harvest = false;
         if (attached) {
@@ -955,16 +1008,30 @@ std::map<void*, Patch> Growing(const Vec3& at, float radius) {
             harvest = h->second;
         }
         // What's around, for finding out why some things aren't found. Only when a sailor is sent.
-        if (++nearby <= 60)
+        if (++nearby <= 120)
             log::Info("crew: near: {} ({}), harvests {} ({}), {} instances, bounds {:.0f} m", ue::ObjectName(object), ue::ClassName(object),
                       attached ? ue::ObjectName(attached) : "-", harvest, instances.num, b.sphere / 100);
+        if (!harvest && nearby <= 120) {  // what it is, to tell trees from grass
+            void* mesh = Value<void*>(object, off.staticMesh);
+            log::Info("crew: near:   not harvested: {}", mesh ? ue::ObjectName(mesh) : "no mesh");
+        }
         if (!harvest || !instances.data) continue;
-        Vec3 base{};
-        void* root = object;  // instances are relative to the component
-        SafeRead(root, off.componentToWorld + 16, base);
+        // Instances are relative to the component: its whole transform (rotation, offset, scale) puts
+        // them in the world. FTransform: rotation quaternion (x, y, z, w), translation, scale.
+        float xf[12] = {0, 0, 0, 1, 0, 0, 0, 0, 1, 1, 1, 0};
+        SafeRead(object, off.componentToWorld, xf);
+        const float qx = xf[0], qy = xf[1], qz = xf[2], qw = xf[3];
+        const Vec3 base{xf[4], xf[5], xf[6]};
+        const float sx = xf[8], sy = xf[9], sz = xf[10];
+        auto world = [&](const float* p) {  // q * (s * p) + base
+            const float vx = p[0] * sx, vy = p[1] * sy, vz = p[2] * sz;
+            const float tx = 2 * (qy * vz - qz * vy), ty = 2 * (qz * vx - qx * vz), tz = 2 * (qx * vy - qy * vx);
+            return Vec3{base.x + vx + qw * tx + (qy * tz - qz * ty), base.y + vy + qw * ty + (qz * tx - qx * tz),
+                        base.z + vz + qw * tz + (qx * ty - qy * tx)};
+        };
         int close = 0;
         Vec3 nearest{};
-        float nearestD2 = FLT_MAX;
+        float nearestD2 = FLT_MAX, anyD2 = FLT_MAX;
         // A whole island's bushes of one kind can be one component, so read them all, a block at a time.
         constexpr int kBlock = 512;
         static float block[kBlock * 16];
@@ -973,11 +1040,12 @@ std::map<void*, Patch> Growing(const Vec3& at, float radius) {
             const int n = std::min(kBlock, total - from);
             if (!SafeCopy(block, instances.data + size_t(from) * 0x40, size_t(n) * 0x40)) break;
             for (int k = 0; k < n; ++k) {
-                const float* t = block + k * 16 + 12;  // the transform's translation
-                const float ix = base.x + t[0] - at.x, iy = base.y + t[1] - at.y, d2 = ix * ix + iy * iy;
+                const Vec3 w = world(block + k * 16 + 12);  // the instance matrix's translation, in the world
+                const float ix = w.x - at.x, iy = w.y - at.y, d2 = ix * ix + iy * iy;
+                anyD2 = std::min(anyD2, d2);
                 if (d2 >= radius * radius) continue;
                 ++close;
-                if (d2 < nearestD2) nearestD2 = d2, nearest = {base.x + t[0], base.y + t[1], base.z + t[2]};
+                if (d2 < nearestD2) nearestD2 = d2, nearest = w;
             }
         }
         std::string gives;
@@ -996,7 +1064,13 @@ std::map<void*, Patch> Growing(const Vec3& at, float radius) {
                 }
             }
         }
-        if (nearby <= 60) log::Info("crew: near:   {} within {:.0f} m, nearest {:.0f} m, gives {}", close, radius / 100, std::sqrt(nearestD2) / 100, gives);
+        if (nearby <= 120) {
+            log::Info("crew: near:   {} within {:.0f} m, nearest of all {:.0f} m, gives {}", close, radius / 100,
+                      anyD2 < FLT_MAX ? std::sqrt(anyD2) / 100 : -1.0f, gives);
+            if (!close)  // where the component itself is, to see what's off
+                log::Info("crew: near:   component at {:.0f}, {:.0f}, {:.0f}, turned ({:.2f}, {:.2f}, {:.2f}, {:.2f}), scale {:.2f}; bounds centre {:.0f}, {:.0f}; you {:.0f}, {:.0f}",
+                          base.x, base.y, base.z, qx, qy, qz, qw, sx, b.origin.x, b.origin.y, at.x, at.y);
+        }
     }
     log::Info("crew: {} instanced meshes, {} near, {} kinds to gather", meshes, nearby, out.size());
     return out;
@@ -1285,7 +1359,13 @@ talk::Outcome Gather(void* pawn, void* sailor, const std::string& what) {
             if (kind.empty() && !generic.empty() && generic != name) kind = generic;
         }
         if (there.size() < 400) there += (there.empty() ? "" : ", ") + name + (kind.empty() ? "" : " (" + kind + ")");
-        if (words.empty() || std::any_of(words.begin(), words.end(), [&](const std::string& x) { return all.find(x) != std::string::npos; }))
+        // A word counts at the start of one of theirs: "fur" isn't "sulfur".
+        auto starts = [&](const std::string& x) {
+            for (size_t p = all.find(x); p != std::string::npos; p = all.find(x, p + 1))
+                if (p == 0 || !std::isalpha(static_cast<unsigned char>(all[p - 1]))) return true;
+            return false;
+        };
+        if (words.empty() || std::any_of(words.begin(), words.end(), starts))
             kinds.push_back({patch.weight, cls});
     }
     if (kinds.empty()) {
@@ -1978,6 +2058,11 @@ bool Init() {
         {"APrimalStructureSeating", "CharacterPerSeat", &off.perSeat},
         {"USceneComponent", "Bounds", &off.bounds},
         {"UInstancedStaticMeshComponent", "AttachedComponentClass", &off.attached},
+        {"UInstancedStaticMeshComponent", "FoliageTypeReference", &off.foliageType},
+        {"UFoliageType", "AttachedComponentClass", &off.typeAttached},
+        {"UStaticMeshComponent", "StaticMesh", &off.staticMesh},
+        {"UObjectBase", "Outer", &off.outer},
+        {"AFoliageAttachmentOverrideVolume", "FoliageAttachmentOverrides", &off.overrides},
         {"UInstancedStaticMeshComponent", "PerInstanceSMData", &off.instances},
         {"UPrimalHarvestingComponent", "HarvestResourceEntries", &off.harvest},
         {"UPrimalHarvestingComponent", "BaseHarvestResourceEntries", &off.baseHarvest},

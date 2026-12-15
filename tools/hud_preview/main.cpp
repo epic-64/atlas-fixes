@@ -11,6 +11,7 @@
 //   hud_preview.exe <background.png> <out.png> skills[:<skill name>] [<mouse x> <mouse y>]  (the skills screen;
 //                                              "skills?<text>" searches; see skills_sample.h for real data)
 //   hud_preview.exe <background.png> <out.png> crew-hud-a|crew-hud-b|cow-hud-a|cow-hud-b|crew-page-a|crew-page-b  (mock-ups)
+//   hud_preview.exe <background.png> <out.png> notices   (the game's messages: skills, a level up, a hire, danger)
 //   hud_preview.exe <background.png> <out.png> atlas[-logbook][-course][-world]...[?<text>]  (the world map; atlas_sample.h)
 
 #include <d3d11.h>
@@ -101,6 +102,12 @@ af::state::Snapshot MakeScenario(const std::string& name) {
         buff.stacks = b.stacks;
         p.buffs.push_back(buff);
     }
+    if (name.ends_with("-effects")) {  // conditions locking part of health and stamina (survival)
+        p.usable = {0.7f, 0.55f};
+        p.current[0] = 62, p.current[1] = 48, p.current[4] = 18;
+        p.effects = {{0, "Hungry", "Stamina tops out at 70%"}, {1, "Very low on vitamin B", "Health tops out 20% lower"},
+                     {1, "High on vitamin D", "Health tops out 10% lower"}, {2, "Heatstroke", "Stamina tops out 15% lower, and you get thirsty"}};
+    }
     // Item log, oldest first: {item, quantity, seconds left}
     struct N { const char* item; int qty; float rem; };
     double started = 1;
@@ -112,7 +119,20 @@ af::state::Snapshot MakeScenario(const std::string& name) {
         in.started = started++;
         p.itemLog.push_back(in);
     }
-    if (name == "inventory" || name == "character" || name == "character-nopoints" || name == "crafting" ||
+    if (name == "notices") {  // the game's messages, as it words them; the cold one is left out
+        p.itemLog.clear();
+        double at = 100;
+        for (const char* text : {"You're cold. You should find some warmth soon.", "Feared Mary the Wanderer has joined your crew!",
+                                 "Level Up! You are now level 14", "Learned Skill: Advanced Tools", "Learned Skill: Handyman",
+                                 "Learned Skill: Secrets of Building", "Your Ramshackle Sloop is under attack!"}) {
+            af::state::HudNotice n;
+            n.text = text;
+            n.remaining = 10;
+            n.started = at++;
+            p.notices.push_back(n);
+        }
+    }
+    if (name == "inventory" || name.starts_with("character") || name == "crafting" ||
         name.starts_with("station")) {
         s.hub.open = s.hub.ours = true;
         s.hub.active = 0;
@@ -496,12 +516,13 @@ int wmain(int argc, wchar_t** argv) {
             for (const auto& k : *snap.skills.list)
                 if (k.name == scenario.substr(7)) af::skills_screen::Select(k.cls);
     }
-    if (scenario == "character" || scenario == "character-nopoints") af::inventory_screen::ShowCharacter();
+    if (scenario.starts_with("character")) af::inventory_screen::ShowCharacter();
     if (scenario == "character-nopoints") {  // as the game reports it: CanLevelUp is false for all
         snap.player.levelUpsAvailable = 0;
         for (auto& st : snap.inventory.stats) st.canLevel = false;
     }
     if (scenario == "crafting") af::inventory_screen::ShowCrafting();
+    if (scenario == "storage-creature-items") af::inventory_screen::ShowCreatureItems();
     if (scenario == "station-bag" || scenario == "station-smithy-bag") af::inventory_screen::ShowStationInventory();
     if (scenario.starts_with("atlas")) {  // with any of: logbook, course, marker, crowd; world, far, near; "?<search>" at the end
         af::map_tiles::Init(dev);

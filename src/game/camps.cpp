@@ -63,6 +63,10 @@ DestroyFn fnDestroy = nullptr;
 GroundFn fnGround = nullptr;
 OceanZFn fnOceanZ = nullptr;
 OverlapFn fnOverlap = nullptr;
+// void AActor::GetActorBounds(bool bOnlyCollidingComponents, FVector& Origin, FVector& BoxExtent) const; called
+// directly, not through the vtable: the base version, from the actor's components.
+using BoundsFn = void(__fastcall*)(const void* actor, bool colliding, Vec3* origin, Vec3* extent);
+BoundsFn fnBounds = nullptr;
 FreeFn fnFree = nullptr;
 
 struct {
@@ -109,9 +113,9 @@ void* LoadClass(const wchar_t* path) {
 }
 
 // The ground (or whatever stands on it) below or a little above `from`.
-bool Ground(void* world, const Vec3& from, Vec3& ground, float& water) {
+bool Ground(void* world, const Vec3& from, Vec3& ground, float& water, float above = 300, float below = 1000) {
     __try {
-        const Vec3 up{0, 0, 300}, down{0, 0, -1000};
+        const Vec3 up{0, 0, above}, down{0, 0, -below};
         water = fnOceanZ(world, {from.x, from.y});
         return fnGround(world, &ground, &from, &up, &down);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
@@ -334,35 +338,57 @@ bool DryGround(void* world, float x, float y, float z, Vec3& ground) {
     return Ground(world, {x, y, z}, ground, water) && ground.z > water + 50;
 }
 
-// A spot for the camp 10 to 15 m from the shipyard, always: of all tried, the best, preferring dry
-// over wet, open over blocked, flat over steep. Tried in the same order every time, so it's the
-// same spot after loading. False only when there's no ground at all (not loaded yet).
-bool FindSpot(void* world, const Vec3& yard, Vec3& spot) {
+// The shipyard's box on the ground (axis-aligned, so a turned one gets a little more room than it
+// needs), or a 10 m square around its middle if the game can't say.
+struct Box {
+    float x0, y0, x1, y1, top, bottom;
+    bool Inside(float x, float y, float margin) const { return x > x0 - margin && x < x1 + margin && y > y0 - margin && y < y1 + margin; }
+};
+Box BoundsOf(const void* actor, const Vec3& at) {
+    Vec3 o = at, e{1000, 1000, 1000};
+    if (fnBounds) {
+        __try {
+            fnBounds(actor, true, &o, &e);
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+            o = at, e = {1000, 1000, 1000};
+        }
+    }
+    if (!std::isfinite(e.x) || !std::isfinite(e.y) || e.x <= 0 || e.y <= 0 || e.x > 20000 || e.y > 20000) o = at, e = {1000, 1000, 1000};
+    return {o.x - e.x, o.y - e.y, o.x + e.x, o.y + e.y, o.z + e.z, o.z - e.z};
+}
+
+// A spot for the camp on dry land beside the shipyard: 5 to 40 m from its edge, never on it. Of all
+// tried, the best: open over blocked, flat over steep, near over far. Tried in the same order every
+// time, so it's the same spot after loading.
+enum class Spot { Found, NotLoaded, None };  // None: the ground is there, but none of it will do
+Spot FindSpot(void* world, const void* shipyard, const Vec3& yard, Vec3& spot) {
+    const Box box = BoundsOf(shipyard, yard);
+    const float cx = (box.x0 + box.x1) / 2, cy = (box.y0 + box.y1) / 2;
+    const float reach = std::max(box.x1 - box.x0, box.y1 - box.y0) / 2;  // middle to the box's furthest side
     const uint32_t seed = uint32_t(int32_t(yard.x / 100) * 73856093) ^ uint32_t(int32_t(yard.y / 100) * 19349663);
     const float start = float(seed % 360);
-    int tried = 0, noGround = 0, wet = 0;
+    int tried = 0, noGround = 0, wet = 0, onYard = 0;
     float best = FLT_MAX;
-    for (const float away : {1200.0f, 1000.0f, 1500.0f})
+    for (const float away : {500.0f, 1000.0f, 1500.0f, 2200.0f, 3000.0f, 4000.0f})
         for (int k = 0; k < 24; ++k) {
-            ++tried;
             const float rad = (start + k * 15.0f) / 57.29578f;
-            const float x = yard.x + std::cos(rad) * away, y = yard.y + std::sin(rad) * away;
+            const float x = cx + std::cos(rad) * (reach + away), y = cy + std::sin(rad) * (reach + away);
+            ++tried;
+            if (box.Inside(x, y, 300)) {
+                ++onYard;
+                continue;
+            }
             Vec3 c;
             float water = -1e9f;
-            bool found = false;
-            for (const float up : {500.0f, 1500.0f, 3000.0f})
-                if (Ground(world, {x, y, yard.z + up}, c, water)) {
-                    found = true;
-                    break;
-                }
-            if (!found) {
+            // From well above the shipyard's top down to well below its bottom: the land by a
+            // shipyard is often metres above the sea it stands in.
+            if (!Ground(world, {x, y, box.top + 3000}, c, water, 0, box.top - box.bottom + 6000)) {
                 ++noGround;
                 continue;
             }
-            const bool dry = c.z > water + 20;
-            if (!dry) {
+            if (c.z < water + 30) {
                 ++wet;
-                c.z = std::max(c.z, water);  // on the water's edge, not under it
+                continue;
             }
             int shut = 0;
             float slope = 0;
@@ -370,25 +396,41 @@ bool FindSpot(void* world, const Vec3& yard, Vec3& spot) {
                 const float a = j * 45 / 57.29578f;
                 Vec3 g;
                 float w = -1e9f;
-                if (!Ground(world, {c.x + std::cos(a) * 250, c.y + std::sin(a) * 250, c.z + 300}, g, w)) {
-                    slope += 300;
+                if (!Ground(world, {c.x + std::cos(a) * 250, c.y + std::sin(a) * 250, c.z + 300}, g, w) || g.z < w + 30 ||
+                    box.Inside(g.x, g.y, 100)) {
+                    slope += 300;  // water, a drop or the shipyard next to it: no room for the ring
                     continue;
                 }
                 slope += std::min(300.0f, std::fabs(g.z - c.z));
                 if (!footpath::Clear(world, {c.x, c.y, c.z + 130}, {g.x, g.y, g.z + 130}, nullptr)) ++shut;
             }
-            const float score = (dry ? 0 : 100000) + shut * 300 + slope + std::fabs(away - 1200) / 10;
+            const float score = shut * 300 + slope + away / 10;
             if (score < best) best = score, spot = c;
         }
-    log::Info("camps: {} spots tried 10 to 15 m out: {} without ground, {} wet{}", tried, noGround, wet,
+    log::Info("camps: {} spots tried 5 to 40 m from the shipyard's edge ({:.0f} x {:.0f} m): {} on it, {} without ground, {} wet{}", tried,
+              (box.x1 - box.x0) / 100, (box.y1 - box.y0) / 100, onYard, noGround, wet,
               best < FLT_MAX ? std::format("; the best scores {:.0f}", best) : std::string());
-    return best < FLT_MAX;
+    if (best < FLT_MAX) return Spot::Found;
+    return noGround == tried - onYard ? Spot::NotLoaded : Spot::None;  // no ground anywhere: not loaded yet
 }
 
+// Someone looking for work, standing around the fire: each in their own place, a step apart.
 Sailor NewComer(void* world, const Vec3& fire, int slot) {
-    const float rad = (slot * 120.0f + 30) / 57.29578f;
-    Vec3 ground;
-    if (!DryGround(world, fire.x + std::cos(rad) * kRing, fire.y + std::sin(rad) * kRing, fire.z + 200, ground)) ground = fire;
+    Vec3 ground = fire;
+    bool found = false;
+    for (int turn = 0; turn < 6 && !found; ++turn)  // their own third of the ring first, then a little round it
+        for (const float ring : {kRing, kRing + 100, kRing - 60}) {
+            const float rad = (slot * 120.0f + 30 + (turn % 2 ? 1 : -1) * ((turn + 1) / 2) * 20.0f) / 57.29578f;
+            if (DryGround(world, fire.x + std::cos(rad) * ring, fire.y + std::sin(rad) * ring, fire.z + 200, ground)) {
+                found = true;
+                break;
+            }
+        }
+    if (!found) {  // nowhere dry: on the fire's height, still a step apart
+        const float rad = (slot * 120.0f + 30) / 57.29578f;
+        ground = {fire.x + std::cos(rad) * kRing, fire.y + std::sin(rad) * kRing, fire.z};
+        log::Info("camps: no dry ground by the fire for sailor {}; standing at the fire's height", slot);
+    }
     void* cls = LoadClass(kSailors[slot % std::size(kSailors)]);
     const float facing = std::atan2(fire.y - ground.y, fire.x - ground.x) * 57.29578f;
     void* actor = cls ? SpawnSailor(world, cls, {ground.x, ground.y, ground.z + kMiddle}, {0, facing, 0}) : nullptr;
@@ -401,7 +443,6 @@ Sailor NewComer(void* world, const Vec3& fire, int slot) {
     ue::WriteBoolProperty(actor, "bPreventSaving", true);  // until hired: see Watch
     return s;
 }
-
 void Pitch(Camp& c, void* world) {
     if (void* cls = LoadClass(kFire)) {
         c.fire = Spawn(world, cls, c.at, {0, 0, 0});
@@ -500,9 +541,15 @@ void Camps() {
             c.waitLogged = true;
             continue;
         }
-        if (!FindSpot(world, c.yard, c.at)) {  // again in a minute: the ground further off may not be loaded yet
+        const Spot spot = FindSpot(world, c.shipyard, c.yard, c.at);
+        if (spot == Spot::NotLoaded) {  // the same search finds it once the ground is loaded: again in a minute
             c.nextLook = now + 60;
-            log::Info("camps: no spot for a camp near {} yet (flat, dry and clear)", ue::ObjectName(c.shipyard));
+            log::Info("camps: no ground near {} yet; looking again in a minute", ue::ObjectName(c.shipyard));
+            continue;
+        }
+        if (spot == Spot::None) {  // the same search would say the same: not until the world is loaded again
+            c.nextLook = DBL_MAX;
+            log::Info("camps: no dry land within 40 m of {}; no camp there", ue::ObjectName(c.shipyard));
             continue;
         }
         Pitch(c, world);
@@ -554,6 +601,8 @@ bool Init() {
     find(fnGround, "UVictoryCore::GetGroundLocation", 5);
     find(fnOceanZ, "UVictoryCore::GetOceanZAtLocation", 2);
     find(fnSpawnDino, "APrimalDinoCharacter::SpawnDino", 14);
+    fnBounds = reinterpret_cast<BoundsFn>(pdb::Address("AActor::GetActorBounds", 3));
+    if (!fnBounds) log::Error("camps: AActor::GetActorBounds not found; camps keep 10 m from a shipyard's middle");
     find(fnOverlap, "UVictoryCore::ServerOctreeOverlapActors", 5);
     find(fnFree, "FMemory::Free", 1);
     find(fnSpawn, "UWorld::SpawnActor", 4);

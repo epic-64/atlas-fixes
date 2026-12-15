@@ -3,6 +3,7 @@
 #include <cctype>
 #include <format>
 
+#include "core/config.h"
 #include "core/http.h"
 #include "core/log.h"
 #include "core/secrets.h"
@@ -68,6 +69,11 @@ double Usage::ClaudeDollars() const {  // Claude Opus 5.5, per million tokens
     return (double(input) * 4 + double(cacheWrite) * 5 + double(cacheRead) * 0.2 + double(output) * 20) / 1e6;
 }
 
+const Language& SpokenLanguage() {
+    const int i = int(config::GetFloat("talk:language", 0) + 0.5f);
+    return kLanguages[i >= 0 && i < int(std::size(kLanguages)) ? i : 0];
+}
+
 bool SpeechToText(const Endpoints& at, const std::vector<int16_t>& samples, std::string& text, std::string& error) {
     const std::string mark = "----atlas-fixes-7c1f2a90b3";
     http::Request q;
@@ -80,6 +86,7 @@ bool SpeechToText(const Endpoints& at, const std::vector<int16_t>& samples, std:
     field("file_format", "pcm_s16le_16");
     field("tag_audio_events", "false");
     field("no_verbatim", "true");
+    if (const Language& spoken = SpokenLanguage(); *spoken.code) field("language_code", spoken.code);
     q.body += std::format("--{}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"speech.pcm\"\r\n"
                           "Content-Type: application/octet-stream\r\n\r\n",
                           mark);

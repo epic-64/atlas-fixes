@@ -123,6 +123,31 @@ void LoadStorage(const std::string& scenario, state::Snapshot& out, std::map<con
     out.showHud = false;
     out.player.current[7] = weight;
     out.player.max[7] = 300;
+    if (scenario.starts_with("storage-creature")) {  // a crew member's page, and her things
+        state::Creature& c = inv.creature;
+        c.open = true;
+        c.key = &c;
+        c.name = box.name = "Feared Mary the Wanderer";
+        box.icon = nullptr;
+        box.maxItems = 60;
+        c.kind = "Crew member";
+        c.crew = true;
+        c.level = 15, c.points = 1, c.xp = 62, c.xpNext = 110;
+        c.health = 98, c.healthMax = 115, c.food = 150, c.foodMax = 220, c.weight = 18, c.weightMax = 65;
+        c.followingYou = true, c.stance = 3, c.doing = "Following you";
+        c.wages = true, c.unpaid = scenario.ends_with("unpaid"), c.wageCoins = 1;
+        const struct {
+            int stat;
+            float value, gain;
+            bool percent;
+        } stats[] = {{0, 115, 5.4f, false}, {1, 150, 10, false}, {4, 220, 10, false}, {7, 65, 2.1f, false}, {8, 0.27f, 0.017f, true}};
+        for (const auto& s : stats) c.stats.push_back({s.stat, s.value, s.gain, s.percent, true});
+        for (int i = 0; i < 3 && i < int(inv.items.size()); ++i) {
+            state::InventoryItem worn = inv.items[size_t(i)];
+            worn.equipped = true;
+            c.equipped.push_back(worn);
+        }
+    }
 }
 
 void LoadShip(const std::string& scenario, state::Snapshot& out, std::map<const void*, std::string>& icons) {

@@ -77,6 +77,18 @@ using RequestLevelUpFn = void(__fastcall*)(void* controller, void* status, int s
 using CanLevelUpFn = bool(__fastcall*)(void* status, int stat);
 using ExperienceForNextFn = float(__fastcall*)(void* status);
 RequestLevelUpFn fnRequestLevelUp = nullptr;
+// Creatures: APrimalCharacter::GetCharacterLevel (a float), GetNumLevelUpsAvailable, and
+// APrimalCharacter::ServerDinoOrder(APrimalDinoCharacter*, EDinoTamedOrder::Type, AActor* target)
+using CharacterLevelFn = float(__fastcall*)(void* character);
+using LevelUpsFn = int(__fastcall*)(void* status);
+using DinoOrderFn = void(__fastcall*)(void* pawn, void* dino, uint8_t order, void* target);
+CharacterLevelFn fnCharacterLevel = nullptr;
+LevelUpsFn fnLevelUps = nullptr;
+DinoOrderFn fnDinoOrder = nullptr;
+struct {
+    int32_t tamedName = -1, describedAs = -1, aggression = -1, following = -1, pointsTamed = -1, gainTamed = -1;
+    int32_t team = -1, dinoMultiplier = -1, goldCost = -1, seat = -1, seatName = -1, current = -1, max = -1;
+} cre;
 CanLevelUpFn fnCanLevelUp = nullptr;
 ExperienceForNextFn fnExperienceForNext = nullptr;
 
@@ -221,6 +233,31 @@ float CallExperienceForNext(void* status) {
         return fnExperienceForNext(status);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return 0;
+    }
+}
+
+float CallCharacterLevel(void* character) {
+    __try {
+        return fnCharacterLevel(character);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return 0;
+    }
+}
+
+int CallLevelUps(void* status) {
+    __try {
+        return fnLevelUps(status);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return 0;
+    }
+}
+
+bool CallDinoOrder(void* pawn, void* dino, int order) {
+    __try {
+        fnDinoOrder(pawn, dino, uint8_t(order), nullptr);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
     }
 }
 
@@ -648,6 +685,21 @@ bool Init() {
     fnExperienceForNext = reinterpret_cast<ExperienceForNextFn>(
         pdb::Address("UPrimalCharacterStatusComponent::GetExperienceRequiredForNextLevelUp", 0));
     if (!fnRequestLevelUp || off.pointsApplied < 0 || off.gainPerPoint < 0) log::Error("inventory: levelling unresolved");
+    cre.team = pdb::Offset("AActor", "TargetingTeam");
+    cre.tamedName = pdb::Offset("APrimalDinoCharacter", "TamedName");
+    cre.describedAs = pdb::Offset("APrimalCharacter", "DescriptiveName");
+    cre.aggression = pdb::Offset("APrimalDinoCharacter", "TamedAggressionLevel");
+    cre.following = pdb::Offset("APrimalDinoCharacter", "TamedFollowTarget");
+    cre.gainTamed = pdb::Offset("UPrimalCharacterStatusComponent", "AmountMaxGainedPerLevelUpValueTamed");
+    cre.dinoMultiplier = pdb::Offset("AShooterGameMode", "PerLevelStatsMultiplier_DinoTamed");
+    cre.goldCost = pdb::Offset("AHumanDinoCharacter", "TamedGoldCostPerInterval");
+    cre.seat = pdb::Offset("APrimalCharacter", "SeatingStructure");
+    cre.seatName = pdb::Offset("APrimalTargetableActor", "DescriptiveName");
+    cre.current = pdb::Offset("UPrimalCharacterStatusComponent", "CurrentStatusValues");
+    cre.max = pdb::Offset("UPrimalCharacterStatusComponent", "MaxStatusValues");
+    fnCharacterLevel = reinterpret_cast<CharacterLevelFn>(pdb::Address("APrimalCharacter::GetCharacterLevel", 0));
+    fnLevelUps = reinterpret_cast<LevelUpsFn>(pdb::Address("UPrimalCharacterStatusComponent::GetNumLevelUpsAvailable", 0));
+    fnDinoOrder = reinterpret_cast<DinoOrderFn>(pdb::Address("APrimalCharacter::ServerDinoOrder", 3));
 
     fnEquipPawnItem = reinterpret_cast<EquipPawnItemFn>(pdb::Address("AShooterPlayerController::ServerEquipPawnItem", 1));
     fnRemovePawnItem =
@@ -1044,6 +1096,14 @@ void ReadRepair(void* item, const std::vector<std::pair<void*, int>>& stock, sta
 }
 
 // The structure whose inventory is open next to the player's, if it's one we show.
+// A living tame or crew member of the player's: its inventory gets our page.
+bool IsOwnCreature(void* actor) {
+    if (!ue::IsA(actor, "PrimalDinoCharacter") || ue::IsA(actor, "PrimalRaft") || Flag(actor, "bIsDead")) return false;
+    void* pawn = ue::LocalPawn();
+    int32_t mine = 0, its = 0;
+    return pawn && cre.team >= 0 && SafeRead(pawn, cre.team, mine) && SafeRead(actor, cre.team, its) && mine == its;
+}
+
 struct OpenStation {
     void *inventory = nullptr, *structure = nullptr;
 };
@@ -1056,6 +1116,7 @@ OpenStation FindOpenStation(void* widget) {
     s.inventory = ue::ReadWeakObject(panel, off.panelInventory);
     if (!s.inventory || !ue::IsA(s.inventory, "PrimalInventoryComponent")) return {};
     s.structure = CallGetOwner(s.inventory);
+    if (s.structure && IsOwnCreature(s.structure)) return s;  // a tame or crew member: its page
     if (!s.structure || !ue::IsA(s.structure, "PrimalStructureItemContainer")) return {};
     // Shops, and stations with a separate fuel slot, keep the game's screen.
     if (Flag(s.structure, "bIsPlayerShopStruct") || Flag(s.structure, "bMustEquipFuel")) return {};
@@ -1205,13 +1266,91 @@ bool ReadStation(const OpenStation& open, void* bag, void* controller, double no
     return true;
 }
 
+// The page about a creature: who, how it is, its levels, orders, wages and what it wears.
+void ReadCreature(void* dino, void* bag, void* controller, double now, state::Creature& out) {
+    out.key = dino;
+    out.crew = ue::IsA(dino, "HumanDinoCharacter");
+    out.name = ue::ReadFString(dino, cre.tamedName, 64);
+    const std::string kind = ue::ReadFString(dino, cre.describedAs, 64);
+    if (out.name.empty()) out.name = kind.empty() ? "Your creature" : kind;
+    out.kind = out.crew ? "Crew member" : kind;
+    if (fnCharacterLevel) out.level = int(CallCharacterLevel(dino) + 0.5f);
+    void* pawn = ue::LocalPawn();
+    void* leader = ue::ReadWeakObject(dino, cre.following);
+    out.followingYou = leader && leader == pawn;
+    SafeRead(dino, cre.aggression, out.stance);
+    if (void* seat = cre.seat >= 0 ? ue::ReadWeakObject(dino, cre.seat) : nullptr; seat && ue::IsA(seat, "PrimalStructureSeating"))
+        out.doing = "At the " + ue::ReadFString(seat, cre.seatName, 64);
+    else if (out.followingYou) out.doing = "Following you";
+    else if (leader) out.doing = "Following someone else";
+    else out.doing = "Staying here";
+    if (out.crew && cre.goldCost >= 0) {
+        float cost = 0;
+        SafeRead(dino, cre.goldCost, cost);
+        out.wageCoins = std::max(1, int(cost + 0.5f));
+        out.wages = cost > 0;
+        out.unpaid = Flag(dino, "bNeedsGoldPayment");
+    }
+
+    void* status = nullptr;
+    float current[kStats] = {}, max[kStats] = {};
+    if (!SafeRead(dino, off.status, status) || !SafeRead(status, cre.current, current) || !SafeRead(status, cre.max, max)) return;
+    out.health = current[0], out.healthMax = max[0];
+    out.food = current[4], out.foodMax = max[4];
+    out.weight = current[7], out.weightMax = max[7];
+    if (fnLevelUps) out.points = CallLevelUps(status);
+    SafeRead(status, off.experience, out.xp);
+    if (fnExperienceForNext) out.xpNext = CallExperienceForNext(status);
+
+    // Levels: the stats a point can go into, and what one adds (the tamed values and multipliers).
+    uint8_t canValue[kStats] = {}, dontUse[kStats] = {}, hide[kStats] = {}, isPercent[kStats] = {};
+    float gain[kStats] = {}, mult[kStats] = {};
+    SafeRead(status, off.canLevelValue, canValue);
+    SafeRead(status, off.dontUseValue, dontUse);
+    SafeRead(status, off.hideValue, hide);
+    SafeRead(status, off.gainIsPercent, isPercent);
+    SafeRead(status, cre.gainTamed >= 0 ? cre.gainTamed : off.gainPerPoint, gain);
+    void* mode = nullptr;
+    const bool haveMult = SafeRead(ue::World(), off.authorityGameMode, mode) && ue::IsA(mode, "ShooterGameMode") && cre.dinoMultiplier >= 0 &&
+                          SafeRead(mode, cre.dinoMultiplier, mult);
+    for (const int i : {0, 1, 4, 7, 8, 9, 10, 3}) {
+        if (!canValue[i] || dontUse[i] || hide[i]) continue;
+        state::CreatureStat st;
+        st.stat = i;
+        st.percent = isPercent[i] != 0;
+        st.value = st.percent ? max[i] + 1 : max[i];  // percentages count from 0 = 100%
+        const float m = haveMult && mult[i] != 0 ? mult[i] : 1.0f;
+        st.gain = gain[i] * m;
+        st.canLevel = out.points > 0 && fnCanLevelUp && CallCanLevelUp(status, i);
+        out.stats.push_back(st);
+    }
+
+    for (void* item : ReadItemArray(bag, off.equippedItems, 64)) {
+        state::InventoryItem it;
+        if (!ReadItem(item, controller, now, it)) continue;
+        it.equipped = true;
+        out.equipped.push_back(std::move(it));
+    }
+    static const void* logged = nullptr;
+    if (logged != dino) {
+        logged = dino;
+        log::Info("creature page: {} ({}), level {}, {} points, {} stats, {} worn, stance {}, {}", out.name, ue::ClassName(dino), out.level,
+                  out.points, out.stats.size(), out.equipped.size(), out.stance, out.doing);
+    }
+}
+
 void ReadStorage(const OpenStation& open, void* controller, double now, state::Storage& out) {
     out.key = open.inventory;
-    out.name = ue::ReadFString(open.structure, off.boxName, 64);
+    if (ue::IsA(open.structure, "PrimalDinoCharacter")) {
+        out.name = ue::ReadFString(open.structure, cre.tamedName, 64);
+        if (out.name.empty()) out.name = ue::ReadFString(open.structure, cre.describedAs, 64);
+    } else {
+        out.name = ue::ReadFString(open.structure, off.boxName, 64);
+    }
     if (out.name.empty()) out.name = ue::ReadFString(open.structure, off.structureName, 64);
     if (out.name.empty()) out.name = "Storage";
     void* item = nullptr;
-    if (SafeRead(open.structure, off.placedFrom, item) && item) out.icon = InfoOf(item).icon;
+    if (!ue::IsA(open.structure, "PrimalDinoCharacter") && SafeRead(open.structure, off.placedFrom, item) && item) out.icon = InfoOf(item).icon;
     SafeRead(open.inventory, off.maxItems, out.maxItems);
     for (void* inside : ReadItemArray(open.inventory, off.inventoryItems, 4000)) {
         state::InventoryItem it;
@@ -1334,7 +1473,12 @@ void Read(state::Inventory& out) {
         other = FindOpenStation(widget);
         if (!other.inventory || !inventory) return;  // a creature, a shop...: the game's screen handles that one
         shipyards::Opened(other.structure, other.inventory);
-        if (ReadStation(other, inventory, controller, now, out.station, &roleOf)) {
+        if (ue::IsA(other.structure, "PrimalDinoCharacter")) {
+            out.creature.open = true;
+            ReadCreature(other.structure, other.inventory, controller, now, out.creature);
+            out.storage.open = true;
+            ReadStorage(other, controller, now, out.storage);
+        } else if (ReadStation(other, inventory, controller, now, out.station, &roleOf)) {
             out.station.open = true;
         } else {
             out.station = {};
@@ -1457,6 +1601,17 @@ void Update() {
             std::lock_guard lock(g_mutex);
             g_queue.insert(g_queue.begin(), queue.begin() + std::ptrdiff_t(next), queue.end());
             break;
+        }
+        if (a.op == Op::CreatureOrder || a.op == Op::CreatureLevelUp) {
+            OpenStation open = FindOpenStation(OpenedInventoryWidget(controller));
+            void* dino = open.structure;
+            if (!dino || !ue::IsA(dino, "PrimalDinoCharacter") || !CallIsViewingInventoryUI(controller)) continue;
+            void* status = nullptr;
+            const bool ok = a.op == Op::CreatureOrder
+                                ? fnDinoOrder && CallDinoOrder(ue::LocalPawn(), dino, a.slot)
+                                : fnRequestLevelUp && SafeRead(dino, off.status, status) && CallLevelUp(controller, status, a.slot);
+            if (!ok) log::Error("inventory: creature {} {} failed", a.op == Op::CreatureOrder ? "order" : "level-up", a.slot);
+            continue;
         }
         if (a.op >= Op::StationToggle) {
             OpenStation station = FindOpenStation(OpenedInventoryWidget(controller));

@@ -67,6 +67,16 @@ struct ItemNotice {
     double started = 0;          // game's StartedTime: identifies the entry across ticks
 };
 
+// A message of the game's own (AShooterHUD::HUDNotifications: "Learned Skill: Handyman",
+// "You're cold. ..."), which our HUD draws in place of the game's big texts. Newest last.
+struct HudNotice {
+    const void* icon = nullptr;  // UTexture2D*, as in HotbarSlot; may be none
+    std::string text;
+    uint32_t color = 0;          // 0xAARRGGBB, as the game would draw it
+    float remaining = 0;         // seconds until the game drops it
+    double started = 0;          // game's StartedTime: identifies the entry across ticks
+};
+
 // FItemNetID: identifies an item in its inventory, and is what the game's item calls take.
 struct ItemId {
     uint32_t id1 = 0, id2 = 0;
@@ -100,7 +110,15 @@ struct Player {
 
     std::array<HotbarSlot, kHotbarSlots> hotbar{};
     std::vector<Buff> buffs;
+    // What conditions leave of health's and stamina's maximum (survival), and what they do.
+    std::array<float, 2> usable{1, 1};
+    struct Effect {
+        int kind = 0;  // survival::Effect::Kind
+        std::string name, what;
+    };
+    std::vector<Effect> effects;
     std::vector<ItemNotice> itemLog;
+    std::vector<HudNotice> notices;
     std::vector<CraftJob> craftQueue;  // the player's own inventory
 
     bool In(StatusState s) const { return (states >> int(s)) & 1; }
@@ -304,6 +322,32 @@ struct Ship {
     std::vector<ShipBox> boxes;
 };
 
+// A tame or crew member whose inventory is open: the page about them. Their things are in
+// Inventory::storage, beside the player's, as at a box.
+struct CreatureStat {
+    int stat = 0;           // EPrimalCharacterStatusValue
+    float value = 0;        // its maximum now
+    float gain = 0;         // what the next point adds
+    bool percent = false;   // shown as a percentage (melee, speed...)
+    bool canLevel = false;  // a point can go into it right now
+};
+struct Creature {
+    bool open = false;
+    const void* key = nullptr;  // the creature
+    std::string name, kind;     // "Feared Mary", "Crew member" or the creature's kind
+    bool crew = false;          // a hired person, not an animal
+    int level = 0, points = 0;  // points to spend
+    float xp = 0, xpNext = 0;
+    float health = 0, healthMax = 0, food = 0, foodMax = 0, weight = 0, weightMax = 0;
+    bool followingYou = false;
+    int stance = 1;             // TamedAggressionLevel: 0 peaceful, 1 defends itself, 2 attacks all, 3 your target
+    std::string doing;          // "Following you", "At the helm"...
+    bool wages = false, unpaid = false;
+    int wageCoins = 0;          // gold coins per pay
+    std::vector<CreatureStat> stats;
+    std::vector<InventoryItem> equipped;
+};
+
 // The game's inventory screen, while it shows the player's own inventory, a station's, a box's or a ship's.
 struct Inventory {
     bool open = false;    // the game's inventory screen is up
@@ -311,6 +355,7 @@ struct Inventory {
     Station station;
     Storage storage;
     Ship ship;
+    Creature creature;  // with storage: the creature's things
     bool ours = false;    // our screen is switched on for it
     std::vector<InventoryItem> items;     // carried, not worn, in the game's order
     std::vector<InventoryItem> equipped;  // worn

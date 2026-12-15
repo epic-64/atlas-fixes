@@ -17,6 +17,7 @@ void Draw(const state::Snapshot& s);
 void ShowCharacter();
 void ShowCrafting();  // likewise, its Crafting tab
 void ShowStationInventory();  // likewise, a crafting station's Inventory tab
+void ShowCreatureItems();     // likewise, a creature's Items tab
 
 // For the window procedure (game thread), from what the last frame drew:
 bool Active();                         // the screen is up

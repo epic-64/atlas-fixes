@@ -59,24 +59,33 @@ bool IsGameClient() {
 }
 
 // Runs on the game thread after every engine tick.
+// Each part of the tick, timed: one that takes long is logged (a freeze to track down).
+template <class F>
+void Timed(const char* name, F&& f) {
+    const auto start = std::chrono::steady_clock::now();
+    f();
+    const auto ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+    if (ms > 100) af::log::Info("slow tick: {} took {:.0f} ms", name, ms);
+}
+
 void OnGameTick(float delta) {
     af::host::Update();  // before the snapshot, so it shows what was changed at once
-    af::options::Update();
-    af::state::Update(delta);
-    af::free_camera::Update(delta);
-    af::inventory::Update();
-    af::hub::Update();
-    af::skills::Update();
-    af::atlas::Update();
-    af::vanilla_hud::Update();
-    af::rigging::Update();
-    af::ship_spots::Update();
-    af::pirates::Update();
-    af::camps::Update();
-    af::costs::Update();
-    af::survival::Update();
-    af::crew::Update();
-    af::grass::Update();
+    Timed("af::options::Update", [&] { af::options::Update(); });
+    Timed("af::state::Update", [&] { af::state::Update(delta); });
+    Timed("af::free_camera::Update", [&] { af::free_camera::Update(delta); });
+    Timed("af::inventory::Update", [&] { af::inventory::Update(); });
+    Timed("af::hub::Update", [&] { af::hub::Update(); });
+    Timed("af::skills::Update", [&] { af::skills::Update(); });
+    Timed("af::atlas::Update", [&] { af::atlas::Update(); });
+    Timed("af::vanilla_hud::Update", [&] { af::vanilla_hud::Update(); });
+    Timed("af::rigging::Update", [&] { af::rigging::Update(); });
+    Timed("af::ship_spots::Update", [&] { af::ship_spots::Update(); });
+    Timed("af::pirates::Update", [&] { af::pirates::Update(); });
+    Timed("af::camps::Update", [&] { af::camps::Update(); });
+    Timed("af::costs::Update", [&] { af::costs::Update(); });
+    Timed("af::survival::Update", [&] { af::survival::Update(); });
+    Timed("af::crew::Update", [&] { af::crew::Update(); });
+    Timed("af::grass::Update", [&] { af::grass::Update(); });
     af::canvas_text::EndFrame();
 }
 

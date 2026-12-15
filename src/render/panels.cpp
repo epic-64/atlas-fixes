@@ -11,6 +11,7 @@
 #include <imgui.h>
 
 #include "core/config.h"
+#include "talk/services.h"
 #include "render/fonts.h"
 #include "game/canvas_text.h"
 #include "game/camps.h"
@@ -187,6 +188,17 @@ void CrewTab() {
     if (ImGui::Checkbox("They speak up by themselves now and then", &unasked)) config::SetBool("talk:unasked", unasked);
     ImGui::SameLine();
     ImGui::TextDisabled("(about pay, hunger, wounds, cold, what you lack; at most every 3 minutes)");
+    {
+        const talk::Language& now = talk::SpokenLanguage();
+        ImGui::SetNextItemWidth(220);
+        if (ImGui::BeginCombo("The language you speak", now.name)) {
+            for (int i = 0; i < int(std::size(talk::kLanguages)); ++i)
+                if (ImGui::Selectable(talk::kLanguages[i].name, &talk::kLanguages[i] == &now)) config::SetFloat("talk:language", float(i));
+            ImGui::EndCombo();
+        }
+        ImGui::SameLine();
+        ImGui::TextDisabled("(set it, and an accent isn't taken for another language; they answer in it too)");
+    }
     ImGui::TextWrapped("Hold B and speak, or press Enter and write. They answer, and do what you tell them: follow, stay, "
                        "keep the peace, defend, attack, open or close the sails. Only in your own world.");
     ImGui::Spacing();
@@ -310,10 +322,10 @@ void Draw(const state::Snapshot& s) {
             ImGui::TextDisabled("A smithy for a fraction of the materials it usually takes.");
             ImGui::Spacing();
             bool gentle = config::GetBool("gameplay:gentleSurvival", true);
-            if (ImGui::Checkbox("Hunger, vitamins, heat and cold don't hurt", &gentle)) config::SetBool("gameplay:gentleSurvival", gentle);
+            if (ImGui::Checkbox("Hunger, thirst, vitamins, heat and cold don't hurt", &gentle)) config::SetBool("gameplay:gentleSurvival", gentle);
             ImGui::TextDisabled("Hunger lowers your stamina's top, vitamins out of balance your health's top.\n"
                                 "Heatstroke lowers your stamina's top, freezing makes you take more damage; they still make you\n"
-                                "thirsty and hungry. Thirst still hurts.");
+                                "thirsty and hungry. Thirst lowers your health's top.");
             ImGui::Spacing();
             if (ImGui::Button("Test: pirate sloop")) pirates::SpawnTestShip();
             const std::string pirateStatus = pirates::TestStatus();

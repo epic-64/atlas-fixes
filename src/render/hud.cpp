@@ -10,6 +10,7 @@
 #include <functional>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include <imgui.h>
@@ -97,6 +98,20 @@ struct {
     std::array<Presence, 4> vitaminFlag;             // single-row layout: flagged vitamins
 } g;
 
+// One of our message rows, made from the game's messages (several, when merged).
+struct NoticeRow {
+    std::string text;            // the game's text, to spot it coming again
+    std::string title, detail;   // "Learned 3 skills", "Advanced Tools · Handyman · ..."
+    std::vector<std::string> skills;
+    const char* glyph = nullptr;
+    const void* icon = nullptr;  // the game's picture, if it gave one
+    Rgb accent{};
+    bool danger = false;
+    float age = 0;
+};
+std::vector<NoticeRow> g_notices;
+std::unordered_set<std::string> g_noticeSeen;  // the game's entries already taken in
+
 Layout g_layout = Layout::Classic;
 
 float Frac(const state::Player& p, int i) {
@@ -109,11 +124,23 @@ float Frac(const state::Player& p, int i) {
 // Drawing primitives
 
 
-void Bar(ImDrawList* dl, ImVec2 pos, ImVec2 size, const BarAnim& anim, Rgb color, float alpha) {
+// The part of a bar or row a condition takes away (survival): grey, striped, and out of reach.
+void Locked(ImDrawList* dl, ImVec2 a, ImVec2 b, float rounding, float alpha, float S) {
+    if (b.x - a.x < 1) return;
+    dl->AddRectFilled(a, b, Col({0.42f, 0.44f, 0.48f}, 0.55f * alpha), rounding);
+    dl->PushClipRect(a, b, true);
+    const float step = 5 * S, h = b.y - a.y;
+    for (float x = a.x - h; x < b.x; x += step)
+        dl->AddLine(ImVec2(x, b.y), ImVec2(x + h, a.y), Col({0.1f, 0.1f, 0.12f}, 0.45f * alpha), 1.5f * S);
+    dl->PopClipRect();
+}
+
+void Bar(ImDrawList* dl, ImVec2 pos, ImVec2 size, const BarAnim& anim, Rgb color, float alpha, float usable = 1, float S = 1) {
     float r = size.y / 2;
     ImVec2 end(pos.x + size.x, pos.y + size.y);
     dl->AddRectFilled(pos, end, Col({0, 0, 0}, 0.45f * alpha), r);
     dl->AddRectFilled(pos, end, Col(kWhite, 0.07f * alpha), r);
+    if (usable < 0.999f) Locked(dl, ImVec2(pos.x + size.x * std::max(usable, 0.0f), pos.y), end, r, alpha, S);
     auto fill = [&](float frac, ImU32 c) {
         if (frac <= 0.002f) return;
         float w = std::max(size.y, size.x * frac);  // never thinner than a round cap
@@ -220,7 +247,7 @@ const std::vector<ImVec2>& HeartShape() {
 // Health as a row of hearts, each worth an equal share of max health. Hearts fill left to
 // right (partial hearts are clipped), with the damage trail draining across them in white.
 void Hearts(ImDrawList* dl, float x, float cy, int count, float size, float spacing, const BarAnim& anim, float alpha,
-            float S) {
+            float S, float usable = 1) {
     const std::vector<ImVec2>& unit = HeartShape();
     std::vector<ImVec2> pts(unit.size());
     for (int i = 0; i < count; ++i) {
@@ -236,6 +263,12 @@ void Hearts(ImDrawList* dl, float x, float cy, int count, float size, float spac
             dl->AddConcavePolyFilled(pts.data(), int(pts.size()), col);
             dl->PopClipRect();
         };
+        // Hearts a condition takes away: grey, from where health tops out.
+        if (float locked = std::clamp(i + 1 - usable * count, 0.0f, 1.0f); locked > 0.01f) {
+            dl->PushClipRect(ImVec2(hx + size * (1 - locked), cy - size), ImVec2(hx + size + 1, cy + size), true);
+            dl->AddConcavePolyFilled(pts.data(), int(pts.size()), Col({0.42f, 0.44f, 0.48f}, 0.6f * alpha));
+            dl->PopClipRect();
+        }
         fill(anim.trail, Col(kWhite, 0.55f * alpha));
         fill(anim.shown, Col(kHealth, alpha));
     }
@@ -446,6 +479,199 @@ void DrawItemLog(ImDrawList* dl, const state::Player& p, float A, float S, ImVec
     }
 }
 
+// --- The game's messages: a quiet list under the hotbar; real danger as a banner ----------
+bool HasFold(const std::string& s, const char* needle) {
+    const size_t n = strlen(needle);
+    for (size_t i = 0; i + n <= s.size(); ++i) {
+        size_t k = 0;
+        while (k < n && std::tolower(static_cast<unsigned char>(s[i + k])) == needle[k]) ++k;
+        if (k == n) return true;
+    }
+    return false;
+}
+
+// "You're cold", "You are now Freezing" and so on: the status pills and rings already show them.
+bool IsCondition(const std::string& s) {
+    for (const char* w : {"you're cold", "you're hot", "you are cold", "you are hot", "freezing", "hungry",
+                          "thirsty", "starving", "dehydrat", "injured", "overheat", "encumbered", "too heavy", "hypotherm",
+                          "hypertherm", "vitamin", "you're wet", "you are wet"})
+        if (HasFold(s, w)) return true;
+    return false;
+}
+
+bool IsDanger(const std::string& s) {
+    for (const char* w : {"attack", "sinking", "sunk", "destroyed", "was killed", "were killed", "has died", "under fire",
+                          "raided", "taking damage", "boarded"})
+        if (HasFold(s, w)) return true;
+    return false;
+}
+
+std::string OneLine(std::string s) {
+    for (char& ch : s)
+        if (ch == '\n' || ch == '\r' || ch == '\t') ch = ' ';
+    while (!s.empty() && s.back() == ' ') s.pop_back();
+    return s;
+}
+
+// Cut to fit `maxW`, with an ellipsis.
+std::string Fit(ImFont* font, std::string s, float maxW) {
+    auto w = [&](const std::string& t) { return font->CalcTextSizeA(font->FontSize, FLT_MAX, 0, t.c_str()).x; };
+    if (w(s) <= maxW) return s;
+    while (!s.empty() && w(s + "\xE2\x80\xA6") > maxW) {
+        s.pop_back();
+        while (!s.empty() && (static_cast<unsigned char>(s.back()) & 0xC0) == 0x80) s.pop_back();  // whole UTF-8 characters
+    }
+    return s + "\xE2\x80\xA6";
+}
+
+void TakeNotices(const state::Player& p, float dt) {
+    for (NoticeRow& r : g_notices) r.age += dt;
+    std::unordered_set<std::string> present;
+    for (const state::HudNotice& n : p.notices) {
+        const std::string key = std::to_string(n.started) + "|" + n.text;
+        present.insert(key);
+        if (!g_noticeSeen.insert(key).second) continue;
+        const std::string text = OneLine(n.text);
+        if (text.empty() || IsCondition(text)) continue;
+
+        // The same message again while it's still up: keep the one row, and keep it up.
+        auto same = std::find_if(g_notices.begin(), g_notices.end(), [&](const NoticeRow& r) { return r.text == text; });
+        if (same != g_notices.end()) {
+            same->age = std::min(same->age, 0.3f);
+            continue;
+        }
+
+        // Skills learned in a row go on one line.
+        const char* kSkill = "Learned Skill:";
+        if (text.rfind(kSkill, 0) == 0) {
+            std::string name = OneLine(text.substr(strlen(kSkill)));
+            name.erase(0, name.find_first_not_of(' '));
+            auto open = std::find_if(g_notices.begin(), g_notices.end(), [](const NoticeRow& r) { return !r.skills.empty() && r.age < 5; });
+            if (open == g_notices.end()) {
+                NoticeRow r;
+                r.text = text;
+                r.glyph = icons::kSparkles;
+                r.icon = n.icon;
+                r.accent = kGold;
+                g_notices.push_back(std::move(r));
+                open = g_notices.end() - 1;
+            }
+            open->skills.push_back(name);
+            open->age = std::min(open->age, 0.3f);
+            if (open->skills.size() == 1) {
+                open->title = "Learned a skill";
+                open->detail = name;
+            } else {
+                open->title = "Learned " + std::to_string(open->skills.size()) + " skills";
+                open->detail.clear();
+                for (const std::string& k : open->skills) open->detail += (open->detail.empty() ? "" : " \xC2\xB7 ") + k;
+            }
+            continue;
+        }
+
+        NoticeRow r;
+        r.text = text;
+        r.icon = n.icon;
+        r.danger = IsDanger(text);
+        // "Title: detail" when the game writes it so; otherwise one line.
+        const size_t colon = text.find(": ");
+        if (colon != std::string::npos && colon < 32) {
+            r.title = text.substr(0, colon);
+            r.detail = text.substr(colon + 2);
+        } else {
+            r.title = text;
+        }
+        if (r.danger) {
+            r.glyph = icons::kShip;
+            r.accent = kDanger;
+        } else if (HasFold(text, "level")) {
+            r.glyph = icons::kTrendingUp;
+            r.accent = kXp;
+        } else if (HasFold(text, "crew") || HasFold(text, "hired") || HasFold(text, "joined")) {
+            r.glyph = icons::kUsers;
+            r.accent = kGood;
+        } else if (HasFold(text, "discover")) {
+            r.glyph = icons::kMapPin;
+            r.accent = kGold;
+        } else {
+            r.glyph = icons::kMessage;
+            r.accent = (n.color >> 24) ? Mix(FromArgb(n.color), kWhite, 0.35f) : kWhite;
+        }
+        g_notices.push_back(std::move(r));
+    }
+    // Forget the game's entries it has dropped, and our rows that have run their time.
+    for (auto it = g_noticeSeen.begin(); it != g_noticeSeen.end();) it = present.count(*it) ? std::next(it) : g_noticeSeen.erase(it);
+    constexpr float kShown = 7.0f;
+    std::erase_if(g_notices, [](const NoticeRow& r) { return r.age > kShown; });
+    while (g_notices.size() > 12) g_notices.erase(g_notices.begin());
+}
+
+void DrawNotices(ImDrawList* dl, const state::Player& p, float A, float S, ImVec2 screen, float dt) {
+    TakeNotices(p, dt);
+    if (g_notices.empty()) return;
+    const fonts::Set& f = HudFonts();
+    constexpr float kShown = 7.0f;
+    auto alpha = [&](const NoticeRow& r) {
+        return A * std::min(std::clamp(r.age / 0.2f, 0.0f, 1.0f), std::clamp((kShown - r.age) / 0.6f, 0.0f, 1.0f));
+    };
+    auto width = [](ImFont* font, const std::string& t) { return font->CalcTextSizeA(font->FontSize, FLT_MAX, 0, t.c_str()).x; };
+
+    // The list: newest on top, under the hotbar, at most five.
+    const float rowH = 34 * S, icon = 20 * S, padX = 11 * S, gap = 6 * S, maxW = std::max(320 * S, screen.x * 0.42f);
+    float y = std::round(92 * S);
+    int shown = 0;
+    for (auto it = g_notices.rbegin(); it != g_notices.rend() && shown < 5; ++it) {
+        const NoticeRow& r = *it;
+        if (r.danger) continue;
+        const float NA = alpha(r) * (1.0f - 0.12f * float(shown));  // older ones a little dimmer
+        if (NA < 0.01f) continue;
+        ++shown;
+        const float in = std::clamp(r.age / 0.2f, 0.0f, 1.0f);
+        const std::string title = Fit(f.text, r.title + (r.detail.empty() ? "" : ":"), maxW * 0.6f);
+        const float titleW = width(f.text, title);
+        const float room = maxW - (padX + icon + 9 * S + titleW + 8 * S + padX);
+        const std::string detail = r.detail.empty() ? std::string() : Fit(f.label, r.detail, std::max(room, 40 * S));
+        const float w = padX + icon + 9 * S + titleW + (detail.empty() ? 0 : 8 * S + width(f.label, detail)) + padX;
+        const float slide = (1 - in) * -16 * S;
+        const ImVec2 a(std::round(28 * S + slide), y), b(a.x + w, y + rowH);
+        dl->AddRectFilled(a, b, Col(kPanel, 0.62f * NA), rowH / 2);
+        float x = a.x + padX, cy = (a.y + b.y) / 2;
+        if (r.icon)
+            GameIcon(dl, r.icon, r.title, ImVec2(x - 2 * S, cy - icon / 2 - 2 * S), ImVec2(x + icon + 2 * S, cy + icon / 2 + 2 * S),
+                     Col(kWhite, NA), NA);
+        else
+            Icon(dl, r.glyph, ImVec2(x + icon / 2, cy), icon, Col(r.accent, NA));
+        x += icon + 9 * S;
+        ShadowText(dl, f.text, ImVec2(x, CentredTextY(f.text, cy)), Col(kWhite, 0.95f * NA), NA, title.c_str());
+        x += titleW + 8 * S;
+        if (!detail.empty()) ShadowText(dl, f.label, ImVec2(x, CentredTextY(f.label, cy)), Col(kWhite, 0.62f * NA), NA, detail.c_str());
+        y += (rowH + gap) * in;  // rows ease in
+    }
+
+    // Danger: the newest one as a banner above the crosshair.
+    for (auto it = g_notices.rbegin(); it != g_notices.rend(); ++it) {
+        const NoticeRow& r = *it;
+        if (!r.danger) continue;
+        const float NA = alpha(r);
+        if (NA < 0.01f) break;
+        const std::string title = Fit(f.text, r.title, screen.x * 0.5f), detail = Fit(f.label, r.detail, screen.x * 0.5f);
+        const float h = (detail.empty() ? 44 : 56) * S, glyph = 26 * S;
+        const float w = 20 * S + glyph + 12 * S + std::max(width(f.text, title), width(f.label, detail)) + 26 * S;
+        const ImVec2 a(std::round(screen.x / 2 - w / 2), std::round(screen.y * 0.26f)), b(a.x + w, a.y + h);
+        dl->AddRectFilled(a, b, Col(Mix(kPanel, kDanger, 0.25f), 0.80f * NA), h / 2);
+        dl->AddRect(a, b, Col(kDanger, (0.55f + 0.35f * Pulse(4)) * NA), h / 2, 0, 1.5f * S);
+        Icon(dl, r.glyph, ImVec2(a.x + 20 * S + glyph / 2, (a.y + b.y) / 2), glyph, Col(kDanger, NA));
+        const float x = a.x + 20 * S + glyph + 12 * S;
+        if (detail.empty()) {
+            ShadowText(dl, f.text, ImVec2(x, CentredTextY(f.text, (a.y + b.y) / 2)), Col(kWhite, NA), NA, title.c_str());
+        } else {
+            ShadowText(dl, f.text, ImVec2(x, CentredTextY(f.text, a.y + h * 0.36f)), Col(kWhite, NA), NA, title.c_str());
+            ShadowText(dl, f.label, ImVec2(x, CentredTextY(f.label, a.y + h * 0.68f)), Col(kWhite, 0.7f * NA), NA, detail.c_str());
+        }
+        break;
+    }
+}
+
 // --- Single-row layout: everything about you in one capsule along the bottom centre -----
 //
 //   B ━ | (🍗) (💧) |  ♥♥♥♥♥♥♥♡♡♡  ━━━━  | ❄ 💧64% ⚔      (hearts at the screen centre)
@@ -467,19 +693,20 @@ void DrawSingleRow(ImDrawList* dl, const state::Player& p, float A, float S, ImV
     // Group 0: vitals.
     // Health as a row of hearts, stamina as a bare bar. Low health pulses the hearts.
     float health = Frac(p, Health), stamina = Frac(p, Stamina);
+    const float usableH = p.usable[0], usableS = p.usable[1];
     {
         const int count = 10;
         const float hs = 15 * S, hg = 3 * S;
         float pulse = health < 0.3f ? 0.6f + 0.4f * Pulse(health < 0.15f ? 9.0f : 5.0f) : 1.0f;
         items.push_back({0, count * hs + (count - 1) * hg, std::max(g.healthFade.alpha, 0.0f), [=](float x, float cy, float a) {
-                             Hearts(dl, x, cy, count, hs, hg, g.health, a * pulse, S);
+                             Hearts(dl, x, cy, count, hs, hg, g.health, a * pulse, S, usableH);
                          }});
     }
     {
         const float bw = 100 * S, bh = 8 * S;  // same height as health
         Rgb c = stamina < 0.2f ? Mix(kStamina, kDanger, Pulse(6)) : kStamina;
         items.push_back({0, bw, std::max(g.staminaFade.alpha, 0.0f), [=](float x, float cy, float a) {
-                             Bar(dl, ImVec2(x, cy - bh / 2), ImVec2(bw, bh), g.stamina, c, a);
+                             Bar(dl, ImVec2(x, cy - bh / 2), ImVec2(bw, bh), g.stamina, c, a, usableS, S);
                          }});
     }
 
@@ -700,8 +927,9 @@ void Draw(const state::Snapshot& s) {
     float health = Frac(p, Health), stamina = Frac(p, Stamina);
     g.health.Update(health, dt);
     g.stamina.Update(stamina, dt);
-    g.healthFade.Update(health, health >= 0.999f, dt);
-    g.staminaFade.Update(stamina, stamina >= 0.999f, dt);
+    // Full is as full as conditions allow; while they lock a part, the bar stays to show it.
+    g.healthFade.Update(health, health >= 0.999f && p.usable[0] >= 0.999f, dt);
+    g.staminaFade.Update(stamina, stamina >= 0.999f && p.usable[1] >= 0.999f, dt);
     // Need rings appear only when there's something to do about them.
     using SS = state::StatusState;
     g.food.Update(Frac(p, Food) < 0.5f || p.In(SS::Starvation), dt);
@@ -747,6 +975,7 @@ void Draw(const state::Snapshot& s) {
         DrawHotbar(dl, p, A, S, dt);
         DrawBuffs(dl, p, A, S, screen, dt);
         DrawItemLog(dl, p, A, S, screen, dt);
+        DrawNotices(dl, p, A, S, screen, dt);
         return;
     }
 
@@ -803,7 +1032,7 @@ void Draw(const state::Snapshot& s) {
         float h = 8 * S;
         Rgb c = stamina < 0.2f ? Mix(kStamina, kDanger, Pulse(6)) : kStamina;
         Icon(dl, icons::kZap, ImVec2(iconX, y - h / 2), barIcon, Col(Mix(c, kWhite, 0.3f), stA));
-        Bar(dl, ImVec2(barX, y - h), ImVec2(barW, h), g.stamina, c, stA);
+        Bar(dl, ImVec2(barX, y - h), ImVec2(barW, h), g.stamina, c, stA, p.usable[1], S);
     }
     y -= 8 * S + 16 * S;
 
@@ -814,7 +1043,7 @@ void Draw(const state::Snapshot& s) {
         float iconA = A;
         if (health < 0.3f) iconA *= 0.6f + 0.4f * Pulse(health < 0.15f ? 9.0f : 5.0f);
         Icon(dl, icons::kHeart, ImVec2(iconX, y - h / 2), barIcon, Col(Mix(c, kWhite, 0.25f), iconA));
-        Bar(dl, ImVec2(barX, y - h), ImVec2(barW, h), g.health, c, A);
+        Bar(dl, ImVec2(barX, y - h), ImVec2(barW, h), g.health, c, A, p.usable[0], S);
 
         char text[32];
         snprintf(text, sizeof(text), "%.0f", std::ceil(p.current[Health]));
@@ -857,6 +1086,7 @@ void Draw(const state::Snapshot& s) {
     DrawHotbar(dl, p, A, S, dt);
     DrawBuffs(dl, p, A, S, screen, dt);
     DrawItemLog(dl, p, A, S, screen, dt);
+    DrawNotices(dl, p, A, S, screen, dt);
 
     // --- Status pills, centred above the health bar --------------------------------------
     // Severe temperature states replace the mild ones, so at most one pill per side shows.

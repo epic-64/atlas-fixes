@@ -50,6 +50,9 @@ enum class Op {
     StationTakeAll,     // take all its products
     StationCraft,       // make its recipe `item`, `slot` times, putting in what's missing first
     StationClearQueue,  // cancel everything in its craft queue
+    // On a creature's page:
+    CreatureOrder,    // give it order `slot` (EDinoTamedOrder: 0..3 how to fight, 5 follow me, 6 stay)
+    CreatureLevelUp,  // spend one of its points on stat `slot`
 };
 
 struct Action {

@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <mutex>
+#include <unordered_set>
 
 #include "core/log.h"
 #include "core/pdb.h"
@@ -38,6 +39,7 @@ struct {
     // Item log (AShooterHUD::ItemHUDNotifications, TArray<FHUDNotification>)
     int32_t itemNotices = -1, noticeSize = 0, noticeString = -1, noticeTexture = -1, noticeRemaining = -1,
             noticeColor = -1, noticeStarted = -1, noticeItemName = -1, noticeQuantity = -1, noticeType = -1;
+    int32_t hudNotices = -1, singletonNotices = -1;  // AShooterHUD::HUDNotifications, SingletonHUDNotifications
 } off;
 
 // bool UPrimalCharacterStatusComponent::IsInStatusState(EPrimalCharacterStatusState::Type) const.
@@ -226,6 +228,35 @@ void ReadItemLog(Player& p) {
     }
 }
 
+// The game's own messages: both lists DrawHUDNotifications draws.
+void ReadNotices(Player& p) {
+    void* hud = nullptr;
+    if (off.hudNotices < 0 || off.noticeSize <= 0 || !SafeRead(ue::LocalPlayerController(), off.myHud, hud)) return;
+    for (int32_t list : {off.hudNotices, off.singletonNotices}) {
+        ue::TArray<uint8_t> notices{};
+        if (list < 0 || !SafeRead(hud, list, notices)) continue;
+        const int n = std::clamp(notices.num, 0, 32);
+        for (int i = 0; i < n; ++i) {
+            const uint8_t* e = notices.data + size_t(i) * off.noticeSize;
+            HudNotice it;
+            if (!SafeRead(e, off.noticeRemaining, it.remaining)) continue;
+            it.text = ue::ReadFString(e, off.noticeString, 300);
+            if (it.text.empty()) continue;
+            SafeRead(e, off.noticeTexture, it.icon);
+            SafeRead(e, off.noticeStarted, it.started);
+            uint8_t bgra[4] = {};
+            if (SafeRead(e, off.noticeColor, bgra))
+                it.color = (uint32_t(bgra[3]) << 24) | (uint32_t(bgra[2]) << 16) | (uint32_t(bgra[1]) << 8) | bgra[0];
+            static std::unordered_set<std::string> seen;  // each kind of message once, to learn them
+            if (seen.size() < 200 && seen.insert(it.text).second)
+                log::Info("notice{}: \"{}\" ({:.0f} s, icon {})", list == off.singletonNotices ? " (single)" : "", it.text,
+                          it.remaining, it.icon ? "yes" : "no");
+            p.notices.push_back(std::move(it));
+        }
+    }
+    std::stable_sort(p.notices.begin(), p.notices.end(), [](const HudNotice& a, const HudNotice& b) { return a.started < b.started; });
+}
+
 void ReadPlayer(Player& p) {
     void* pawn = ue::LocalPawn();
     if (!pawn) return;
@@ -236,13 +267,14 @@ void ReadPlayer(Player& p) {
     if (!SafeRead(pawn, off.statusComponent, status)) return;
     if (!SafeRead(status, off.current, p.current)) return;
     if (!SafeRead(status, off.max, p.max)) return;
-    p.max[0] *= survival::MaxShare(0);  // lowered by vitamins out of balance
-    p.max[1] *= survival::MaxShare(1);  // lowered by hunger
+    p.usable = {survival::MaxShare(0), survival::MaxShare(1)};  // conditions lock the rest
+    for (const survival::Effect& e : survival::Effects()) p.effects.push_back({int(e.kind), e.name, e.what});
     if (fnIsInStatusState) p.states = ReadStatusStates(status);
     ReadLevel(pawn, status, p);
     ReadHotbar(pawn, p);
     ReadBuffs(pawn, p);
     ReadItemLog(p);
+    ReadNotices(p);
     if (ue::IsA(pawn, "ShooterCharacter")) {
         SafeRead(pawn, off.wetness, p.wetness);
         // bIsIndoors is bit 1 of a 32-bit bitfield word; DbgHelp doesn't report bit
@@ -300,6 +332,8 @@ bool Init() {
 
     off.itemNotices = pdb::Offset("AShooterHUD", "ItemHUDNotifications");
     off.noticeSize = int32_t(pdb::SizeOf("FHUDNotification"));
+    off.hudNotices = pdb::Offset("AShooterHUD", "HUDNotifications");
+    off.singletonNotices = pdb::Offset("AShooterHUD", "SingletonHUDNotifications");
     off.noticeString = pdb::Offset("FHUDNotification", "NotificationString");
     off.noticeTexture = pdb::Offset("FHUDNotification", "NotificationTexture");
     off.noticeRemaining = pdb::Offset("FHUDNotification", "RemainingDisplayTime");

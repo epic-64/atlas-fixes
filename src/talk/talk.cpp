@@ -392,7 +392,12 @@ bool Converse(const std::string& said, const Scene& scene, std::vector<Spoken>& 
         Json answer;
         std::string error;
         Usage usage;
-        const bool ok = AskClaude(g_at, kSystem, Tools(), g_messages, answer, error, usage);
+        std::string system = kSystem;
+        if (const Language& spoken = SpokenLanguage(); *spoken.code)
+            system += std::format("\n\nThe captain speaks {0}. Always answer in {0}, even when what you heard looks like another language: "
+                                  "that's the captain's accent, or a word misheard.",
+                                  spoken.name);
+        const bool ok = AskClaude(g_at, system, Tools(), g_messages, answer, error, usage);
         AddUsage(usage);
         const std::string stop = ok ? answer.value("stop_reason", "") : "";
         if (stop == "refusal") error = "Claude: won't answer that";

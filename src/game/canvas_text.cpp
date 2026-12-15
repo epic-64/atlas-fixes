@@ -77,6 +77,7 @@ struct Caller {
     bool mainHud = false;  // AShooterHUD::DrawUIHUD
     bool infoHint = false;  // AShooterHUD::ShowInfoItems ("Equip Fists or Torch and Use to harvest ...")
     bool itemLog = false;   // AShooterHUD::DrawItemHUDNOtifications ("ADDED: 1x Stone"); our HUD has its own
+    bool notices = false;   // AShooterHUD::DrawHUDNotifications ("Learned Skill: ..."); our HUD has its own
     bool structure = false;  // APrimalStructure*::DrawHUD: name, slots, health, quick pickup timer, ...
 };
 std::unordered_map<uintptr_t, Caller> g_callers;  // by return address
@@ -234,6 +235,8 @@ private:
 };
 
 bool TrimLevels() { return config::GetBool("text:hideLevels", true); }
+// Our HUD draws the game's messages (render/hud.cpp), so the game doesn't.
+bool OwnNotices() { return config::GetBool("hud:ownNotices", true); }
 
 // First return address on the stack that isn't canvas plumbing: the game code that asked
 // for this text. Cached per return address (SymFromAddr is slow).
@@ -256,6 +259,7 @@ const Caller* FindCaller(void* const* frames, USHORT count, uintptr_t& site) {
             c.mainHud = n == "AShooterHUD::DrawUIHUD";
             c.infoHint = n == "AShooterHUD::ShowInfoItems";
             c.itemLog = n == "AShooterHUD::DrawItemHUDNOtifications";
+            c.notices = n == "AShooterHUD::DrawHUDNotifications";
             c.structure = n.starts_with("APrimalStructure") && n.ends_with("::DrawHUD");
             it = g_callers.emplace(ret, std::move(c)).first;
         }
@@ -320,7 +324,7 @@ void Classify(Line& l) {
     bool wages = c && c->name == "AHumanDinoCharacter::DrawHUD" && creature_tag::Showing();
     bool wetness = StartsWithFold(l.text, "Wetness");
     if (wetness) g_wetness = {l.x, l.y, g_stats.frames, true};
-    if (wetness || IsWetnessValue(l) || (c && c->itemLog) || structureInfo || corpseName ||
+    if (wetness || IsWetnessValue(l) || (c && c->itemLog) || (c && c->notices && OwnNotices()) || structureInfo || corpseName ||
         ContainsFold(l.text, "Company ID") || wages)
         l.kind = Kind::Suppressed;
     else if (c && c->actorDrawHud) {
@@ -561,6 +565,7 @@ void __fastcall TileDrawDetour(void* item, void* canvas) {
         // Also structures' own icons (the crosshair next to "[LeftAlt]").
         bool byDefault = fn == "UPrimalCharacterStatusComponent::DrawLocalPlayerHUD" ||
                          fn == "AShooterHUD::DrawItemHUDNOtifications" ||
+                         (c->notices && OwnNotices()) ||
                          (c->structure && config::GetBool("text:hideStructureInfo", true));
         it = g_siteHidden.emplace(site, config::GetBool("hideimage:" + im.caller, byDefault)).first;
     }

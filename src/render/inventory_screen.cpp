@@ -17,6 +17,7 @@
 #include "game/state.h"
 #include "render/fonts.h"
 #include "render/icons.h"
+#include "render/screen_kit.h"
 #include "render/ui_kit.h"
 
 namespace af::inventory_screen {
@@ -109,6 +110,9 @@ struct {
     const void* storageKey = nullptr;
     char storageSearch[64] = "";
     Sort storageSort = Sort::Type;
+    // Creature page
+    const void* creatureKey = nullptr;
+    bool creatureItems = false;  // the Items tab instead of the page about them
     int amount = 1;  // in the popup that asks how many
     char search[64] = "";
     Filter filter = Filter::All;
@@ -502,6 +506,9 @@ void Details(const InventoryItem* it, ImVec2 a, ImVec2 b, float A, float S) {
     ImGui::PopID();
 }
 
+void TextAt(ImDrawList* dl, ImFont* font, float x, float y, ImU32 color, const std::string& text);
+std::string Fit(ImFont* font, std::string text, float maxW);
+
 // --- Character page ----------------------------------------------------------------------
 
 struct StatInfo {
@@ -649,7 +656,7 @@ void DrawCharacter(const state::Snapshot& s, ImVec2 a, ImVec2 b, float A, float 
         SectionLabel(dl, ImVec2(b.x - 230 * S, ry), "Points", A);
         SectionLabel(dl, ImVec2(b.x - 150 * S, ry), "Next point", A);
         ry += f.label->FontSize + 10 * S;
-        const float rowH = std::min(60 * S, (b.y - ry) / float(std::size(kLevelStats)));
+        const float rowH = 60 * S;
         bool canSpend = p.levelUpsAvailable > 0;
         int row = 0;
         for (const StatInfo& st : kLevelStats) {
@@ -679,6 +686,8 @@ void DrawCharacter(const state::Snapshot& s, ImVec2 a, ImVec2 b, float A, float 
                 dl->AddRectFilled(ImVec2(bx, by), ImVec2(bx + bw, by + bh), Col({0, 0, 0}, 0.5f * A), bh / 2);
                 if (frac > 0.003f)
                     dl->AddRectFilled(ImVec2(bx, by), ImVec2(bx + std::max(bh, bw * frac), by + bh), Col(st.color, 0.85f * A), bh / 2);
+                if (st.index <= 1 && p.usable[st.index] < 0.999f)  // what a condition locks away (survival)
+                    dl->AddRectFilled(ImVec2(bx + bw * p.usable[st.index], by), ImVec2(bx + bw, by + bh), Col({0.42f, 0.44f, 0.48f}, 0.6f * A), bh / 2);
             }
 
             // Points spent, the next point's gain, and the button.
@@ -702,6 +711,54 @@ void DrawCharacter(const state::Snapshot& s, ImVec2 a, ImVec2 b, float A, float 
                 g.levelFlash[st.index] = 1;
             }
             ImGui::PopID();
+        }
+        // Effects: what conditions do to you (in amber), then every buff and debuff the game has
+        // on you, in two columns under the stats.
+        float ey = ry + row * rowH + 18 * S;
+        SectionLabel(dl, ImVec2(sx, ey), "Effects", A);
+        ey += f.label->FontSize + 10 * S;
+        const float colGapE = 30 * S, colW = std::floor((sw - colGapE) / 2);
+        const float iconSz = f.text->FontSize * 1.3f, textW = colW - iconSz - 12 * S;
+        const float rowE = f.text->FontSize + f.label->FontSize + 14 * S;
+        const int perCol = std::max(1, int((b.y - ey) / rowE));
+        const size_t total = p.effects.size() + p.buffs.size();
+        size_t shown = 0;
+        auto place = [&](ImVec2& at) {
+            if (int(shown) >= 2 * perCol || (shown + 1 < total && int(shown) == 2 * perCol - 1)) return false;
+            at = ImVec2(sx + (int(shown) / perCol) * (colW + colGapE), ey + (int(shown) % perCol) * rowE);
+            return true;
+        };
+        constexpr const char* kEffectGlyphs[] = {icons::kDrumstick, icons::kCarrot, icons::kThermoHot, icons::kThermoCold, icons::kDroplet};
+        for (const state::Player::Effect& e : p.effects) {
+            ImVec2 at;
+            if (!place(at)) break;
+            const float cy = at.y + rowE / 2, tx = at.x + iconSz + 12 * S;
+            Icon(dl, kEffectGlyphs[std::clamp(e.kind, 0, 4)], ImVec2(at.x + iconSz / 2, cy), iconSz * 0.85f, Col(kWarn, A));
+            TextAt(dl, f.text, tx, at.y + 2 * S, Col(kWarn, A), Fit(f.text, e.name, textW));
+            TextAt(dl, f.label, tx, at.y + 4 * S + f.text->FontSize, Col(kWhite, 0.62f * A), Fit(f.label, e.what, textW));
+            ++shown;
+        }
+        for (const state::Buff& buff : p.buffs) {
+            ImVec2 at;
+            if (!place(at)) break;
+            const float cy = at.y + rowE / 2, tx = at.x + iconSz + 12 * S;
+            GameIcon(dl, buff.icon, buff.name, ImVec2(at.x, cy - iconSz / 2), ImVec2(at.x + iconSz, cy + iconSz / 2), Col(kWhite, A), A);
+            std::string name = buff.stacks > 1 ? buff.name + " \xC3\x97" + std::to_string(buff.stacks) : buff.name;
+            TextAt(dl, f.text, tx, at.y + 2 * S, Col(kWhite, 0.92f * A), Fit(f.text, name, textW));
+            char left[48] = "";
+            if (buff.remaining >= 0) {
+                const int secs = int(buff.remaining + 0.5f);
+                if (secs >= 3600) snprintf(left, sizeof left, "%d h %d min left", secs / 3600, secs / 60 % 60);
+                else if (secs >= 60) snprintf(left, sizeof left, "%d min %d s left", secs / 60, secs % 60);
+                else snprintf(left, sizeof left, "%d s left", secs);
+            }
+            TextAt(dl, f.label, tx, at.y + 4 * S + f.text->FontSize, Col(kWhite, 0.5f * A), *left ? left : "While it lasts");
+            ++shown;
+        }
+        if (total == 0) TextAt(dl, f.label, sx, ey, Col(kWhite, 0.5f * A), "None");
+        else if (shown < total) {
+            ImVec2 at(sx + colW + colGapE, ey + (perCol - 1) * rowE);
+            TextAt(dl, f.label, at.x, at.y + rowE / 2 - f.label->FontSize / 2, Col(kWhite, 0.5f * A), "and " + std::to_string(total - shown) + " more");
         }
     }
 }
@@ -2293,6 +2350,177 @@ void DrawShip(const state::Ship& ship, ImVec2 a, ImVec2 b, float A, float S) {
     }
 }
 
+// --- A tame's or crew member's page --------------------------------------------------------
+
+const StatInfo* InfoFor(int stat) {
+    for (const StatInfo& st : kLevelStats)
+        if (st.index == stat) return &st;
+    return nullptr;
+}
+
+// Label and value on a line, a bar under. Returns the height used.
+float CreatureMeter(ImDrawList* dl, float x, float y, float w, const char* glyph, const char* label, float now, float max, Rgb c, float A, float S) {
+    const fonts::Set& f = ScreenFonts();
+    const float cy = y + f.text->FontSize / 2;
+    Icon(dl, glyph, ImVec2(x + f.text->FontSize / 2, cy), f.text->FontSize, Col(c, A));
+    TextAt(dl, f.text, x + f.text->FontSize + 10 * S, y, Col(kWhite, 0.9f * A), label);
+    char value[48];
+    snprintf(value, sizeof value, "%.0f / %.0f", now, max);
+    TextAt(dl, f.text, x + w - TextW(f.text, value), y, Col(kWhite, 0.9f * A), value);
+    ShipBar(dl, x, y + f.text->FontSize + 8 * S, w, max > 0 ? now / max : 0, c, A, S);
+    return f.text->FontSize + 8 * S + 7 * S;
+}
+
+// The title row: name, what they are and do, the two tabs; level and experience on the right.
+void CreatureHeader(const state::Creature& c, float x0, float right, float y, float headH, float A, float S) {
+    const fonts::Set& f = ScreenFonts();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const float cy = y + headH / 2;
+    const std::string name = Fit(f.title, c.name, (right - x0) * 0.4f);
+    TextAt(dl, f.title, x0, cy - f.title->FontSize * 0.62f, Col(kWhite, A), name);
+    const std::string about = c.kind + " \xC2\xB7 " + c.doing;
+    TextAt(dl, f.label, x0, cy + f.title->FontSize * 0.42f, Col(kWhite, 0.6f * A), about);
+    const float chipH = std::round(f.text->FontSize + 11 * S);
+    ImGui::SetCursorScreenPos(ImVec2(x0 + std::max(TextW(f.title, name), TextW(f.label, about)) + 32 * S, std::round(cy - chipH / 2)));
+    if (Chip("About", !g.creatureItems, S, f.text)) g.creatureItems = false;
+    if (c.points > 0) {  // a gold dot while there are points to spend
+        ImVec2 tr(ImGui::GetItemRectMax().x - 3 * S, ImGui::GetItemRectMin().y + 3 * S);
+        dl->AddCircleFilled(tr, 4.5f * S, Col(kGold, (0.7f + 0.3f * Pulse(3)) * A), 16);
+    }
+    ImGui::SameLine(0, 8 * S);
+    if (Chip("Items", g.creatureItems, S, f.text)) g.creatureItems = true;
+
+    // Level and experience
+    const float bw = 260 * S, bx = right - bw;
+    char level[32], xp[48];
+    snprintf(level, sizeof level, "Level %d", c.level);
+    TextAt(dl, f.heading, bx, cy - 6 * S - f.heading->FontSize, Col(kWhite, A), level);
+    if (c.xpNext > 0) snprintf(xp, sizeof xp, "%.0f / %.0f XP", c.xp, c.xpNext);
+    else snprintf(xp, sizeof xp, "%.0f XP", c.xp);
+    TextAt(dl, f.label, right - TextW(f.label, xp), cy - 6 * S - f.label->FontSize, Col(kWhite, 0.6f * A), xp);
+    ShipBar(dl, bx, cy + 2 * S, bw, c.xpNext > 0 ? c.xp / c.xpNext : 1, kXp, A, S);
+    if (c.points > 0) {
+        char pts[48];
+        snprintf(pts, sizeof pts, c.points == 1 ? "1 point to spend" : "%d points to spend", c.points);
+        const float pw = f.label->FontSize + 8 * S + TextW(f.label, pts), px = bx - 28 * S - pw;
+        Icon(dl, icons::kStar, ImVec2(px + f.label->FontSize / 2, cy), f.label->FontSize, Col(kGold, A));
+        TextAt(dl, f.label, px + f.label->FontSize + 8 * S, cy - f.label->FontSize / 2, Col(kGold, A), pts);
+    }
+}
+
+// A choice row: a radio dot, the choice and what it means; true when clicked.
+bool Choice(const char* id, float x, float y, float w, bool on, const char* name, const char* about, float A, float S, float& h) {
+    const fonts::Set& f = ScreenFonts();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    h = f.text->FontSize + f.label->FontSize + 22 * S;
+    ImGui::SetCursorScreenPos(ImVec2(x, y));
+    const bool clicked = ImGui::InvisibleButton(id, ImVec2(w, h));
+    const bool hovered = ImGui::IsItemHovered();
+    dl->AddRectFilled(ImVec2(x, y), ImVec2(x + w, y + h), on ? Col(kXp, 0.14f * A) : Col(kWhite, (hovered ? 0.08f : 0.04f) * A), 10 * S);
+    if (on) dl->AddRect(ImVec2(x, y), ImVec2(x + w, y + h), Col(kXp, 0.6f * A), 10 * S, 0, 1.2f * S);
+    const ImVec2 dot(x + 22 * S, y + h / 2);
+    dl->AddCircle(dot, 8 * S, Col(on ? kXp : kWhite, (on ? 1 : 0.4f) * A), 24, 1.6f * S);
+    if (on) dl->AddCircleFilled(dot, 4.5f * S, Col(kXp, A), 24);
+    TextAt(dl, f.text, x + 44 * S, y + 9 * S, Col(kWhite, (on ? 1 : 0.88f) * A), name);
+    TextAt(dl, f.label, x + 44 * S, y + h - 9 * S - f.label->FontSize, Col(kWhite, 0.55f * A), about);
+    return clicked;
+}
+
+void DrawCreature(const state::Creature& c, ImVec2 a, ImVec2 b, float A, float S) {
+    const fonts::Set& f = ScreenFonts();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const float gap = 40 * S, colW = std::floor((b.x - a.x - 2 * gap) / 3);
+    using inventory::Op;
+
+    // 1: how they are, and their levels
+    float x = a.x, y = a.y;
+    SectionLabel(dl, ImVec2(x, y), "Condition", A);
+    y += f.label->FontSize + 12 * S;
+    y += CreatureMeter(dl, x, y, colW, icons::kHeart, "Health", c.health, c.healthMax, kHealth, A, S) + 14 * S;
+    y += CreatureMeter(dl, x, y, colW, icons::kDrumstick, "Food", c.food, c.foodMax, kFood, A, S) + 14 * S;
+    y += CreatureMeter(dl, x, y, colW, icons::kWeight, "Carries", c.weight, c.weightMax, kWeight, A, S) + 28 * S;
+    SectionLabel(dl, ImVec2(x, y), "Levels", A);
+    y += f.label->FontSize + 10 * S;
+    for (const state::CreatureStat& st : c.stats) {
+        const StatInfo* info = InfoFor(st.stat);
+        const float rh = 46 * S, cy = y + rh / 2;
+        dl->AddRectFilled(ImVec2(x, y), ImVec2(x + colW, y + rh), Col(kWhite, 0.04f * A), 8 * S);
+        if (info) Icon(dl, info->glyph, ImVec2(x + 22 * S, cy), f.text->FontSize, Col(info->color, A));
+        TextAt(dl, f.text, x + 44 * S, cy - f.text->FontSize / 2, Col(kWhite, 0.9f * A), state::kStatusNames[st.stat]);
+        const float r = 13 * S, pcx = x + colW - 12 * S - r;
+        char value[32], gain[32];
+        if (st.percent) snprintf(value, sizeof value, "%.0f%%", st.value * 100), snprintf(gain, sizeof gain, "+%.1f%%", st.gain * 100);
+        else snprintf(value, sizeof value, "%.0f", st.value), snprintf(gain, sizeof gain, st.gain < 10 ? "+%.1f" : "+%.0f", st.gain);
+        const float gx = pcx - r - 10 * S - TextW(f.label, gain);
+        TextAt(dl, f.label, gx, cy - f.label->FontSize / 2, Col(kGood, (c.points > 0 ? 1 : 0.6f) * A), gain);
+        TextAt(dl, f.text, gx - 12 * S - TextW(f.text, value), cy - f.text->FontSize / 2, Col(kWhite, A), value);
+        ImGui::PushID(st.stat);
+        if (PlusButton("plus", ImVec2(pcx, cy), r, st.canLevel, A, S)) inventory::Request({Op::CreatureLevelUp, {}, st.stat});
+        ImGui::PopID();
+        y += rh + 6 * S;
+    }
+
+    // 2: orders, and wages
+    x = a.x + colW + gap, y = a.y;
+    SectionLabel(dl, ImVec2(x, y), "Orders", A);
+    y += f.label->FontSize + 10 * S;
+    ImGui::SetCursorScreenPos(ImVec2(x, y));
+    if (Chip("Follow me", c.followingYou, S, f.text) && !c.followingYou) inventory::Request({Op::CreatureOrder, {}, 5});
+    ImGui::SameLine(0, 8 * S);
+    if (Chip("Stay here", !c.followingYou, S, f.text) && c.followingYou) inventory::Request({Op::CreatureOrder, {}, 6});
+    y += std::round(f.text->FontSize + 11 * S) + 20 * S;
+    SectionLabel(dl, ImVec2(x, y), "In a fight", A);
+    y += f.label->FontSize + 10 * S;
+    struct Stance {
+        int level;
+        const char *name, *about;
+    };
+    const Stance stances[] = {{0, "Peaceful", "Never fights, not even back"},
+                              {1, "Defends", "Fights back when attacked"},
+                              {3, "Your target", "Fights what you fight"},
+                              {2, "Attacks all", "Attacks any enemy in sight"}};
+    for (const Stance& st : stances) {
+        float h = 0;
+        ImGui::PushID(st.level);
+        if (Choice("stance", x, y, colW, c.stance == st.level, st.name, st.about, A, S, h) && c.stance != st.level)
+            inventory::Request({Op::CreatureOrder, {}, st.level});  // SetAggression...: the same numbers
+        ImGui::PopID();
+        y += h + 6 * S;
+    }
+    if (c.wages) {
+        y += 20 * S;
+        const float h = f.text->FontSize + f.label->FontSize + 30 * S;
+        dl->AddRectFilled(ImVec2(x, y), ImVec2(x + colW, y + h), Col(c.unpaid ? kWarn : kWhite, (c.unpaid ? 0.12f : 0.045f) * A), 10 * S);
+        dl->AddCircleFilled(ImVec2(x + 24 * S, y + 12 * S + f.text->FontSize / 2), 9 * S, Col(kGold, A), 24);
+        char wage[64];
+        snprintf(wage, sizeof wage, c.wageCoins == 1 ? "Wages: 1 gold coin a day" : "Wages: %d gold coins a day", c.wageCoins);
+        TextAt(dl, f.text, x + 42 * S, y + 12 * S, Col(kWhite, 0.95f * A), wage);
+        TextAt(dl, f.label, x + 42 * S, y + h - 12 * S - f.label->FontSize, c.unpaid ? Col(kWarn, A) : Col(kWhite, 0.6f * A),
+               c.unpaid ? "Unpaid: put gold coins in their pockets (Items)" : "Paid from gold in their pockets or nearby");
+    }
+
+    // 3: worn and held
+    x = a.x + 2 * (colW + gap), y = a.y;
+    SectionLabel(dl, ImVec2(x, y), c.crew ? "Worn and held" : "Saddle and gear", A);
+    y += f.label->FontSize + 12 * S;
+    const float cell = 60 * S;
+    if (c.equipped.empty()) {
+        TextAt(dl, f.text, x, y, Col(kWhite, 0.5f * A), c.crew ? "Nothing" : "No saddle");
+        y += f.text->FontSize + 16 * S;
+    }
+    for (const InventoryItem& it : c.equipped) {
+        if (y + cell > b.y) break;
+        ItemSlot(dl, ImVec2(x, y), ImVec2(x + cell, y + cell), it, false, false, A, S, false);
+        TextAt(dl, f.text, x + cell + 14 * S, y + cell / 2 - f.text->FontSize / 2, Col(kWhite, 0.92f * A), Fit(f.text, it.name, colW - cell - 14 * S));
+        y += cell + 10 * S;
+    }
+    y += 16 * S;
+    for (const std::string& line : screen_kit::Wrap(f.label, "Their things are on the Items tab, beside yours.", colW)) {
+        TextAt(dl, f.label, x, y, Col(kWhite, 0.5f * A), line);
+        y += f.label->FontSize + 3 * S;
+    }
+}
+
 }  // namespace
 
 void Draw(const state::Snapshot& s) {
@@ -2346,8 +2574,24 @@ void Draw(const state::Snapshot& s) {
     const float midW = 280 * S, sideGap = 24 * S, sideW = std::floor((right - x0 - midW) / 2 - sideGap);  // a storage box's columns
 
     // --- Header: title, the inventory/crafting switch, item count and weight -------------
+    const bool creature = inv.creature.open;
+    if (creature && g.creatureKey != inv.creature.key) {  // someone else: start on the page about them
+        if (g.creatureKey) g.creatureItems = false;
+        g.creatureKey = inv.creature.key;
+    }
     if (ship) {
         DrawShip(inv.ship, ImVec2(x0, y), ImVec2(right, p1.y - pad), A, S);
+    } else if (creature) {
+        const float headH = 56 * S;
+        CreatureHeader(inv.creature, x0, right, y, headH, A, S);
+        y += headH + 14 * S;
+        dl->AddLine(ImVec2(x0, y), ImVec2(right, y), Col(kWhite, 0.07f * A), 1.0f * S);
+        y += 18 * S;
+        if (g.creatureItems) {  // you and them, with their names over the grids
+            const float cy = y + 16 * S;
+            StorageHeader(s, x0, x0 + sideW, right - sideW, right, cy, A, S);
+            y += 32 * S + 16 * S;
+        }
     } else {
         const float headH = 32 * S, chipH = std::round(f.text->FontSize + 11 * S);
         const bool station = inv.station.open;
@@ -2383,6 +2627,8 @@ void Draw(const state::Snapshot& s) {
     const float bodyTop = y;
     if (ship) {
         // all drawn already
+    } else if (creature && !g.creatureItems) {
+        DrawCreature(inv.creature, ImVec2(x0, bodyTop), ImVec2(right, p1.y - pad), A, S);
     } else if (inv.station.open) {
         DrawStation(s, ImVec2(x0, bodyTop), ImVec2(right, p1.y - pad), A, S);
     } else if (storage) {
@@ -2564,6 +2810,7 @@ void ShowCharacter() { g.tab = Tab::Character; }
 void ShowCrafting() { g.tab = Tab::Crafting; }
 
 void ShowStationInventory() { g.stationBag = true; }
+void ShowCreatureItems() { g.creatureItems = true; g.creatureKey = nullptr; }
 
 bool WantsMouse(float x, float y) {
     if (!g_active) return false;
