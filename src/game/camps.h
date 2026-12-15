@@ -2,10 +2,11 @@
 
 #include <string>
 
-// Sailors' camps: places to hire crew on almost every island, not only in the Freeports.
+// Sailors' camps: a while after the player places a shipyard, a camp appears near it, a campfire
+// with sailors looking for work, hired directly by handing them coins. Kept out of the save and put
+// back on loading; new sailors turn up a while after one is hired.
 //
-// So far only tests: a Crew Recruiter in front of the player, to see whether hiring works away
-// from a Freeport, and sailors who can be hired directly, by handing them coins.
+// Also tests: a Crew Recruiter in front of the player, and sailors for hire placed right there.
 
 namespace af::camps {
 

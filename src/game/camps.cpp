@@ -2,15 +2,20 @@
 
 #include <windows.h>
 
+#include <algorithm>
 #include <array>
 #include <atomic>
+#include <cfloat>
 #include <cmath>
 #include <format>
 #include <mutex>
 #include <type_traits>
+#include <vector>
 
+#include "core/config.h"
 #include "core/log.h"
 #include "core/pdb.h"
+#include "game/footpath.h"
 #include "game/safe_read.h"
 #include "game/ue.h"
 
@@ -42,6 +47,9 @@ using DestroyFn = bool(__fastcall*)(void* actor, bool netForce, bool modifyLevel
 // bool UVictoryCore::GetGroundLocation(UWorld*, FVector& out, const FVector& start, const FVector& up, const FVector& down)
 using GroundFn = bool(__fastcall*)(void* world, Vec3* out, const Vec3* start, const Vec3* up, const Vec3* down);
 using OceanZFn = float(__fastcall*)(void* world, Vec2 at);
+// TArray<AActor*> UVictoryCore::ServerOctreeOverlapActors(UWorld*, FVector, float radius, group, bool)
+using OverlapFn = ue::TArray<void*>*(__fastcall*)(ue::TArray<void*>* out, void* world, const Vec3* at, float radius, int group, bool sorted);
+using FreeFn = void(__fastcall*)(void* memory);
 // APrimalDinoCharacter* APrimalDinoCharacter::SpawnDino(...), as in pirates.cpp
 using SpawnDinoFn = void*(__fastcall*)(void* world, void* const* cls, const Vec3* at, const Vec3* rotation, float levelMultiplier,
                                        int32_t extraLevel, bool addBeforeMultiplying, bool overrideLevel, bool dontWander,
@@ -54,9 +62,11 @@ SpawnFn fnSpawn = nullptr;
 DestroyFn fnDestroy = nullptr;
 GroundFn fnGround = nullptr;
 OceanZFn fnOceanZ = nullptr;
+OverlapFn fnOverlap = nullptr;
+FreeFn fnFree = nullptr;
 
 struct {
-    int32_t root = -1, componentToWorld = -1, controlRotation = -1, role = -1, team = -1;
+    int32_t root = -1, componentToWorld = -1, controlRotation = -1, role = -1, team = -1, created = -1;
 } off;
 
 // In a Freeport the shop is an invisible box, and the person standing in it only decoration.
@@ -124,6 +134,22 @@ void* SpawnSailor(void* world, void* cls, const Vec3& at, const Vec3& rotation) 
         return fnSpawnDino(world, &cls, &at, &rotation, 1.0f, 0, false, false, true, 1.0f, 0, false, 0);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return nullptr;
+    }
+}
+
+bool Overlap(void* world, const Vec3& at, float radius, int group, ue::TArray<void*>& out) {
+    __try {
+        fnOverlap(&out, world, &at, radius, group, false);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+void Free(void* memory) {
+    __try {
+        fnFree(memory);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
     }
 }
 
@@ -258,6 +284,231 @@ void PlaceNow() {
     SetStatus(g_person ? "The recruiter is in front of you." : "The recruiter is in front of you, but can't be seen.");
 }
 
+
+// --- Camps at shipyards --------------------------------------------------------------------
+
+// Shipyards attract sailors: a while after one of the player's shipyards is placed, a small camp
+// appears near it, a campfire with a few sailors looking for work, hired by handing them coins.
+// The camp isn't saved; it's put back each time the world is loaded, at the same spot. Who's hired
+// joins the crew and is saved from then on. New sailors turn up a while after one was hired.
+constexpr int kPawnGroup = 3, kStructureGroup = 4;  // EServerOctreeGroup
+constexpr float kNear = 30000;     // cm: shipyards this close to the player get their camp
+constexpr int kPeople = 3;         // looking for work at a camp
+constexpr float kRing = 250;       // cm from the fire to where they stand
+constexpr wchar_t kFire[] = L"/Game/Atlas/Structures/Containers/Campfire/StructureBP_Campfire.StructureBP_Campfire_C";
+
+struct Camp {
+    void* shipyard = nullptr;
+    Vec3 yard;
+    Vec3 at;              // the fire
+    bool placed = false, waitLogged = false;
+    double nextLook = 0;  // world time to look for a spot again
+    void* fire = nullptr;
+    std::vector<Sailor> people;
+    double nextComer = 0;  // world time when the next one turns up, after a hire
+};
+std::vector<Camp> g_camps;
+void* g_campWorld = nullptr;
+
+double Minutes(const char* key, float fallback) { return double(config::GetFloat(key, fallback)) * 60; }
+
+std::vector<void*> Around(void* world, const Vec3& at, float radius, int group) {
+    ue::TArray<void*> found{};
+    std::vector<void*> out;
+    if (!Overlap(world, at, radius, group, found)) return out;
+    for (int i = 0; i < std::min(found.num, 4000); ++i) {
+        void* actor = nullptr;
+        if (SafeRead(found.data, i * int32_t(sizeof(void*)), actor) && ue::IsLive(actor)) out.push_back(actor);
+    }
+    if (found.data) Free(found.data);
+    return out;
+}
+
+bool IsShipyard(const void* actor) {
+    return ue::IsA(actor, "PrimalStructure") && ue::ClassName(actor).find("Shipyard") != std::string::npos;
+}
+
+// The ground at (x, y), searched from 3 m above `z` to 10 m below, if it's dry.
+bool DryGround(void* world, float x, float y, float z, Vec3& ground) {
+    float water = -1e9f;
+    return Ground(world, {x, y, z}, ground, water) && ground.z > water + 50;
+}
+
+// A spot for the camp 10 to 15 m from the shipyard, always: of all tried, the best, preferring dry
+// over wet, open over blocked, flat over steep. Tried in the same order every time, so it's the
+// same spot after loading. False only when there's no ground at all (not loaded yet).
+bool FindSpot(void* world, const Vec3& yard, Vec3& spot) {
+    const uint32_t seed = uint32_t(int32_t(yard.x / 100) * 73856093) ^ uint32_t(int32_t(yard.y / 100) * 19349663);
+    const float start = float(seed % 360);
+    int tried = 0, noGround = 0, wet = 0;
+    float best = FLT_MAX;
+    for (const float away : {1200.0f, 1000.0f, 1500.0f})
+        for (int k = 0; k < 24; ++k) {
+            ++tried;
+            const float rad = (start + k * 15.0f) / 57.29578f;
+            const float x = yard.x + std::cos(rad) * away, y = yard.y + std::sin(rad) * away;
+            Vec3 c;
+            float water = -1e9f;
+            bool found = false;
+            for (const float up : {500.0f, 1500.0f, 3000.0f})
+                if (Ground(world, {x, y, yard.z + up}, c, water)) {
+                    found = true;
+                    break;
+                }
+            if (!found) {
+                ++noGround;
+                continue;
+            }
+            const bool dry = c.z > water + 20;
+            if (!dry) {
+                ++wet;
+                c.z = std::max(c.z, water);  // on the water's edge, not under it
+            }
+            int shut = 0;
+            float slope = 0;
+            for (int j = 0; j < 8; ++j) {
+                const float a = j * 45 / 57.29578f;
+                Vec3 g;
+                float w = -1e9f;
+                if (!Ground(world, {c.x + std::cos(a) * 250, c.y + std::sin(a) * 250, c.z + 300}, g, w)) {
+                    slope += 300;
+                    continue;
+                }
+                slope += std::min(300.0f, std::fabs(g.z - c.z));
+                if (!footpath::Clear(world, {c.x, c.y, c.z + 130}, {g.x, g.y, g.z + 130}, nullptr)) ++shut;
+            }
+            const float score = (dry ? 0 : 100000) + shut * 300 + slope + std::fabs(away - 1200) / 10;
+            if (score < best) best = score, spot = c;
+        }
+    log::Info("camps: {} spots tried 10 to 15 m out: {} without ground, {} wet{}", tried, noGround, wet,
+              best < FLT_MAX ? std::format("; the best scores {:.0f}", best) : std::string());
+    return best < FLT_MAX;
+}
+
+Sailor NewComer(void* world, const Vec3& fire, int slot) {
+    const float rad = (slot * 120.0f + 30) / 57.29578f;
+    Vec3 ground;
+    if (!DryGround(world, fire.x + std::cos(rad) * kRing, fire.y + std::sin(rad) * kRing, fire.z + 200, ground)) ground = fire;
+    void* cls = LoadClass(kSailors[slot % std::size(kSailors)]);
+    const float facing = std::atan2(fire.y - ground.y, fire.x - ground.x) * 57.29578f;
+    void* actor = cls ? SpawnSailor(world, cls, {ground.x, ground.y, ground.z + kMiddle}, {0, facing, 0}) : nullptr;
+    if (!actor) {
+        log::Error("camps: a sailor {}", cls ? "wouldn't spawn" : "couldn't be loaded");
+        return {};
+    }
+    Sailor s{actor, 0};
+    SafeRead(actor, off.team, s.team);
+    ue::WriteBoolProperty(actor, "bPreventSaving", true);  // until hired: see Watch
+    return s;
+}
+
+void Pitch(Camp& c, void* world) {
+    if (void* cls = LoadClass(kFire)) {
+        c.fire = Spawn(world, cls, c.at, {0, 0, 0});
+        if (c.fire) ue::WriteBoolProperty(c.fire, "bPreventSaving", true);
+    }
+    for (int i = 0; i < kPeople; ++i)
+        if (Sailor s = NewComer(world, c.at, i); s.actor) c.people.push_back(s);
+    c.placed = true;
+    log::Info("camps: a camp by {} at {:.0f}, {:.0f}, {:.0f}, {:.0f} m from it: fire {}, {} sailors", ue::ObjectName(c.shipyard), c.at.x, c.at.y,
+              c.at.z, std::sqrt((c.at.x - c.yard.x) * (c.at.x - c.yard.x) + (c.at.y - c.yard.y) * (c.at.y - c.yard.y)) / 100,
+              c.fire ? "yes" : "no", c.people.size());
+}
+
+void Strike(Camp& c) {
+    Remove(c.fire);
+    for (Sailor& s : c.people) Remove(s.actor);
+    c.people.clear();
+}
+
+// Hired: they're crew now, and saved. Gone: killed, or the world let them go.
+void Watch(Camp& c, double now) {
+    for (auto it = c.people.begin(); it != c.people.end();) {
+        int32_t team = it->team;
+        if (!ue::IsLive(it->actor)) {
+            it = c.people.erase(it);
+            if (!c.nextComer) c.nextComer = now + Minutes("camps:newComerMinutes", 15);
+            continue;
+        }
+        if (SafeRead(it->actor, off.team, team) && team != it->team) {
+            const bool saved = ue::WriteBoolProperty(it->actor, "bPreventSaving", false);
+            log::Info("camps: {} was hired at a camp, saved from now on: {}", ue::ObjectName(it->actor), saved);
+            it = c.people.erase(it);
+            if (!c.nextComer) c.nextComer = now + Minutes("camps:newComerMinutes", 15);
+            continue;
+        }
+        ++it;
+    }
+}
+
+void Camps() {
+    void* world = ue::World();
+    if (world != g_campWorld) g_camps.clear(), g_campWorld = world;  // they went with the old world
+    if (!world || !config::GetBool("camps:enabled", true)) return;
+    const double now = ue::WorldTime();
+    for (auto it = g_camps.begin(); it != g_camps.end();) {
+        Camp& c = *it;
+        if (!ue::IsLive(c.shipyard)) {  // the shipyard is gone, and so are the sailors
+            log::Info("camps: a shipyard is gone, and its camp with it");
+            Strike(c);
+            it = g_camps.erase(it);
+            continue;
+        }
+        if (c.placed) {
+            Watch(c, now);
+            if (c.nextComer && now >= c.nextComer) {
+                c.nextComer = 0;
+                if (int(c.people.size()) < kPeople)
+                    if (Sailor s = NewComer(world, c.at, int(c.people.size())); s.actor) {
+                        c.people.push_back(s);
+                        log::Info("camps: a new sailor turned up at the camp by {}", ue::ObjectName(c.shipyard));
+                    }
+                if (int(c.people.size()) < kPeople) c.nextComer = now + Minutes("camps:newComerMinutes", 15);
+            }
+        }
+        ++it;
+    }
+
+    static double next = 0;
+    if (now < next && now > next - 60) return;
+    next = now + 5;
+    void* pawn = ue::LocalPawn();
+    Vec3 me;
+    uint8_t role = 0;
+    if (!pawn || !Where(pawn, me) || !SafeRead(pawn, off.role, role) || role != kAuthority) return;
+    int32_t team = 0;
+    SafeRead(pawn, off.team, team);
+    for (void* actor : Around(world, me, kNear, kStructureGroup)) {
+        int32_t its = -1;
+        if (!IsShipyard(actor) || !SafeRead(actor, off.team, its) || its != team) continue;
+        if (std::none_of(g_camps.begin(), g_camps.end(), [&](const Camp& c) { return c.shipyard == actor; })) {
+            Camp c;
+            c.shipyard = actor;
+            const bool known = Where(actor, c.yard);
+            log::Info("camps: {} at {:.0f}, {:.0f}, {:.0f}{}; you're at {:.0f}, {:.0f}, {:.0f}", ue::ObjectName(actor), c.yard.x, c.yard.y, c.yard.z,
+                      known ? "" : " (unknown)", me.x, me.y, me.z);
+            g_camps.push_back(std::move(c));
+        }
+    }
+    for (Camp& c : g_camps) {
+        if (c.placed || now < c.nextLook) continue;
+        double created = 0;
+        SafeRead(c.shipyard, off.created, created);
+        const double age = now - created, wait = Minutes("camps:waitMinutes", 10);
+        if (age < wait) {
+            if (!c.waitLogged) log::Info("camps: {} has stood {:.0f} min; sailors come after {:.0f}", ue::ObjectName(c.shipyard), age / 60, wait / 60);
+            c.waitLogged = true;
+            continue;
+        }
+        if (!FindSpot(world, c.yard, c.at)) {  // again in a minute: the ground further off may not be loaded yet
+            c.nextLook = now + 60;
+            log::Info("camps: no spot for a camp near {} yet (flat, dry and clear)", ue::ObjectName(c.shipyard));
+            continue;
+        }
+        Pitch(c, world);
+    }
+}
+
 }  // namespace
 
 void* LoadActorClass(const wchar_t* path) { return fnLoadClass && fnActorClass ? LoadClass(path) : nullptr; }
@@ -285,6 +536,7 @@ bool Init() {
         {"AActor", "TargetingTeam", &off.team},
         {"USceneComponent", "ComponentToWorld", &off.componentToWorld},
         {"AController", "ControlRotation", &off.controlRotation},
+        {"AActor", "OriginalCreationTime", &off.created},
     };
     bool ok = true;
     for (const auto& f : fields)
@@ -302,6 +554,8 @@ bool Init() {
     find(fnGround, "UVictoryCore::GetGroundLocation", 5);
     find(fnOceanZ, "UVictoryCore::GetOceanZAtLocation", 2);
     find(fnSpawnDino, "APrimalDinoCharacter::SpawnDino", 14);
+    find(fnOverlap, "UVictoryCore::ServerOctreeOverlapActors", 5);
+    find(fnFree, "FMemory::Free", 1);
     find(fnSpawn, "UWorld::SpawnActor", 4);
     if (!ok) fnSpawn = nullptr;
     return ok;
@@ -320,6 +574,7 @@ void Update() {
         g_shop = nullptr;
     }
     WatchSailors();
+    Camps();
     if (g_wanted.exchange(false)) PlaceNow();
     if (g_sailorsWanted.exchange(false)) PlaceSailors();
 }

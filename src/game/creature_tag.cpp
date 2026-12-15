@@ -26,7 +26,7 @@ using FloatingFn = void(__fastcall*)(void* dino, void* hud, bool);
 // FVector APrimalDinoCharacter::GetFloatingHUDLocation(): returned through a hidden pointer
 using HudLocationFn = Vec3*(__fastcall*)(void* dino, Vec3* out);
 // FVector2D UVictoryCore::ProjectWorldToScreenPosition(const FVector&, APlayerController*, bool):
-// behind the camera it gives (-5000, -5000) unless the flag is set
+// off the top or left of the screen it gives (-5000, -5000) unless the flag is set
 using ProjectFn = float*(__fastcall*)(float* out, const Vec3* world, void* controller, bool);
 
 FloatingFn origFloating = nullptr;
@@ -100,7 +100,7 @@ bool Project(void* actor, void* controller, float at[2]) {
         void* root = *reinterpret_cast<void**>(static_cast<uint8_t*>(actor) + off.root);
         const float scaleZ = root ? *reinterpret_cast<const float*>(static_cast<uint8_t*>(root) + off.scale + 8) : 1.0f;
         head.z += (scaleZ + 1) * 0.5f * 112;
-        fnProject(at, &head, controller, false);
+        fnProject(at, &head, controller, true);  // close up the head is above the screen: still where it is
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
@@ -136,14 +136,16 @@ Tag Make(void* actor, void* pawn, void* controller) {
     float at[2] = {-5000, -5000};
     static int complaints = 0;
     if (!Project(actor, controller, at)) return complaints++ < 5 ? log::Error("creature tag: projecting the head failed") : void(), Tag{};
-    if (at[0] <= -4999 || !std::isfinite(at[0]) || !std::isfinite(at[1])) return {};  // behind the camera
+    // You're looking at them, so they're in front: off screen only above or to the side, and the
+    // tag stays at the edge (creature_tag_view).
+    const bool lost = !std::isfinite(at[0]) || !std::isfinite(at[1]);
     void* canvas = Value<void*>(Value<void*>(controller, off.myHud), off.canvas);
     t.viewW = float(Value<int32_t>(canvas, off.sizeX));
     t.viewH = float(Value<int32_t>(canvas, off.sizeY));
     if (t.viewW <= 0 || t.viewH <= 0)
         return complaints++ < 5 ? log::Error("creature tag: no HUD canvas ({}x{})", t.viewW, t.viewH) : void(), Tag{};
-    t.x = at[0];
-    t.y = at[1];
+    t.x = lost ? t.viewW / 2 : at[0];
+    t.y = lost ? 0 : at[1];
     t.valid = true;
     t.timeMs = GetTickCount64();
     return t;

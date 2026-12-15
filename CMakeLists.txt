@@ -77,6 +77,8 @@ add_library(atlas_fixes SHARED
     src/game/crew.cpp
     src/game/footpath.cpp
     src/game/creature_tag.cpp
+    src/game/costs.cpp
+    src/game/survival.cpp
     src/game/safe_read.cpp
     src/game/ue.cpp
     src/game/state.cpp

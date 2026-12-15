@@ -300,6 +300,21 @@ void Draw(const state::Snapshot& s) {
                 config::SetBool("gameplay:tinyShipyardSloop", tinySloop);
             ImGui::TextDisabled("Build it there for the materials the Shipyardsman asks for.");
             ImGui::Spacing();
+            bool smithy = config::GetBool("gameplay:cheapSmithy", true);
+            if (ImGui::Checkbox("Cheaper smithy", &smithy)) config::SetBool("gameplay:cheapSmithy", smithy);
+            if (smithy) {
+                float percent = config::GetFloat("gameplay:smithyCost", 30);
+                ImGui::SetNextItemWidth(200);
+                if (ImGui::SliderFloat("of the usual cost", &percent, 10, 100, "%.0f%%")) config::SetFloat("gameplay:smithyCost", percent);
+            }
+            ImGui::TextDisabled("A smithy for a fraction of the materials it usually takes.");
+            ImGui::Spacing();
+            bool gentle = config::GetBool("gameplay:gentleSurvival", true);
+            if (ImGui::Checkbox("Hunger, vitamins, heat and cold don't hurt", &gentle)) config::SetBool("gameplay:gentleSurvival", gentle);
+            ImGui::TextDisabled("Hunger lowers your stamina's top, vitamins out of balance your health's top.\n"
+                                "Heatstroke lowers your stamina's top, freezing makes you take more damage; they still make you\n"
+                                "thirsty and hungry. Thirst still hurts.");
+            ImGui::Spacing();
             if (ImGui::Button("Test: pirate sloop")) pirates::SpawnTestShip();
             const std::string pirateStatus = pirates::TestStatus();
             ImGui::TextDisabled("%s", pirateStatus.empty() ? "Puts one pirate sloop into open water, 400 m ahead of you."

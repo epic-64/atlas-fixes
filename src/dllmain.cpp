@@ -12,6 +12,8 @@
 #include "game/state.h"
 #include "game/camps.h"
 #include "game/canvas_text.h"
+#include "game/costs.h"
+#include "game/survival.h"
 #include "game/creature_tag.h"
 #include "game/crew.h"
 #include "game/footpath.h"
@@ -71,6 +73,8 @@ void OnGameTick(float delta) {
     af::ship_spots::Update();
     af::pirates::Update();
     af::camps::Update();
+    af::costs::Update();
+    af::survival::Update();
     af::crew::Update();
     af::grass::Update();
     af::canvas_text::EndFrame();
@@ -124,6 +128,8 @@ DWORD WINAPI InitThread(LPVOID) {
     if (!ship_spots::Init()) log::Error("places on ships unavailable");
     if (!pirates::Init()) log::Error("pirate ships unavailable");
     if (!camps::Init()) log::Error("sailors' camps unavailable");
+    if (!costs::Init()) log::Error("the cheaper smithy unavailable");
+    if (!survival::Init()) log::Error("gentler survival unavailable");
     footpath::Init();
     if (!crew::Init()) log::Error("talking to the crew unavailable");
     if (!shipyards::Init()) log::Error("the Tiny Shipyard's sloop unavailable");

@@ -72,12 +72,9 @@ LevelFn fnLevel = nullptr;
 // bool AActor::Destroy(bool bNetForce, bool bShouldModifyLevel)
 using DestroyFn = bool(__fastcall*)(void* actor, bool netForce, bool modifyLevel);
 DestroyFn fnDestroy = nullptr;
-// void APrimalDinoCharacter::GetAttackTargets(AActor*& target, FVector& at)
-using AttackTargetsFn = void(__fastcall*)(void* dino, void** target, float* at);
 // FRotator AHumanDinoCharacter::GetAimOffsets(float DeltaTime, FRotator& RootRotOffset, float& RootYawSpeed,
 // float MaxYawAimClamp, FVector& RootLocOffset): the FRotator comes back through a hidden pointer
 using AimFn = float*(__fastcall*)(void* self, float* out, float dt, float* rootRot, float* yawSpeed, float maxYaw, float* rootLoc);
-AttackTargetsFn fnAttackTargets = nullptr;
 AimFn origAim = nullptr;
 
 struct {
@@ -88,6 +85,7 @@ struct {
     int32_t inventory = -1, ownerId = -1, ownerName = -1, linkedId = -1, requirements = -1;
     int32_t boxInventory = -1, fuelTypes = -1, items = -1, quantity = -1, maxQuantity = -1, itemName = -1, itemId = -1, boxName = -1;
     int32_t seats = -1, perSeat = -1, followDistance = -1, bounds = -1, attached = -1, instances = -1, harvest = -1, baseHarvest = -1;
+    int32_t dinoTarget = -1, aiTarget = -1;
     int32_t deathHarvest = -1, deathHarvestClass = -1, harvestHealth = -1, giveInterval = -1;
 } off;
 
@@ -1488,23 +1486,21 @@ void Trips() {
 // A sailor's swing sweeps their hands (and what's in them) through the air at chest height, so a
 // beast lower than that (a turtle, a crab) passes under it. The upper body follows where they aim,
 // so while they fight something low within reach, they aim down at its middle.
-bool AttackTarget(void* dino, void*& target) {
-    float at[3] = {};
-    target = nullptr;
-    __try {
-        fnAttackTargets(dino, &target, at);
-        return target != nullptr;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
+// What they're fighting: the creature's own Target, else its AI's.
+void* FightingWhat(void* dino) {
+    if (void* target = ue::ReadWeakObject(dino, off.dinoTarget)) return target;
+    return Value<void*>(Value<void*>(dino, off.controller), off.aiTarget);
 }
 
 float* __fastcall AimDetour(void* self, float* out, float dt, float* rootRot, float* yawSpeed, float maxYaw, float* rootLoc) {
     float* aim = origAim(self, out, dt, rootRot, yawSpeed, maxYaw, rootLoc);
-    if (!aim || !fnAttackTargets || !config::GetBool("crew:aimLow", true)) return aim;
+    static bool called = false;
+    if (!called) log::Info("crew: aim offsets asked for ({}): pitch {:.0f} yaw {:.0f}", ue::ObjectName(self), aim ? aim[0] : 0, aim ? aim[1] : 0);
+    called = true;
+    if (!aim || !config::GetBool("crew:aimLow", true)) return aim;
     void* pawn = ue::LocalPawn();
-    void* target = nullptr;
-    if (!pawn || Value<int32_t>(self, off.team) != Value<int32_t>(pawn, off.team) || !AttackTarget(self, target) || !ue::IsLive(target) ||
+    void* target = FightingWhat(self);
+    if (!pawn || !target || Value<int32_t>(self, off.team) != Value<int32_t>(pawn, off.team) || !ue::IsLive(target) ||
         !ue::IsA(target, "PrimalCharacter"))
         return aim;
     Vec3 me, it;
@@ -1985,6 +1981,8 @@ bool Init() {
         {"UInstancedStaticMeshComponent", "PerInstanceSMData", &off.instances},
         {"UPrimalHarvestingComponent", "HarvestResourceEntries", &off.harvest},
         {"UPrimalHarvestingComponent", "BaseHarvestResourceEntries", &off.baseHarvest},
+        {"APrimalDinoCharacter", "Target", &off.dinoTarget},
+        {"APrimalDinoAIController", "Target", &off.aiTarget},
         {"APrimalCharacter", "MyDeathHarvestingComponent", &off.deathHarvest},
         {"APrimalCharacter", "DeathHarvestingComponent", &off.deathHarvestClass},
         {"UPrimalHarvestingComponent", "MaxHarvestHealth", &off.harvestHealth},
@@ -2025,9 +2023,8 @@ bool Init() {
     if (!addrSetActive) log::Error("crew: SetContainerActive not found"), ok = false;
     if (!ok) return fnOverlap = nullptr, false;
     fnDestroy = reinterpret_cast<DestroyFn>(pdb::Address("AActor::Destroy", 2));
-    fnAttackTargets = reinterpret_cast<AttackTargetsFn>(pdb::Address("APrimalDinoCharacter::GetAttackTargets", 2));
     if (const uintptr_t aim = pdb::Address("AHumanDinoCharacter::GetAimOffsets", 5);
-        !fnAttackTargets || !aim || !hooks::Install("AHumanDinoCharacter::GetAimOffsets", aim, &AimDetour, &origAim))
+        !aim || !hooks::Install("AHumanDinoCharacter::GetAimOffsets", aim, &AimDetour, &origAim))
         log::Error("crew: sailors can't aim low");
     // Containers: a sailor reaches what the captain couldn't from where they stand.
     const uintptr_t viewing = pdb::Address("UPrimalInventoryComponent::RemoteInventoryAllowViewing", 2);

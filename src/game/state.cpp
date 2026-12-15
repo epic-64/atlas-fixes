@@ -1,3 +1,4 @@
+#include "game/survival.h"
 #include "game/state.h"
 
 #include <windows.h>
@@ -235,6 +236,8 @@ void ReadPlayer(Player& p) {
     if (!SafeRead(pawn, off.statusComponent, status)) return;
     if (!SafeRead(status, off.current, p.current)) return;
     if (!SafeRead(status, off.max, p.max)) return;
+    p.max[0] *= survival::MaxShare(0);  // lowered by vitamins out of balance
+    p.max[1] *= survival::MaxShare(1);  // lowered by hunger
     if (fnIsInStatusState) p.states = ReadStatusStates(status);
     ReadLevel(pawn, status, p);
     ReadHotbar(pawn, p);
