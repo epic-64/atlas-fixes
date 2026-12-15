@@ -78,6 +78,8 @@ add_library(atlas_fixes SHARED
     src/game/safe_read.cpp
     src/game/ue.cpp
     src/game/state.cpp
+    src/game/grass.cpp
+    src/game/ladders.cpp
     src/game/vanilla_hud.cpp
     src/game/hub.cpp
     src/game/host.cpp

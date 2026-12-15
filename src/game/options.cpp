@@ -90,7 +90,7 @@ KeyOfFn fnKeyOf = nullptr;
 
 bool g_ok = false;
 std::vector<int32_t> g_fields;  // by All()
-int g_quality = -1, g_resolution = -1, g_window = -1;
+int g_quality = -1, g_resolution = -1, g_window = -1, g_renderScale = -1;
 
 void* g_ticked = nullptr;  // the menu that ticked last, and when
 uint64_t g_tickedAt = 0, g_frame = 0;
@@ -206,9 +206,17 @@ bool WriteValue(void* menu, int index, float value) {
 }
 
 // The menu's answer to a new overall quality: it sets the others, and remembers which it was.
+// For "High" it gives the render scale slider 90 where 0.9 is meant (Low 0.55, Medium 0.73,
+// Epic 1), which is 9000%: put right here.
 void QualityChosen(void* menu) {
     GameString unused;
     if (!Guarded([&] { fnQuality(menu, &unused); })) log::Error("options: setting the overall quality failed");
+    void* scale = WidgetOf(menu, g_renderScale);
+    const float value = SliderValue(scale, 0);
+    if (scale && value > 1) {
+        SetSlider(scale, value > 10 ? value / 100 : 1.0f);
+        log::Info("options: render scale {:.0f}% from the quality preset put right to {:.0f}%", value * 100, SliderValue(scale, 0) * 100);
+    }
 }
 
 // The two numbers of "1920x1080".
@@ -575,6 +583,7 @@ bool Init() {
     }
     g_quality = Find("GraphicsQualityComboBox");
     g_resolution = Find("ResolutionsComboBox");
+    g_renderScale = Find("ResolutionScaleSlider");
     g_window = Find("WindowModeComboBox");
     for (const int i : {g_quality, g_resolution, g_window})
         if (i < 0 || g_fields[size_t(i)] < 0) g_ok = false;

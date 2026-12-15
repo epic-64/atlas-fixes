@@ -19,6 +19,8 @@
 #include "game/inventory.h"
 #include "game/options.h"
 #include "game/pirates.h"
+#include "game/grass.h"
+#include "game/ladders.h"
 #include "game/rigging.h"
 #include "game/ship_spots.h"
 #include "game/shipyards.h"
@@ -68,6 +70,7 @@ void OnGameTick(float delta) {
     af::pirates::Update();
     af::camps::Update();
     af::crew::Update();
+    af::grass::Update();
     af::canvas_text::EndFrame();
 }
 
@@ -113,6 +116,8 @@ DWORD WINAPI InitThread(LPVOID) {
     if (!weapon_harvest::Init()) log::Error("harvesting with a weapon unavailable");
     if (!free_camera::Init()) log::Error("free camera unavailable");
     if (!rigging::Init()) log::Error("climbing the rigging unavailable");
+    if (!ladders::Init()) log::Error("the ladder fix unavailable");
+    if (!grass::Init()) log::Error("the grass fix unavailable");
     if (!ship_spots::Init()) log::Error("places on ships unavailable");
     if (!pirates::Init()) log::Error("pirate ships unavailable");
     if (!camps::Init()) log::Error("sailors' camps unavailable");
