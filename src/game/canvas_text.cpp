@@ -292,6 +292,17 @@ bool IsWetnessValue(const Line& l) {
     return true;
 }
 
+// "Discovery Area: The Sharp-peaked Key", top right, drawn every frame: only for a few seconds
+// after it changes, when you've just arrived somewhere.
+bool StaleAreaName(const Line& l, const Caller* c) {
+    if (!c || !c->mainHud || !StartsWithFold(l.text, "Discovery Area") || !config::GetBool("text:areaNameBriefly", true)) return false;
+    static std::string last;
+    static ULONGLONG since = 0;
+    const ULONGLONG now = GetTickCount64();
+    if (l.text != last) last = l.text, since = now;
+    return now - since > 6000;
+}
+
 // Works out who drew a line and what it is.
 void Classify(Line& l) {
     void* frames[12];
@@ -325,7 +336,7 @@ void Classify(Line& l) {
     bool wetness = StartsWithFold(l.text, "Wetness");
     if (wetness) g_wetness = {l.x, l.y, g_stats.frames, true};
     if (wetness || IsWetnessValue(l) || (c && c->itemLog) || (c && c->notices && OwnNotices()) || structureInfo || corpseName ||
-        ContainsFold(l.text, "Company ID") || wages)
+        ContainsFold(l.text, "Company ID") || wages || StaleAreaName(l, c))
         l.kind = Kind::Suppressed;
     else if (c && c->actorDrawHud) {
         l.kind = Kind::Nameplate;

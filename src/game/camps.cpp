@@ -67,10 +67,23 @@ OverlapFn fnOverlap = nullptr;
 // directly, not through the vtable: the base version, from the actor's components.
 using BoundsFn = void(__fastcall*)(const void* actor, bool colliding, Vec3* origin, Vec3* extent);
 BoundsFn fnBounds = nullptr;
+// The camp's furniture: plain meshes from the game, on actors of their own.
+using LoadObjectFn = void*(__fastcall*)(void* cls, void* outer, const wchar_t* name, const wchar_t* file, uint32_t flags, void* sandbox,
+                                        bool allowReconcile);
+using ClassFn = void*(__fastcall*)();
+using SetMobilityFn = void(__fastcall*)(void* component, uint8_t mobility);
+using SetMeshFn = bool(__fastcall*)(void* component, void* mesh);
+using SetLocationFn = bool(__fastcall*)(void* actor, const Vec3* at, bool sweep);
+LoadObjectFn fnLoadObject = nullptr;
+ClassFn fnMeshClass = nullptr, fnMeshActorClass = nullptr;
+SetMobilityFn fnSetMobility = nullptr;
+SetMeshFn fnSetMesh = nullptr;
+SetLocationFn fnSetLocation = nullptr;
 FreeFn fnFree = nullptr;
 
 struct {
     int32_t root = -1, componentToWorld = -1, controlRotation = -1, role = -1, team = -1, created = -1;
+    int32_t meshComponent = -1;  // AStaticMeshActor::StaticMeshComponent
 } off;
 
 // In a Freeport the shop is an invisible box, and the person standing in it only decoration.
@@ -160,6 +173,49 @@ void Free(void* memory) {
 bool Destroy(void* actor) {
     __try {
         return fnDestroy(actor, false, true);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+void* LoadMesh(const wchar_t* path) {
+    __try {
+        void* cls = fnMeshClass();
+        return cls ? fnLoadObject(cls, nullptr, path, nullptr, 0, nullptr, true) : nullptr;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return nullptr;
+    }
+}
+
+// A static mesh actor showing `mesh`; movable, or a mesh can't be set after it has started.
+void* SpawnMesh(void* world, void* mesh, const Vec3& at, const Vec3& rotation) {
+    __try {
+        void* cls = fnMeshActorClass();
+        if (!cls) return nullptr;
+        SpawnParams params{};
+        fnParams(&params);
+        void* actor = fnSpawn(world, cls, &at, &rotation, &params);
+        void* component = nullptr;
+        if (!actor || !SafeRead(actor, off.meshComponent, component) || !component) return actor;
+        fnSetMobility(component, 2);  // EComponentMobility::Movable
+        fnSetMesh(component, mesh);
+        return actor;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return nullptr;
+    }
+}
+
+void MeshBounds(void* actor, Vec3& origin, Vec3& extent) {
+    __try {
+        fnBounds(actor, false, &origin, &extent);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        extent = {};
+    }
+}
+
+bool MoveTo(void* actor, const Vec3& at) {
+    __try {
+        return fnSetLocation(actor, &at, false);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
@@ -305,9 +361,11 @@ struct Camp {
     void* shipyard = nullptr;
     Vec3 yard;
     Vec3 at;              // the fire
-    bool placed = false, waitLogged = false;
+    bool placed = false, waitLogged = false, notLoadedLogged = false;
     double nextLook = 0;  // world time to look for a spot again
+    float front = 0;      // degrees: from the fire towards the shipyard
     void* fire = nullptr;
+    std::vector<void*> props;
     std::vector<Sailor> people;
     double nextComer = 0;  // world time when the next one turns up, after a hire
 };
@@ -407,27 +465,30 @@ Spot FindSpot(void* world, const void* shipyard, const Vec3& yard, Vec3& spot) {
             const float score = shut * 300 + slope + away / 10;
             if (score < best) best = score, spot = c;
         }
-    log::Info("camps: {} spots tried 5 to 40 m from the shipyard's edge ({:.0f} x {:.0f} m): {} on it, {} without ground, {} wet{}", tried,
+    if (noGround < tried - onYard)  // while nothing is loaded yet, it says the same every few seconds
+        log::Info("camps: {} spots tried 5 to 40 m from the shipyard's edge ({:.0f} x {:.0f} m): {} on it, {} without ground, {} wet{}", tried,
               (box.x1 - box.x0) / 100, (box.y1 - box.y0) / 100, onYard, noGround, wet,
               best < FLT_MAX ? std::format("; the best scores {:.0f}", best) : std::string());
     if (best < FLT_MAX) return Spot::Found;
     return noGround == tried - onYard ? Spot::NotLoaded : Spot::None;  // no ground anywhere: not loaded yet
 }
 
-// Someone looking for work, standing around the fire: each in their own place, a step apart.
-Sailor NewComer(void* world, const Vec3& fire, int slot) {
+// Someone looking for work, standing around the fire: each in their own place, a step apart, two
+// facing whoever comes from the shipyard and one with their back to the shelter.
+constexpr float kStand[kPeople] = {-60, 60, 180};  // degrees from the camp's front
+Sailor NewComer(void* world, const Vec3& fire, float front, int slot) {
     Vec3 ground = fire;
     bool found = false;
     for (int turn = 0; turn < 6 && !found; ++turn)  // their own third of the ring first, then a little round it
         for (const float ring : {kRing, kRing + 100, kRing - 60}) {
-            const float rad = (slot * 120.0f + 30 + (turn % 2 ? 1 : -1) * ((turn + 1) / 2) * 20.0f) / 57.29578f;
+            const float rad = (front + kStand[slot % kPeople] + (turn % 2 ? 1 : -1) * ((turn + 1) / 2) * 20.0f) / 57.29578f;
             if (DryGround(world, fire.x + std::cos(rad) * ring, fire.y + std::sin(rad) * ring, fire.z + 200, ground)) {
                 found = true;
                 break;
             }
         }
     if (!found) {  // nowhere dry: on the fire's height, still a step apart
-        const float rad = (slot * 120.0f + 30) / 57.29578f;
+        const float rad = (front + kStand[slot % kPeople]) / 57.29578f;
         ground = {fire.x + std::cos(rad) * kRing, fire.y + std::sin(rad) * kRing, fire.z};
         log::Info("camps: no dry ground by the fire for sailor {}; standing at the fire's height", slot);
     }
@@ -443,21 +504,86 @@ Sailor NewComer(void* world, const Vec3& fire, int slot) {
     ue::WriteBoolProperty(actor, "bPreventSaving", true);  // until hired: see Watch
     return s;
 }
+// What stands around the fire, placed from the camp's front (towards the shipyard): benches by the
+// fire, a shelter behind it with the stores beside it, and a sign out front saying crew are for hire.
+struct Furniture {
+    const wchar_t* mesh;
+    float angle, ring;  // degrees from the front, cm from the fire
+    float turn;         // degrees added to facing the fire
+};
+constexpr Furniture kFurniture[] = {
+    {L"/Game/PrimalEarth/Structures/Furniture/WoodBench/SM_WoodBench_2.SM_WoodBench_2", -120, 200, 90},
+    {L"/Game/PrimalEarth/Structures/Furniture/WoodBench/SM_WoodBench_2.SM_WoodBench_2", 120, 200, 90},
+    {L"/Game/Atlas/Environment/Architecture/Medieval/Deco/SM_Stall_A.SM_Stall_A", 180, 620, 0},
+    {L"/Game/Atlas/Environment/Architecture/Medieval/Deco/SM_Crate_Stack_A.SM_Crate_Stack_A", 145, 640, 20},
+    {L"/Game/Atlas/Environment/Architecture/Medieval/Dock/SM_Dock_Barrel.SM_Dock_Barrel", -145, 600, 0},
+    {L"/Game/Atlas/Environment/Architecture/Medieval/Dock/SM_Dock_Barrel_B.SM_Dock_Barrel_B", -158, 690, 40},
+    {L"/Game/Atlas/Environment/Architecture/Medieval/Deco/SM_Crate_A.SM_Crate_A", -128, 680, 15},
+    {L"/Game/Atlas/Environment/Architecture/Medieval/Deco/SM_RopePileA.SM_RopePileA", 120, 470, 0},
+    {L"/Game/Atlas/Environment/Architecture/Medieval/Town/Merchants/SM_CrewSign.SM_CrewSign", 25, 480, 180},
+};
+
+std::string Narrow(const wchar_t* text) {
+    std::string out;
+    for (; *text; ++text) out += char(*text < 128 ? *text : '?');
+    return out;
+}
+
+void Furnish(Camp& c, void* world) {
+    if (!fnLoadObject || !fnMeshClass || !fnMeshActorClass || !fnSetMobility || !fnSetMesh || off.meshComponent < 0) return;
+    const Box box = BoundsOf(c.shipyard, c.yard);
+    int skipped = 0;
+    for (const Furniture& f : kFurniture) {
+        std::string name = Narrow(f.mesh);
+        name = name.substr(name.rfind('.') + 1);
+        const float rad = (c.front + f.angle) / 57.29578f;
+        Vec3 ground;
+        const float x = c.at.x + std::cos(rad) * f.ring, y = c.at.y + std::sin(rad) * f.ring;
+        if (box.Inside(x, y, 100) || !DryGround(world, x, y, c.at.z + 200, ground) || std::fabs(ground.z - c.at.z) > 150) {
+            ++skipped;
+            log::Info("camps: no room for {} ({:.0f} deg, {:.1f} m)", name, f.angle, f.ring / 100);
+            continue;
+        }
+        void* mesh = LoadMesh(f.mesh);
+        if (!mesh) {
+            log::Error("camps: {} couldn't be loaded", name);
+            continue;
+        }
+        const float facing = std::atan2(c.at.y - ground.y, c.at.x - ground.x) * 57.29578f + f.turn;
+        void* actor = SpawnMesh(world, mesh, ground, {0, facing, 0});
+        if (!actor) {
+            log::Error("camps: {} wouldn't spawn", name);
+            continue;
+        }
+        c.props.push_back(actor);
+        // Stand it on the ground whatever its pivot: its box's bottom where the ground is
+        Vec3 o{}, e{};
+        if (fnBounds) MeshBounds(actor, o, e);
+        if (e.z > 0 && std::fabs(o.z - e.z - ground.z) > 3 && fnSetLocation) MoveTo(actor, {ground.x, ground.y, ground.z + (ground.z - (o.z - e.z))});
+        log::Info("camps: {} {:.1f} x {:.1f} x {:.1f} m at {:.0f} deg, {:.1f} m", name, e.x / 50, e.y / 50, e.z / 50, f.angle, f.ring / 100);
+    }
+    if (skipped) log::Info("camps: {} of {} pieces left out for want of room", skipped, std::size(kFurniture));
+}
+
 void Pitch(Camp& c, void* world) {
+    c.front = std::atan2(c.yard.y - c.at.y, c.yard.x - c.at.x) * 57.29578f;
     if (void* cls = LoadClass(kFire)) {
         c.fire = Spawn(world, cls, c.at, {0, 0, 0});
         if (c.fire) ue::WriteBoolProperty(c.fire, "bPreventSaving", true);
     }
+    if (config::GetBool("camps:furniture", true)) Furnish(c, world);
     for (int i = 0; i < kPeople; ++i)
-        if (Sailor s = NewComer(world, c.at, i); s.actor) c.people.push_back(s);
+        if (Sailor s = NewComer(world, c.at, c.front, i); s.actor) c.people.push_back(s);
     c.placed = true;
-    log::Info("camps: a camp by {} at {:.0f}, {:.0f}, {:.0f}, {:.0f} m from it: fire {}, {} sailors", ue::ObjectName(c.shipyard), c.at.x, c.at.y,
-              c.at.z, std::sqrt((c.at.x - c.yard.x) * (c.at.x - c.yard.x) + (c.at.y - c.yard.y) * (c.at.y - c.yard.y)) / 100,
-              c.fire ? "yes" : "no", c.people.size());
+    log::Info("camps: a camp by {} at {:.0f}, {:.0f}, {:.0f}, {:.0f} m from it: fire {}, {} pieces, {} sailors", ue::ObjectName(c.shipyard), c.at.x,
+              c.at.y, c.at.z, std::sqrt((c.at.x - c.yard.x) * (c.at.x - c.yard.x) + (c.at.y - c.yard.y) * (c.at.y - c.yard.y)) / 100,
+              c.fire ? "yes" : "no", c.props.size(), c.people.size());
 }
 
 void Strike(Camp& c) {
     Remove(c.fire);
+    for (void*& p : c.props) Remove(p);
+    c.props.clear();
     for (Sailor& s : c.people) Remove(s.actor);
     c.people.clear();
 }
@@ -500,7 +626,7 @@ void Camps() {
             if (c.nextComer && now >= c.nextComer) {
                 c.nextComer = 0;
                 if (int(c.people.size()) < kPeople)
-                    if (Sailor s = NewComer(world, c.at, int(c.people.size())); s.actor) {
+                    if (Sailor s = NewComer(world, c.at, c.front, int(c.people.size())); s.actor) {
                         c.people.push_back(s);
                         log::Info("camps: a new sailor turned up at the camp by {}", ue::ObjectName(c.shipyard));
                     }
@@ -512,7 +638,7 @@ void Camps() {
 
     static double next = 0;
     if (now < next && now > next - 60) return;
-    next = now + 5;
+    next = now + 3;
     void* pawn = ue::LocalPawn();
     Vec3 me;
     uint8_t role = 0;
@@ -542,9 +668,10 @@ void Camps() {
             continue;
         }
         const Spot spot = FindSpot(world, c.shipyard, c.yard, c.at);
-        if (spot == Spot::NotLoaded) {  // the same search finds it once the ground is loaded: again in a minute
-            c.nextLook = now + 60;
-            log::Info("camps: no ground near {} yet; looking again in a minute", ue::ObjectName(c.shipyard));
+        if (spot == Spot::NotLoaded) {  // the same search finds it once the ground is loaded, seconds after the world: soon again
+            c.nextLook = now + 3;
+            if (!c.notLoadedLogged) log::Info("camps: no ground near {} yet; looking again every few seconds", ue::ObjectName(c.shipyard));
+            c.notLoadedLogged = true;
             continue;
         }
         if (spot == Spot::None) {  // the same search would say the same: not until the world is loaded again
@@ -607,6 +734,16 @@ bool Init() {
     find(fnFree, "FMemory::Free", 1);
     find(fnSpawn, "UWorld::SpawnActor", 4);
     if (!ok) fnSpawn = nullptr;
+    // The furniture is optional: without these, a camp is just the fire
+    off.meshComponent = pdb::Offset("AStaticMeshActor", "StaticMeshComponent");
+    fnLoadObject = reinterpret_cast<LoadObjectFn>(pdb::Address("StaticLoadObject", 7));
+    fnMeshClass = reinterpret_cast<ClassFn>(pdb::Address("UStaticMesh::StaticClass", 0));
+    fnMeshActorClass = reinterpret_cast<ClassFn>(pdb::Address("AStaticMeshActor::StaticClass", 0));
+    fnSetMobility = reinterpret_cast<SetMobilityFn>(pdb::Address("USceneComponent::SetMobility", 1));
+    fnSetMesh = reinterpret_cast<SetMeshFn>(pdb::Address("UStaticMeshComponent::SetStaticMesh", 1));
+    fnSetLocation = reinterpret_cast<SetLocationFn>(pdb::Address("AActor::SetActorLocation", 2));
+    if (off.meshComponent < 0 || !fnLoadObject || !fnMeshClass || !fnMeshActorClass || !fnSetMobility || !fnSetMesh)
+        log::Error("camps: static mesh functions not found; camps get no furniture");
     return ok;
 }
 

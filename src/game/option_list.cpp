@@ -143,6 +143,7 @@ const std::vector<Option>& All() {
         {Category::Mod, Kind::Switch, Store::Setting, "Our own style for prompts and names", "", "text:restyle", 0, 1, 0, Unit::X, "Text in the world", nullptr},
         {Category::Mod, Kind::Slider, Store::Setting, "Size of the game's text", "When it's not in our style.", "text:gameScale", 0.6f, 1.0f, 0.85f, Unit::Share, "Text in the world", nullptr},
         {Category::Mod, Kind::Switch, Store::Setting, "Hide building information", "Name, health and pickup timer of what you look at.", "text:hideStructureInfo", 0, 1, 1, Unit::X, "Text in the world", nullptr},
+        {Category::Mod, Kind::Switch, Store::Setting, "Area name only on arrival", "The discovery area, top right, for a few seconds when you get there, instead of all the time.", "text:areaNameBriefly", 0, 1, 1, Unit::X, "Text in the world", nullptr},
         {Category::Mod, Kind::Switch, Store::Setting, "Hide the ship's information box", "When you look at a ship.", "text:hideShipInfo", 0, 1, 1, Unit::X, "Text in the world", nullptr},
         {Category::Mod, Kind::Slider, Store::Setting, "Show the repair window from", "When you look at something with this much durability left, or less. 100% shows it at any damage, 0% never.", "text:repairFrom", 0, 100, 75, Unit::Percent, "Text in the world", nullptr},
         {Category::Mod, Kind::Switch, Store::Setting, "Wild creatures of even strength", "Each kind always has its usual level. For new creatures only.", "gameplay:fixedWildLevels", 0, 1, 1, Unit::X, "Playing", nullptr},
