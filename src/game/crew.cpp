@@ -161,6 +161,11 @@ LoadClassFn fnLoadClass = nullptr;
 StaticClassFn fnItemClass = nullptr;
 MeetsFn fnMeets = nullptr;
 ConsumeFn fnConsume = nullptr;
+// float UPrimalItem::GetTimeToCraftBlueprint(); bool UPrimalItem::CanCraftInInventory(UPrimalInventoryComponent*)
+using CraftTimeFn = float(__fastcall*)(void* item);
+using ByHandFn = bool(__fastcall*)(void* item, void* inventory);
+CraftTimeFn fnTimeToCraft = nullptr;
+ByHandFn fnCraftInInventory = nullptr;
 
 void* LoadItemClass(const wchar_t* path) {
     __try {
@@ -1128,9 +1133,24 @@ void* g_captainShip = nullptr;
 
 std::string TripText(const Trip& t);
 
+// Something a sailor makes by hand, one piece after the other, while doing whatever else they do.
+struct Work {
+    void* actor;
+    std::string sailor, item;
+    void* cls;  // what's made
+    int wanted, made = 0;
+    bool forSelf;
+    float each;   // seconds a piece
+    double next;  // world time the next piece is done
+};
+std::vector<Work> g_works;
+void* g_workWorld = nullptr;
+
 // What keeps a sailor busy, if anything.
 std::string Busy(const void* actor) {
     if (const Trip* t = TripOf(actor)) return TripText(*t);
+    for (const Work& w : g_works)
+        if (w.actor == actor) return std::format("making {} {} ({} done so far)", w.wanted, w.item, w.made);
     if (std::any_of(g_returns.begin(), g_returns.end(), [&](const Return& r) { return r.actor == actor; }))
         return "lost ashore, making their way back to the ship";
     return {};
@@ -1282,8 +1302,248 @@ void CallOff(void* actor) {
     if (!busy && !Walking(actor)) return;
     std::erase_if(g_trips, [&](const Trip& t) { return t.actor == actor; });
     std::erase_if(g_returns, [&](const Return& r) { return r.actor == actor; });
+    std::erase_if(g_works, [&](const Work& w) { return w.actor == actor; });
     Stop(actor);
     if (busy) log::Info("crew: {}'s errand called off", ue::ObjectName(actor));
+}
+
+// --- Crafting by hand ----------------------------------------------------------------------
+
+struct Need {  // one of a recipe's requirements
+    void* type;
+    int amount;
+    bool exact;
+};
+struct Requirement {  // FCraftingResourceRequirement
+    float amount;
+    int32_t pad0;
+    void* type;
+    uint8_t exact, pad1[3];
+    int32_t forceMultiple, groupId, visible;
+};
+static_assert(sizeof(Requirement) == 0x20);
+
+std::vector<Need> NeedsOf(void* recipe) {
+    std::vector<Need> out;
+    ue::TArray<Requirement> reqs{};
+    if (!SafeRead(recipe, off.requirements, reqs) || !reqs.data) return out;
+    for (int i = 0; i < std::clamp(reqs.num, 0, 16); ++i) {
+        Requirement r{};
+        if (!SafeRead(reqs.data, i * int32_t(sizeof(r)), r) || !r.type) continue;
+        if (!r.visible && r.groupId != 0) continue;  // a hidden alternative
+        out.push_back({r.type, std::max(1, int(r.amount + 0.5f)), r.exact != 0});
+    }
+    return out;
+}
+
+bool Fits(const Stack& s, const Need& n) { return n.exact ? s.cls == n.type : ue::IsChildOf(s.cls, n.type); }
+
+int CountFor(void* inventory, const Need& n) {
+    int c = 0;
+    for (const Stack& s : Stacks(inventory)) c += Fits(s, n) ? s.quantity : 0;
+    return c;
+}
+
+// Where a sailor takes what a recipe needs from: their own bag, the captain's, then the captain's
+// containers nearby.
+std::vector<void*> Sources(void* pawn, void* sailor) {
+    std::vector<void*> out;
+    if (void* own = Value<void*>(sailor, off.inventory)) out.push_back(own);
+    if (void* bag = Value<void*>(pawn, off.inventory)) out.push_back(bag);
+    const int32_t team = Value<int32_t>(pawn, off.team);
+    for (const Box& b : g_boxes)
+        if (ue::IsLive(b.actor) && Value<int32_t>(b.actor, off.team) == team)
+            if (void* inside = Value<void*>(b.actor, off.boxInventory)) out.push_back(inside);
+    return out;
+}
+
+int Possible(const std::vector<void*>& sources, const std::vector<Need>& needs) {
+    int most = 1 << 20;
+    for (const Need& n : needs) {
+        int have = 0;
+        for (void* inv : sources) have += CountFor(inv, n);
+        most = std::min(most, have / n.amount);
+    }
+    return needs.empty() ? 0 : most;
+}
+
+// One piece's worth into the sailor's bag: from the captain's straight over, from a container by
+// way of the captain's bag. False if it isn't all there.
+bool TakeFor(void* pawn, void* sailor, const std::vector<Need>& needs) {
+    void* own = Value<void*>(sailor, off.inventory);
+    void* bag = Value<void*>(pawn, off.inventory);
+    void* controller = ue::LocalPlayerController();
+    if (!own || !bag || !controller) return false;
+    const std::vector<void*> sources = Sources(pawn, sailor);
+    for (const Need& n : needs) {
+        int short_ = n.amount - CountFor(own, n);
+        for (size_t i = 1; i < sources.size() && short_ > 0; ++i) {
+            void* from = sources[i];
+            for (const Stack& s : Stacks(from)) {
+                if (short_ <= 0) break;
+                if (!Fits(s, n)) continue;
+                const int k = std::min(short_, s.quantity);
+                if (from != bag) {  // a container: into the captain's bag first
+                    g_reach = from;
+                    const bool ok = Transfer(controller, from, s.id, k, false);
+                    g_reach = nullptr;
+                    if (!ok) continue;
+                }
+                // The stack in the captain's bag now: the same one, or the one it went into
+                for (const Stack& b : Stacks(bag)) {
+                    if (short_ <= 0) break;
+                    if (b.cls != s.cls) continue;
+                    const int m = std::min(short_, b.quantity);
+                    const int before = CountFor(own, n);
+                    g_reach = own;
+                    Transfer(controller, own, b.id, m, true);
+                    g_reach = nullptr;
+                    short_ -= std::max(0, CountFor(own, n) - before);
+                }
+            }
+        }
+        if (CountFor(own, n) < n.amount) return false;
+    }
+    return true;
+}
+
+std::string Plural(const std::string& name, int n) {
+    if (n == 1 || name.empty() || name.back() == 's') return name;
+    return name + "s";
+}
+
+// The captain's learned recipe meant by `wanted`: the same name, else one that has all its words
+// (a plural's too), the shortest of those.
+struct Learned {
+    void* engram;
+    std::string name;
+};
+std::vector<Learned> LearnedRecipes(void* bag) {
+    std::vector<Learned> out;
+    ue::TArray<void*> items{};
+    if (!bag || !SafeRead(bag, off.items, items) || !items.data) return out;
+    for (int i = 0; i < std::clamp(items.num, 0, 4000); ++i) {
+        void* item = nullptr;
+        if (!SafeRead(items.data, i * int32_t(sizeof(void*)), item) || !item || !Flag(item, "bIsEngram")) continue;
+        std::string name = ue::ReadFString(item, off.itemName, 64);
+        if (!name.empty()) out.push_back({item, std::move(name)});
+    }
+    return out;
+}
+
+std::vector<std::string> RecipeWords(const std::string& text) {
+    std::vector<std::string> out;
+    std::string w;
+    for (char c : Lower(text) + " ") {
+        if (std::isalnum(static_cast<unsigned char>(c))) w += c;
+        else if (!w.empty()) {
+            if (w.size() > 3 && w.back() == 's' && w[w.size() - 2] != 's') w.pop_back();  // spears: spear
+            out.push_back(std::move(w));
+            w.clear();
+        }
+    }
+    return out;
+}
+
+const Learned* MeantRecipe(const std::vector<Learned>& known, const std::string& wanted) {
+    const std::vector<std::string> want = RecipeWords(wanted);
+    const Learned* best = nullptr;
+    for (const Learned& l : known) {
+        const std::vector<std::string> has = RecipeWords(l.name);
+        if (has == want) return &l;
+        const bool all = !want.empty() && std::all_of(want.begin(), want.end(), [&](const std::string& w) {
+            return std::any_of(has.begin(), has.end(), [&](const std::string& h) { return h.starts_with(w); });
+        });
+        if (all && (!best || l.name.size() < best->name.size())) best = &l;
+    }
+    return best;
+}
+
+float CraftSeconds(void* engram) {
+    __try {
+        return fnTimeToCraft ? fnTimeToCraft(engram) : 0.0f;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return 0.0f;
+    }
+}
+
+bool ByHand(void* engram, void* bag) {
+    __try {
+        return !fnCraftInInventory || fnCraftInInventory(engram, bag);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return true;
+    }
+}
+
+talk::Outcome Craft(void* pawn, void* sailor, const talk::Order& order) {
+    void* bag = Value<void*>(pawn, off.inventory);
+    if (!bag || !Value<void*>(sailor, off.inventory)) return {false, "They have nowhere to put what they'd make."};
+    const std::vector<Learned> known = LearnedRecipes(bag);
+    const Learned* l = MeantRecipe(known, order.gather);
+    if (!l) {
+        std::string close;
+        for (const std::string& w : RecipeWords(order.gather))
+            for (const Learned& k : known)
+                if (Lower(k.name).find(w) != std::string::npos && close.size() < 160 && close.find(k.name) == std::string::npos)
+                    close += (close.empty() ? "" : ", ") + k.name;
+        return {false, "The captain hasn't learned to make " + order.gather + "." + (close.empty() ? "" : " Learned, and alike: " + close + ".")};
+    }
+    if (!ByHand(l->engram, bag)) return {false, l->name + " can't be made by hand; it takes a workshop (smithy, loom, forge...), and sailors don't work at those yet."};
+    void* cls = ue::ClassOf(l->engram);
+    void* recipe = cls ? ue::DefaultObject(cls) : nullptr;
+    const std::vector<Need> needs = recipe ? NeedsOf(recipe) : std::vector<Need>{};
+    if (needs.empty()) return {false, l->name + " can't be made: its recipe can't be read."};
+    const int can = Possible(Sources(pawn, sailor), needs);
+    if (can < 1) return {false, "There isn't enough for even one " + l->name + ", in the sailor's bag, the captain's or the containers nearby. It takes " + Needs(recipe) + "."};
+    const int n = std::min(order.amount, can);
+    const float each = std::max(2.0f, CraftSeconds(l->engram));
+    Work w{sailor, NameOf(sailor), l->name, cls, n, 0, order.forSelf, each, ue::WorldTime() + each};
+    g_works.push_back(w);
+    log::Info("crew: {} makes {} {} ({:.0f} s each){}", ue::ObjectName(sailor), n, l->name, each, order.forSelf ? ", for themselves" : "");
+    std::string text = std::format("Making {} {}, about {:.0f} seconds each{}.", n, Plural(l->name, n), each,
+                                   order.forSelf ? ", to keep" : ", for the captain's bag");
+    if (n < order.amount) text += std::format(" There's only enough for {}, not {}; it takes {} each.", n, order.amount, Needs(recipe));
+    return {true, text};
+}
+
+void Works() {
+    void* world = ue::World();
+    if (world != g_workWorld) g_works.clear(), g_workWorld = world;
+    void* pawn = ue::LocalPawn();
+    if (!pawn || g_works.empty()) return;
+    const double now = ue::WorldTime();
+    for (auto it = g_works.begin(); it != g_works.end();) {
+        Work& w = *it;
+        if (!ue::IsLive(w.actor) || !Alive(w.actor)) {
+            it = g_works.erase(it);
+            continue;
+        }
+        if (now < w.next) {
+            ++it;
+            continue;
+        }
+        void* recipe = ue::DefaultObject(w.cls);
+        const std::vector<Need> needs = recipe ? NeedsOf(recipe) : std::vector<Need>{};
+        void* own = Value<void*>(w.actor, off.inventory);
+        void* bag = Value<void*>(pawn, off.inventory);
+        bool ok = !needs.empty() && own && bag && TakeFor(pawn, w.actor, needs) && Recipe(recipe, own, true) == 1;
+        if (ok) ok = AddItems(w.cls, w.forSelf ? own : bag, 1);
+        if (ok) ++w.made, w.next = now + w.each;
+        const std::string what = std::format("{} {}", w.made, Plural(w.item, w.made));
+        if (!ok) {
+            log::Info("crew: {} stopped making {} after {}", ue::ObjectName(w.actor), w.item, w.made);
+            talk::Happened(std::format("{} stopped making {} after {}: what it takes ran out ({})", w.sailor, Plural(w.item, 2), what,
+                                       recipe ? Needs(recipe) : std::string("?")));
+        } else if (w.made >= w.wanted) {
+            log::Info("crew: {} made {}", ue::ObjectName(w.actor), what);
+            talk::Happened(w.forSelf ? std::format("{} finished making {} and kept them", w.sailor, what)
+                                     : std::format("{} finished making {} and put them in the captain's bag", w.sailor, what));
+        } else {
+            ++it;
+            continue;
+        }
+        it = g_works.erase(it);
+    }
 }
 
 std::string TripText(const Trip& t) {
@@ -1919,7 +2179,8 @@ talk::Outcome CarryOut(const talk::Order& order) {
     }
 
     if (order.what == "leave_station") return LeaveStation(order);
-    if (order.what == "make_fire" || order.what == "gather" || order.what == "fetch" || order.what == "use_container" || order.what == "man_station") {
+    if (order.what == "make_fire" || order.what == "gather" || order.what == "fetch" || order.what == "use_container" || order.what == "man_station" ||
+        order.what == "craft") {
         const int id = order.who.empty() ? 0 : order.who.front();
         const auto known = std::find_if(g_crew.begin(), g_crew.end(), [id](const Known& k) { return k.id == id; });
         if (known == g_crew.end() || !ue::IsLive(known->actor)) return {false, "That sailor isn't here."};
@@ -1927,6 +2188,7 @@ talk::Outcome CarryOut(const talk::Order& order) {
         if (order.what == "gather") return Gather(pawn, known->actor, order.gather);
         if (order.what == "fetch") return Fetch(pawn, known->actor, order.gather);
         if (order.what == "man_station") return ManStation(known->actor, order.container);
+        if (order.what == "craft") return Craft(pawn, known->actor, order);
         if (order.what == "use_container") {
             if (!origAllowViewing) return {false, "They can't get at containers."};
             return UseContainer(pawn, order);
@@ -2087,6 +2349,8 @@ bool Init() {
     find(fnItemClass, "UPrimalItem::GetPrivateStaticClass", 1);
     find(fnMeets, "UPrimalItem::TestMeetsCraftingRequirementsPercent", 4);
     find(fnConsume, "UPrimalItem::ConsumeCraftingRequirementsPercent", 4);
+    fnTimeToCraft = reinterpret_cast<CraftTimeFn>(pdb::Address("UPrimalItem::GetTimeToCraftBlueprint", 0));
+    fnCraftInInventory = reinterpret_cast<ByHandFn>(pdb::Address("UPrimalItem::CanCraftInInventory", 1));
     find(fnSerial, "FUObjectArray::AllocateSerialNumber", 1);
     g_objects = reinterpret_cast<void*>(pdb::Address("GUObjectArray"));
     if (!g_objects) log::Error("crew: GUObjectArray not found"), ok = false;
@@ -2123,6 +2387,7 @@ void Update() {
     if (!fnOverlap) return;
     RunErrands();
     Trips();
+    Works();
     Returns();
     if (void* pawn = ue::LocalPawn(); pawn && Value<uint8_t>(pawn, off.role) == kAuthority && Alive(pawn)) {
         Steer(pawn);

@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cfloat>
 #include <cmath>
 #include <mutex>
@@ -335,8 +336,16 @@ void RenderFrame() {
 
 HRESULT STDMETHODCALLTYPE PresentDetour(IDXGISwapChain* swapChain, UINT sync, UINT flags) {
     if (!g_imguiReady && !g_swapChain) g_imguiReady = InitImGui(swapChain);
+    using Clock = std::chrono::steady_clock;
+    const auto start = Clock::now();
     if (g_imguiReady && swapChain == g_swapChain && !(flags & DXGI_PRESENT_TEST)) RenderFrame();
-    return origPresent(swapChain, sync, flags);
+    const auto drawn = Clock::now();
+    const HRESULT result = origPresent(swapChain, sync, flags);
+    const double ours = std::chrono::duration<double, std::milli>(drawn - start).count();
+    const double present = std::chrono::duration<double, std::milli>(Clock::now() - drawn).count();
+    if (ours > 500) log::Info("slow frame: our drawing took {:.0f} ms", ours);
+    if (present > 500) log::Info("slow frame: presenting took {:.0f} ms", present);
+    return result;
 }
 
 HRESULT STDMETHODCALLTYPE ResizeBuffersDetour(IDXGISwapChain* swapChain, UINT count, UINT w, UINT h,

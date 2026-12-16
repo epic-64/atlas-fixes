@@ -181,6 +181,7 @@ target_link_libraries(hud_preview PRIVATE imgui d3d11 windowscodecs ole32)
 # Talks to a made-up crew from the command line, to try voices and answers without the game.
 add_executable(talk_test
     tools/talk_test/main.cpp
+    src/core/config.cpp
     src/core/http.cpp
     src/core/log.cpp
     src/core/secrets.cpp

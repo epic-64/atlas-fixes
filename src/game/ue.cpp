@@ -3,6 +3,7 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <chrono>
 #include <map>
 #include <unordered_map>
 
@@ -63,9 +64,17 @@ std::string Narrow(const wchar_t* s, int len) {
     return out;
 }
 
+// A freeze, found: the game's own tick against ours, each logged when it takes half a second.
 void __fastcall EngineTickDetour(void* self, float deltaSeconds, bool idleMode) {
+    using Clock = std::chrono::steady_clock;
+    const auto start = Clock::now();
     origEngineTick(self, deltaSeconds, idleMode);
+    const auto between = Clock::now();
     if (tickCallback) tickCallback(deltaSeconds);
+    const double game = std::chrono::duration<double, std::milli>(between - start).count();
+    const double ours = std::chrono::duration<double, std::milli>(Clock::now() - between).count();
+    if (game > 500) log::Info("slow frame: the game's tick took {:.0f} ms", game);
+    if (ours > 500) log::Info("slow frame: our tick took {:.0f} ms", ours);
 }
 
 }  // namespace

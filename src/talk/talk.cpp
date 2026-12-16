@@ -146,6 +146,22 @@ const Json& Tools() {
                 "additionalProperties": false
             }
         })");
+        Json craft = Json::parse(R"({
+            "name": "craft",
+            "description": "One sailor makes something by hand, as the captain could from the inventory (a spear, a pick, bandages...), only what the captain has learned. They take what it needs from their own bag, then the captain's, then the captain's containers nearby, and work on it while doing whatever else they do; each piece takes its usual crafting time. What they make goes into the captain's bag, unless it's for themselves. Until done they're busy with it. The result says when it can't be made, and why.",
+            "strict": true,
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "sailor": {"type": "integer", "description": "Number of the sailor from the situation."},
+                    "item": {"type": "string", "description": "What to make, in plain words: spear, stone pick, bandage."},
+                    "amount": {"type": "integer", "description": "How many; 1 if the captain doesn't say."},
+                    "for_self": {"type": "boolean", "description": "True when the captain says it's for the sailor to keep (\"make yourself a spear\"); then they keep it. Otherwise false."}
+                },
+                "required": ["sailor", "item", "amount", "for_self"],
+                "additionalProperties": false
+            }
+        })");
         Json all = Json::array();
         all.push_back(std::move(crew));
         all.push_back(std::move(sails));
@@ -153,6 +169,7 @@ const Json& Tools() {
         all.push_back(std::move(fetch));
         all.push_back(std::move(box));
         all.push_back(std::move(station));
+        all.push_back(std::move(craft));
         return all;
     }();
     return tools;
@@ -342,6 +359,14 @@ Outcome Run(const Json& call, const Scene& scene) {
         moves("take", order.take);
         order.fire = input.value("fire", "leave");
         if (order.fire == "leave") order.fire.clear();
+    } else if (name == "craft") {
+        order.what = name;
+        if (const int id = input.value("sailor", 0); Find(scene, id)) order.who.push_back(id);
+        if (order.who.empty()) return {false, "That sailor isn't within earshot."};
+        order.gather = input.value("item", "");
+        order.amount = std::clamp(input.value("amount", 1), 1, 50);
+        order.forSelf = input.value("for_self", false);
+        if (order.gather.empty()) return {false, "Make what?"};
     } else if (name == "set_sails") {
         const std::string sails = input.value("sails", "");
         if (sails != "open" && sails != "close") return {false, "Sails can only be opened or closed."};
