@@ -15,6 +15,7 @@
 #include <mutex>
 #include <thread>
 
+#include "core/config.h"
 #include "core/log.h"
 #include "core/secrets.h"
 #include "talk/audio.h"
@@ -530,6 +531,7 @@ void Handle(Job job) {
 
 // Now and then, when it's been quiet, a sailor brings up what worries them. Talk thread.
 bool Unasked(Job& job) {
+    if (!config::GetBool("talk:enabled", true)) return false;
     const Scene scene = CurrentScene();
     const double now = Now();
     for (auto it = g_seenSince.begin(); it != g_seenSince.end();)  // gone ones start over
@@ -575,7 +577,7 @@ void Loop() {
 void Add(Job job) {
     {
         std::lock_guard lock(g_mutex);
-        if (!g_started) return;
+        if (!g_started || !config::GetBool("talk:enabled", true)) return;  // off: nothing is sent anywhere
         g_view.problem.clear();
         g_jobs.push_back(std::move(job));
     }

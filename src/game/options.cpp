@@ -474,7 +474,8 @@ void Opened(void* menu) {
     Choices choices(all.size());
     for (size_t i = 0; i < all.size(); ++i) {
         if (all[i].kind != Kind::Choice) continue;
-        choices[i] = ListTexts(WidgetOf(menu, int(i)));
+        const bool ours_ = all[i].store == Store::Setting;  // ours have no widget in the game's menu
+        if (!ours_) choices[i] = ListTexts(WidgetOf(menu, int(i)));
         if (!all[i].choices) continue;
         const std::string names = all[i].choices;
         std::vector<std::string> ours;
@@ -483,7 +484,7 @@ void Opened(void* menu) {
             ours.push_back(names.substr(at, next - at));
             at = next + 1;
         }
-        if (ours.size() <= choices[i].size()) choices[i] = std::move(ours);
+        if (ours_ || ours.size() <= choices[i].size()) choices[i] = std::move(ours);
         else log::Error("options: \"{}\" has only {} choices", all[i].name, choices[i].size());
     }
     g_choices = std::make_shared<const Choices>(std::move(choices));

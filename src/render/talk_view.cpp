@@ -8,6 +8,7 @@
 
 #include <imgui.h>
 
+#include "core/config.h"
 #include "render/fonts.h"
 #include "render/icons.h"
 #include "render/ui_kit.h"
@@ -97,6 +98,7 @@ bool TakeKey(UINT msg, WPARAM wp, LPARAM lp, bool ready, bool& forImGui) {
         forImGui = msg >= WM_KEYFIRST && msg <= WM_KEYLAST;
         return forImGui && !up;  // the game hears keys being let go, or the character would walk on
     }
+    if (!config::GetBool("talk:enabled", true)) return false;  // B and Enter are the game's again
     const bool again = (lp & (1 << 30)) != 0;
     if (down && wp == kTalkKey) {
         if (!again && !g_held.exchange(true)) talk::StartListening();
