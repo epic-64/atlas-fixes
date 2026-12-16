@@ -571,6 +571,11 @@ bool Brief(state::Atlas& out) {
     return true;
 }
 
+bool Here(state::Atlas& out) {
+    const auto world = world_map::Get();
+    return g_ok && world && ReadPlayer(*world, out) && out.here;
+}
+
 void AddMarker(float x, float y, std::string name, uint32_t color) {
     std::lock_guard lock(g_mutex);
     g_requests.push_back({true, x, y, std::move(name), color});

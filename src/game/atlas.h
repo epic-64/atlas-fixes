@@ -25,4 +25,7 @@ void Update();
 // discoveries, as in Read() but without the page (nothing of the fog). For the crew's advice.
 bool Brief(state::Atlas& out);
 
+// Game thread: only where the player is on the world map (out.here, x, y, yaw). Cheap.
+bool Here(state::Atlas& out);
+
 }  // namespace af::atlas

@@ -146,6 +146,14 @@ void* Spawn(void* world, void* cls, const Vec3& at, const Vec3& rotation) {
     }
 }
 
+void* SpawnLevelled(void* world, void* cls, const Vec3& at, const Vec3& rotation, int level) {
+    __try {
+        return fnSpawnDino(world, &cls, &at, &rotation, 1.0f, 0, false, level > 0, true, 1.0f, level, false, 0);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return nullptr;
+    }
+}
+
 void* SpawnSailor(void* world, void* cls, const Vec3& at, const Vec3& rotation) {
     __try {
         return fnSpawnDino(world, &cls, &at, &rotation, 1.0f, 0, false, false, true, 1.0f, 0, false, 0);
@@ -698,6 +706,51 @@ bool GroundAt(void* world, const float from[3], float ground[3]) {
 
 void* SpawnActorAt(void* world, void* cls, const float at[3], float yaw) {
     return fnSpawn && fnParams && cls ? Spawn(world, cls, {at[0], at[1], at[2]}, {0, yaw, 0}) : nullptr;
+}
+
+bool GroundBetween(void* world, const float from[3], float above, float below, float ground[3]) {
+    if (!fnGround || !fnOceanZ) return false;
+    Vec3 found{};
+    float water = -1e9f;
+    if (!Ground(world, {from[0], from[1], from[2]}, found, water, above, below) || found.z < water + 50) return false;
+    ground[0] = found.x, ground[1] = found.y, ground[2] = found.z;
+    return true;
+}
+
+void* SpawnCreatureAt(void* world, void* cls, const float at[3], float yaw, int level) {
+    if (!fnSpawnDino || !cls) return nullptr;
+    void* actor = SpawnLevelled(world, cls, {at[0], at[1], at[2] + kMiddle}, {0, yaw, 0}, level);
+    if (actor) ue::WriteBoolProperty(actor, "bPreventSaving", true);
+    return actor;
+}
+
+void* SpawnMeshAt(void* world, const wchar_t* mesh, const float at[3], float yaw) {
+    if (!fnSpawn || !fnLoadObject || !fnMeshClass || !fnMeshActorClass || !fnSetMobility || !fnSetMesh || off.meshComponent < 0) return nullptr;
+    void* m = LoadMesh(mesh);
+    if (!m) return nullptr;
+    const Vec3 ground{at[0], at[1], at[2]};
+    void* actor = SpawnMesh(world, m, ground, {0, yaw, 0});
+    if (!actor) return nullptr;
+    Vec3 o{}, e{};
+    if (fnBounds) MeshBounds(actor, o, e);
+    if (e.z > 0 && std::fabs(o.z - e.z - ground.z) > 3 && fnSetLocation) MoveTo(actor, {ground.x, ground.y, ground.z + (ground.z - (o.z - e.z))});
+    return actor;
+}
+
+void RemoveActor(void* actor) { Remove(actor); }
+
+bool BuiltNear(void* world, const float at[3], float radius, int team) {
+    if (!fnOverlap) return false;
+    for (void* actor : Around(world, {at[0], at[1], at[2]}, radius, kStructureGroup)) {
+        int32_t its = -1;
+        if (SafeRead(actor, off.team, its) && its == team) return true;
+    }
+    return false;
+}
+
+bool IsDead(const void* character) {
+    bool dead = false;
+    return !ue::IsLive(character) || (ue::ReadBoolProperty(character, "bIsDead", dead) && dead);
 }
 
 bool Init() {

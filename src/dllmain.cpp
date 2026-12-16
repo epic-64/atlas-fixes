@@ -11,6 +11,7 @@
 #include "game/atlas.h"
 #include "game/state.h"
 #include "game/camps.h"
+#include "game/skeleton_camps.h"
 #include "game/canvas_text.h"
 #include "game/costs.h"
 #include "game/survival.h"
@@ -83,6 +84,7 @@ void OnGameTick(float delta) {
     Timed("af::ship_spots::Update", [&] { af::ship_spots::Update(); });
     Timed("af::pirates::Update", [&] { af::pirates::Update(); });
     Timed("af::camps::Update", [&] { af::camps::Update(); });
+    Timed("af::skeleton_camps::Update", [&] { af::skeleton_camps::Update(); });
     Timed("af::costs::Update", [&] { af::costs::Update(); });
     Timed("af::survival::Update", [&] { af::survival::Update(); });
     Timed("af::crew::Update", [&] { af::crew::Update(); });
@@ -138,6 +140,7 @@ DWORD WINAPI InitThread(LPVOID) {
     if (!ship_spots::Init()) log::Error("places on ships unavailable");
     if (!pirates::Init()) log::Error("pirate ships unavailable");
     if (!camps::Init()) log::Error("sailors' camps unavailable");
+    if (!skeleton_camps::Init()) log::Error("skeleton camps unavailable");
     if (!costs::Init()) log::Error("the cheaper smithy unavailable");
     if (!survival::Init()) log::Error("gentler survival unavailable");
     footpath::Init();

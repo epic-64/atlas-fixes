@@ -138,6 +138,14 @@ struct Ingredient {
     int carried = 0;  // at a station: what the player carries
 };
 
+// What using (eating, drinking) an item does: a stat it changes, or a buff it gives.
+struct ItemEffect {
+    std::string what;    // "Vitamin C", "Food"; a buff's name
+    std::string amount;  // "+20", "+5% of max", "+30 over 60 s"; a buff's duration, or empty
+    std::string about;   // a buff's description, or empty
+    int good = 1;        // 1 good, -1 bad, 0 neither
+};
+
 // Whether an item can be repaired right now, or why not.
 enum class Repair : int {
     No,       // whole, or not repairable at all
@@ -185,6 +193,7 @@ struct InventoryItem {
     bool fixed = false;          // belongs to the open station, as a shipyard's own recipes do: not for taking
     const void* cls = nullptr;   // its UClass: the same for every stack of a kind
     bool accepted = true;        // the open storage box would take it now
+    std::vector<ItemEffect> effects;  // of using it, for food, drink and medicine
 };
 
 // A recipe the player has learned (an engram in their inventory), for the crafting tab.

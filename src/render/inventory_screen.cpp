@@ -377,6 +377,30 @@ bool ActionButton(const char* label, bool primary, float width, float S) {
     return ColorButton(label, primary ? Mix(kPanel, kXp, 0.45f) : Mix(kPanel, kWhite, 0.08f), kWhite, width, S);
 }
 
+float TextWidth(ImFont* font, const char* text);
+std::string Shorten(ImFont* font, std::string text, float maxW);
+
+// What using it does: the stat or buff on the left, the amount on the right (green for good,
+// red for bad), a buff's description wrapped under it. Returns the y below them.
+float EffectRows(ImDrawList* dl, const std::vector<state::ItemEffect>& list, float x, float y, float w, float A, float S) {
+    const fonts::Set& f = ScreenFonts();
+    for (const state::ItemEffect& e : list) {
+        const Rgb c = e.good > 0 ? kGood : e.good < 0 ? kDanger : kWhite;
+        const float aw = e.amount.empty() ? 0 : TextWidth(f.text, e.amount.c_str());
+        dl->AddText(f.text, f.text->FontSize, ImVec2(x + w - aw, y), Col(c, (e.good ? 1.0f : 0.8f) * A), e.amount.c_str());
+        const std::string what = Shorten(f.text, e.what, w - aw - 12 * S);
+        dl->AddText(f.text, f.text->FontSize, ImVec2(x, y), Col(kWhite, 0.9f * A), what.c_str());
+        y += f.text->FontSize + 3 * S;
+        if (!e.about.empty()) {
+            const ImVec2 size = f.label->CalcTextSizeA(f.label->FontSize, FLT_MAX, w, e.about.c_str());
+            dl->AddText(f.label, f.label->FontSize, ImVec2(x, y), Col(kWhite, 0.62f * A), e.about.c_str(), nullptr, w);
+            y += size.y + 4 * S;
+        }
+        y += 3 * S;
+    }
+    return y;
+}
+
 // Needed resources as rows: icon, name, and what you have against what it takes (red when
 // short). Returns the y below them.
 float IngredientRows(ImDrawList* dl, const std::vector<state::Ingredient>& list, float x, float y, float w, float A, float S) {
@@ -450,6 +474,12 @@ void Details(const InventoryItem* it, ImVec2 a, ImVec2 b, float A, float S) {
         Rgb c = Spoil(it->spoilTime > 0 ? it->spoilLeft / it->spoilTime : 1);
         ImGui::SetCursorScreenPos(ImVec2(x, ImGui::GetCursorScreenPos().y));
         ImGui::TextColored(ImVec4(c.r, c.g, c.b, 1), it->quantity > 1 ? "Next spoils in %s" : "Spoils in %s", t);
+    }
+    if (!it->effects.empty()) {
+        float ey = ImGui::GetCursorScreenPos().y + 8 * S;
+        SectionLabel(dl, ImVec2(x, ey), "When used", A);
+        ey = EffectRows(dl, it->effects, x, ey + f.label->FontSize + 6 * S, w, A, S);
+        ImGui::SetCursorScreenPos(ImVec2(x, ey - 4 * S));
     }
     if (!it->repairNeeds.empty() && (it->repair == state::Repair::Ready || it->repair == state::Repair::Missing)) {
         float ry = ImGui::GetCursorScreenPos().y + 8 * S;
@@ -1907,6 +1937,11 @@ void StorageItem(const state::Inventory& inv, ImVec2 a, ImVec2 b, float A, float
     if (it->spoilLeft >= 0) {
         FormatRemaining(t, sizeof(t), it->spoilLeft);
         row(all > 1 ? "Next spoils in" : "Spoils in", t, Spoil(it->spoilTime > 0 ? it->spoilLeft / it->spoilTime : 1));
+    }
+    if (!it->effects.empty()) {
+        y += 6 * S;
+        SectionLabel(dl, ImVec2(x, y), "When used", A);
+        y = EffectRows(dl, it->effects, x, y + f.label->FontSize + 6 * S, w, A, S);
     }
 
     // Buttons, from the bottom up.

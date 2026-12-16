@@ -22,5 +22,16 @@ std::string TestStatus();   // any thread; one line on how the test is going, or
 void* LoadActorClass(const wchar_t* path);
 bool GroundAt(void* world, const float from[3], float ground[3]);  // below or a little above `from`, not in water
 void* SpawnActorAt(void* world, void* cls, const float at[3], float yaw);
+// The ground anywhere from `above` cm over `from` to `below` cm under it; false in water or none.
+bool GroundBetween(void* world, const float from[3], float above, float below, float ground[3]);
+// A creature or person of class `cls` at `at` (on the ground: lifted to stand on it), at `level`
+// (0: as the game picks), standing guard where it is.
+void* SpawnCreatureAt(void* world, void* cls, const float at[3], float yaw, int level);
+// A plain mesh from the game ("/Game/.../SM_X.SM_X"), stood on the ground at `at`.
+void* SpawnMeshAt(void* world, const wchar_t* mesh, const float at[3], float yaw);
+void RemoveActor(void* actor);  // destroys it if it's still there
+bool IsDead(const void* character);
+// Whether any structure of team `team` stands within `radius` cm of `at`.
+bool BuiltNear(void* world, const float at[3], float radius, int team);
 
 }  // namespace af::camps

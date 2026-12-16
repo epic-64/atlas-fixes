@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <atomic>
 #include <climits>
+#include <cmath>
 #include <format>
 #include <functional>
 #include <mutex>
@@ -29,6 +30,9 @@ struct {
     int32_t currentWeapon = -1, weaponItem = -1;
     int32_t itemId = -1, itemIcon = -1, quantity = -1, maxQuantity = -1, name = -1, customName = -1;
     int32_t description = -1, category = -1, itemType = -1, equipType = -1, qualityIndex = -1, nextSpoil = -1;
+    // Effects of use: UPrimalItem::UseItemAddCharacterStatusValues (FUseItemAddCharacterStatusValue) and its buff
+    int32_t useValues = -1, useSize = -1, useAmount = -1, useFlags = -1, useSpeed = -1, useType = -1;
+    int32_t useBuff = -1, buffDescription = -1, buffName = -1, buffAbout = -1, buffHide = -1, buffLasts = -1;
     // Levelling (UPrimalCharacterStatusComponent arrays, one entry per status value)
     int32_t status = -1, pointsApplied = -1, gainPerPoint = -1, gainIsPercent = -1, baseMax = -1;
     int32_t canLevelValue = -1, dontUseValue = -1, hideValue = -1, experience = -1;
@@ -476,6 +480,8 @@ std::vector<void*> ReadItemArray(const void* inventory, int32_t offset, int limi
     return out;
 }
 
+std::vector<state::ItemEffect> Effects(void* item);
+
 bool ReadItem(void* item, void* controller, double now, state::InventoryItem& it) {
     if (!SafeRead(item, off.itemId, it.id) || !it.id.Valid()) return false;
     if (Flag(item, "bIsEngram") || Flag(item, "bHideFromInventoryDisplay")) return false;  // recipes: ReadRecipes
@@ -508,6 +514,7 @@ bool ReadItem(void* item, void* controller, double now, state::InventoryItem& it
     it.canSlot = Flag(item, "bCanSlot");
     it.blueprint = Flag(item, "bIsBlueprint");
     it.cls = ue::ClassOf(item);
+    if (it.type == state::ItemType::Consumable) it.effects = Effects(item);
 
     float spoilTime = 0;
     double next = 0;
@@ -523,6 +530,71 @@ bool ReadItem(void* item, void* controller, double now, state::InventoryItem& it
 }
 
 constexpr int kStats = int(state::kStatusNames.size());
+
+std::string Number(float v) {
+    const float a = std::fabs(v);
+    return a >= 10 || a == std::floor(a) ? std::format("{:.0f}", v) : std::format("{:.1f}", v);
+}
+
+std::string Lasting(float seconds) {
+    if (seconds >= 3600) return std::format("{} h {:02} min", int(seconds / 3600), int(seconds / 60) % 60);
+    if (seconds >= 120) return std::format("{} min", int(std::round(seconds / 60)));
+    return std::format("{:.0f} s", seconds);
+}
+
+// What eating or drinking it does, read off the item (the class's defaults; the same for every
+// item of a kind, so kept per class).
+std::vector<state::ItemEffect> Effects(void* item) {
+    static std::unordered_map<const void*, std::vector<state::ItemEffect>> known;
+    const void* cls = ue::ClassOf(item);
+    if (auto k = known.find(cls); k != known.end()) return k->second;
+    std::vector<state::ItemEffect> out;
+    ue::TArray<uint8_t> values{};
+    if (off.useValues >= 0 && off.useSize > 0 && SafeRead(item, off.useValues, values) && values.data && values.num > 0 && values.num < 32)
+        for (int i = 0; i < values.num; ++i) {
+            const uint8_t* v = values.data + ptrdiff_t(i) * off.useSize;
+            float amount = 0, speed = 0;
+            uint32_t flags = 0;
+            uint8_t type = 0xFF;
+            if (!SafeRead(v, off.useAmount, amount) || !SafeRead(v, off.useFlags, flags) || !SafeRead(v, off.useSpeed, speed) ||
+                !SafeRead(v, off.useType, type) || type >= state::kStatusNames.size() || amount == 0 || !std::isfinite(amount))
+                continue;
+            // The bits in order: percent of max, percent of current, item quality, don't require
+            // less than max, over time, over time speed in seconds, continue unchanged, set value.
+            const bool ofMax = flags & 1, ofNow = flags & 2, overTime = flags & 16, inSeconds = flags & 32, set = flags & 128;
+            state::ItemEffect e;
+            e.what = state::kStatusNames[type];
+            if (set) e.amount = "to " + Number(amount);
+            else if (ofMax || ofNow) e.amount = std::format("{}{}% of {}", amount > 0 ? "+" : "", Number(amount * 100), ofMax ? "max" : "now");
+            else e.amount = (amount > 0 ? "+" : "") + Number(amount);
+            const float over = !overTime || speed <= 0 ? 0 : inSeconds ? speed : std::fabs(amount) / speed;
+            if (over >= 1) e.amount += " over " + Lasting(over);
+            const bool bad = type == 2 || type == 7;  // torpidity, weight: more is worse
+            e.good = set ? 0 : (amount > 0) != bad ? 1 : -1;
+            out.push_back(std::move(e));
+        }
+    void* buff = nullptr;
+    if (off.useBuff >= 0 && SafeRead(item, off.useBuff, buff) && buff && off.buffDescription >= 0)
+        if (const uint8_t* cdo = static_cast<const uint8_t*>(ue::DefaultObject(buff))) {
+            const uint8_t* d = cdo + off.buffDescription;
+            bool hidden = false;
+            SafeRead(d, off.buffHide, hidden);
+            state::ItemEffect e;
+            e.what = ue::ReadFString(d, off.buffName, 64);
+            e.about = ue::ReadFString(d, off.buffAbout, 300);
+            float lasts = 0;
+            if (SafeRead(cdo, off.buffLasts, lasts) && lasts > 0 && std::isfinite(lasts)) e.amount = "for " + Lasting(lasts);
+            e.good = 0;
+            if (e.what.empty()) e.what = ue::ObjectName(buff);  // unnamed: at least say which
+            if (!hidden || !e.about.empty()) out.push_back(std::move(e));
+        }
+    if (!out.empty()) {
+        std::string line;
+        for (const auto& e : out) line += std::format("{} {}{}; ", e.what, e.amount, e.about.empty() ? "" : " (" + e.about + ")");
+        log::Info("inventory: {} does {}", ue::ObjectName(cls), line);
+    }
+    return known.emplace(cls, out).first->second;
+}
 
 // What a point adds, as ServerApplyLevelUp computes it for a player: the per-level amount
 // (a fraction of the base value for "percent" stats), times the game's per-stat multiplier.
@@ -613,6 +685,18 @@ bool Init() {
     off.equipType = pdb::Offset("UPrimalItem", "MyEquipmentType");
     off.qualityIndex = pdb::Offset("UPrimalItem", "ItemQualityIndex");
     off.nextSpoil = pdb::Offset("UPrimalItem", "NextSpoilingTime");
+    off.useValues = pdb::Offset("UPrimalItem", "UseItemAddCharacterStatusValues");
+    off.useSize = pdb::SizeOf("FUseItemAddCharacterStatusValue");
+    off.useAmount = pdb::Offset("FUseItemAddCharacterStatusValue", "BaseAmountToAdd");
+    off.useFlags = pdb::Offset("FUseItemAddCharacterStatusValue", "bPercentOfMaxStatusValue");
+    off.useSpeed = pdb::Offset("FUseItemAddCharacterStatusValue", "AddOverTimeSpeed");
+    off.useType = pdb::Offset("FUseItemAddCharacterStatusValue", "StatusValueType");
+    off.useBuff = pdb::Offset("UPrimalItem", "BuffToGiveOwnerCharacter");
+    off.buffDescription = pdb::Offset("APrimalBuff", "BuffDescription");
+    off.buffName = pdb::Offset("FStatusValueModifierDescription", "ModifierName");
+    off.buffAbout = pdb::Offset("FStatusValueModifierDescription", "ModifierDescription");
+    off.buffHide = pdb::Offset("FStatusValueModifierDescription", "bPreventDrawingBuffDescription");
+    off.buffLasts = pdb::Offset("APrimalBuff", "DeactivateAfterTime");
 
     off.uiStatsPanel = pdb::Offset("UUI_Inventory", "StatsPanel");
     off.playerStatsPanel = pdb::Offset("UInventoryStatsPanel", "PlayerStatsPanel");

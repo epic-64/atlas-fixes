@@ -104,6 +104,7 @@ add_library(atlas_fixes SHARED
     src/game/ship_spots.cpp
     src/game/pirates.cpp
     src/game/camps.cpp
+    src/game/skeleton_camps.cpp
     src/game/shipyards.cpp
     src/game/save_guard.cpp
     src/core/crash_log.cpp
