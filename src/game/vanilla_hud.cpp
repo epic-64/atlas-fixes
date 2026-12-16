@@ -233,6 +233,30 @@ void __fastcall ShowOverlayTooltipDetour(void* overlay, void* controller, void* 
                            screenOffset, priority);
 }
 
+// Opening an inventory, the game's inventory panel (UInventoryPanelWidget::ShowCraftables) saves
+// all the game's settings to GameUserSettings.ini, whether or not anything changed. That write
+// has been seen to hold the game for 5 seconds and more while Windows opened the file. Skipped
+// there: what the panel remembers (show craftables or not) is written with the next real save.
+using VoidFn = void(__fastcall*)(void* self);
+VoidFn origShowCraftables = nullptr, origSaveSettings = nullptr;
+bool g_inCraftables = false;  // game thread
+
+void __fastcall ShowCraftablesDetour(void* panel) {
+    g_inCraftables = true;
+    origShowCraftables(panel);
+    g_inCraftables = false;
+}
+
+void __fastcall SaveSettingsDetour(void* settings) {
+    if (g_inCraftables) {
+        static bool logged = false;
+        if (!logged) log::Info("vanilla_hud: the inventory panel's settings save skipped (it froze the game)");
+        logged = true;
+        return;
+    }
+    origSaveSettings(settings);
+}
+
 void LogTree(const std::vector<Node>& nodes) {
     log::Info("HUD widget tree ({} widgets):", nodes.size());
     for (const Node& n : nodes)
@@ -273,6 +297,11 @@ bool InstallHooks() {
     if (!show || !hooks::Install("UUI_HudOverlay::ShowOverlayTooltip", show, &ShowOverlayTooltipDetour, &origShowOverlayTooltip)) return false;
     off.health = pdb::Offset("APrimalTargetableActor", "Health");
     off.maxHealth = pdb::Offset("APrimalTargetableActor", "MaxHealth");
+    const uintptr_t craftables = pdb::Address("UInventoryPanelWidget::ShowCraftables", 0);
+    const uintptr_t save = pdb::Address("UGameUserSettings::SaveSettings", 0);
+    if (!craftables || !save || !hooks::Install("UGameUserSettings::SaveSettings", save, &SaveSettingsDetour, &origSaveSettings) ||
+        !hooks::Install("UInventoryPanelWidget::ShowCraftables", craftables, &ShowCraftablesDetour, &origShowCraftables))
+        log::Error("vanilla_hud: the inventory panel still saves the settings when it opens");
     uintptr_t draw = pdb::Address("APrimalStructure::DrawStructureTooltip", 2);
     if (off.health < 0 || off.maxHealth < 0 || !draw ||
         !hooks::Install("APrimalStructure::DrawStructureTooltip", draw, &DrawStructureTooltipDetour, &origDrawStructureTooltip))
