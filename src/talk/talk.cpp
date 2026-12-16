@@ -148,7 +148,7 @@ const Json& Tools() {
         })");
         Json craft = Json::parse(R"({
             "name": "craft",
-            "description": "One sailor makes something by hand, as the captain could from the inventory (a spear, a pick, bandages...), only what the captain has learned. They take what it needs from their own bag, then the captain's, then the captain's containers nearby, and work on it while doing whatever else they do; each piece takes its usual crafting time. What they make goes into the captain's bag, unless it's for themselves. Until done they're busy with it. The result says when it can't be made, and why.",
+            "description": "One sailor makes something by hand, as the captain could from the inventory (a spear, a pick, bandages...), only what the captain has learned. They take what it needs from their own bag, then the captain's, then the captain's containers nearby, and work on it while doing whatever else they do; each piece takes its usual crafting time. What they make goes into the captain's bag, unless it's for themselves: then they put it on or take it in hand as soon as it's done, with no equip order needed. Several craft orders for one sailor are made one after the other, in order. Until done they're busy with it. The result says when it can't be made, and why.",
             "strict": true,
             "input_schema": {
                 "type": "object",
@@ -176,6 +176,22 @@ const Json& Tools() {
                 "additionalProperties": false
             }
         })");
+        Json handOver = Json::parse(R"({
+            "name": "hand_over",
+            "description": "One sailor takes off armour or clothes, puts away what they hold, and with to_captain gives things to the captain: what they wear, hold or carry goes into the captain's bag. Without to_captain, what comes off stays in their own bag. What each sailor wears, holds and carries is in the situation.",
+            "strict": true,
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "sailor": {"type": "integer", "description": "Number of the sailor from the situation."},
+                    "items": {"type": "array", "description": "What, by name as the situation lists it or in plain words; empty with everything.", "items": {"type": "string"}},
+                    "everything": {"type": "boolean", "description": "All they wear, hold and carry."},
+                    "to_captain": {"type": "boolean", "description": "True: into the captain's bag. False: only taken off or put away."}
+                },
+                "required": ["sailor", "items", "everything", "to_captain"],
+                "additionalProperties": false
+            }
+        })");
         Json all = Json::array();
         all.push_back(std::move(crew));
         all.push_back(std::move(sails));
@@ -185,6 +201,7 @@ const Json& Tools() {
         all.push_back(std::move(station));
         all.push_back(std::move(craft));
         all.push_back(std::move(equip));
+        all.push_back(std::move(handOver));
         return all;
     }();
     return tools;
@@ -390,6 +407,16 @@ Outcome Run(const Json& call, const Scene& scene) {
             for (const Json& i : input["items"])
                 if (i.is_string() && !i.get<std::string>().empty() && order.items.size() < 8) order.items.push_back(i.get<std::string>());
         if (order.items.empty()) return {false, "Put on what?"};
+    } else if (name == "hand_over") {
+        order.what = name;
+        if (const int id = input.value("sailor", 0); Find(scene, id)) order.who.push_back(id);
+        if (order.who.empty()) return {false, "That sailor isn't within earshot."};
+        if (input.contains("items") && input["items"].is_array())
+            for (const Json& i : input["items"])
+                if (i.is_string() && !i.get<std::string>().empty() && order.items.size() < 16) order.items.push_back(i.get<std::string>());
+        order.everything = input.value("everything", false);
+        order.toCaptain = input.value("to_captain", false);
+        if (order.items.empty() && !order.everything) return {false, "Hand over what?"};
     } else if (name == "set_sails") {
         const std::string sails = input.value("sails", "");
         if (sails != "open" && sails != "close") return {false, "Sails can only be opened or closed."};

@@ -53,7 +53,9 @@ struct Order {
     std::string fire;             // use_container: "light", "put_out" or "" to leave it
     int amount = 0;               // craft: how many
     bool forSelf = false;         // craft: the sailor keeps what they make
-    std::vector<std::string> items;  // equip: what to put on or take in hand
+    std::vector<std::string> items;  // equip: what to put on or take in hand; hand_over: what to take off or give
+    bool everything = false;         // hand_over: all they wear, hold and carry
+    bool toCaptain = false;          // hand_over: into the captain's bag, not only off them
 };
 struct Outcome {
     bool ok = false;

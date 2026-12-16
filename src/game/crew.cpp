@@ -260,6 +260,21 @@ EquipRemoteFn fnEquipRemote = nullptr;
 // does a player from the hotbar; failing that, the character is handed it directly.
 using UseFn = void(__fastcall*)(void* item, bool overridePlayerInput);
 using GiveWeaponFn = void(__fastcall*)(void* character, void* item);
+using UnequipWeaponFn = void(__fastcall*)(void* item, bool delayedUnequip);
+UnequipWeaponFn fnUnequipWeapon = nullptr;
+// Taking off what's worn, as UPrimalInventoryComponent::ServerEquipItemEx puts it on: the item out of
+// the inventory, then its net info back in, this time not equipped. Same item, quality and all.
+using RemoveItemFn = bool(__fastcall*)(void* inventory, const uint64_t* id, bool drop, bool secondary, bool force, bool showHud);
+using NetInfoFn = void*(__fastcall*)(void* item, void* out, bool forSending);
+using NetInfoDtorFn = void(__fastcall*)(void* info);
+using AddItemFn = void*(__fastcall*)(void* inventory, const void* info, bool equip, bool addToSlot, bool dontStack, const uint64_t* insertAfter,
+                                     bool showHud, bool dontRecalcSpoiling, bool forceIncompleteStacking, void* ownerPlayer,
+                                     bool ignoreAbsoluteMax, bool insertAtIndex, const ue::FString* folder);
+RemoveItemFn fnRemoveItem = nullptr;
+NetInfoFn fnNetInfo = nullptr;
+NetInfoDtorFn fnNetInfoDtor = nullptr;
+AddItemFn fnAddItem = nullptr;
+uint32_t g_netInfoSize = 0;
 UseFn fnUseItem = nullptr;
 GiveWeaponFn fnGiveWeapon = nullptr;
 TransferFromFn fnTransferFrom = nullptr;
@@ -298,6 +313,29 @@ bool EquipOn(void* controller, void* remote, uint64_t id) {
 bool UseItem(void* item) {
     __try {
         fnUseItem(item, true);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// The steps of taking it off; 1 done, 0 refused, -1 failed. `info`: room for an FItemNetInfo.
+int RemoveAndAddBack(void* inventory, void* item, uint64_t id, void* info) {
+    static const ue::FString kNoFolder{};
+    __try {
+        if (!fnRemoveItem(inventory, &id, false, false, false, false)) return 0;
+        fnNetInfo(item, info, false);
+        void* back = fnAddItem(inventory, info, false, false, false, nullptr, false, false, false, nullptr, false, false, &kNoFolder);
+        fnNetInfoDtor(info);
+        return back ? 1 : 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return -1;
+    }
+}
+
+bool PutAwayWeapon(void* item) {
+    __try {
+        fnUnequipWeapon(item, false);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
@@ -1188,8 +1226,15 @@ void* g_workWorld = nullptr;
 // What keeps a sailor busy, if anything.
 std::string Busy(const void* actor) {
     if (const Trip* t = TripOf(actor)) return TripText(*t);
-    for (const Work& w : g_works)
-        if (w.actor == actor) return std::format("making {} {} ({} done so far)", w.wanted, w.item, w.made);
+    int queued = 0;
+    const Work* first = nullptr;
+    for (const Work& w : g_works) {
+        if (w.actor != actor) continue;
+        if (first) ++queued;
+        else first = &w;
+    }
+    if (first) return std::format("making {} {} ({} done so far){}", first->wanted, first->item, first->made,
+                                  queued ? std::format(", then {} more order{}", queued, queued > 1 ? "s" : "") : "");
     if (std::any_of(g_returns.begin(), g_returns.end(), [&](const Return& r) { return r.actor == actor; }))
         return "lost ashore, making their way back to the ship";
     return {};
@@ -1448,16 +1493,130 @@ std::string PutOn(void* sailor, const std::string& name) {
 }
 
 talk::Outcome Equip(void* pawn, void* sailor, const talk::Order& order) {
-    std::string done, failed;
+    std::string done, failed, later;
     for (const std::string& wanted : order.items) {
+        // Still being made for themselves: put on once it's done (see Works)
+        const auto making = std::find_if(g_works.begin(), g_works.end(), [&](const Work& w) {
+            return w.actor == sailor && w.forSelf && Lower(w.item).find(Lower(wanted)) != std::string::npos;
+        });
+        if (making != g_works.end() && Bring(pawn, sailor, wanted).empty()) {
+            later += (later.empty() ? "" : ", ") + making->item;
+            continue;
+        }
         const std::string name = Bring(pawn, sailor, wanted);
         const std::string why = name.empty() ? "isn't in their bag, the captain's or the containers nearby" : PutOn(sailor, name);
         if (why.empty()) done += (done.empty() ? "" : ", ") + name;
         else failed += std::format("{}{} {}", failed.empty() ? "" : "; ", name.empty() ? wanted : name, why);
     }
-    log::Info("crew: {} equip: {} | {}", ue::ObjectName(sailor), done, failed);
-    std::string text = done.empty() ? "Nothing was put on" : "Now wears or holds: " + done;
+    log::Info("crew: {} equip: {} | {} | later: {}", ue::ObjectName(sailor), done, failed, later);
+    std::string text = done.empty() ? "Nothing was put on yet" : "Now wears or holds: " + done;
+    if (!later.empty()) text += ". Still being made, put on as soon as it's done: " + later;
     if (!failed.empty()) text += ". Not done: " + failed;
+    return {!done.empty() || !later.empty(), text + "."};
+}
+
+// What a sailor wears (in their equipped items) and what they hold (their weapon's item).
+struct Piece {
+    void* item;
+    uint64_t id;
+    std::string name;
+    int quantity;
+    bool worn, held;
+};
+std::vector<Piece> Belongings(void* sailor) {
+    std::vector<Piece> out;
+    void* own = Value<void*>(sailor, off.inventory);
+    if (!own) return out;
+    void* weapon = off.currentWeapon >= 0 ? Value<void*>(sailor, off.currentWeapon) : nullptr;
+    void* held = weapon && ue::IsLive(weapon) ? Value<void*>(weapon, off.weaponItem) : nullptr;
+    ue::TArray<void*> worn{};
+    if (off.equippedItems >= 0 && SafeRead(own, off.equippedItems, worn) && worn.data)
+        for (int i = 0; i < std::clamp(worn.num, 0, 32); ++i) {
+            void* item = nullptr;
+            uint64_t id = 0;
+            if (!SafeRead(worn.data, i * int32_t(sizeof(void*)), item) || !item || !SafeRead(item, off.itemId, id)) continue;
+            out.push_back({item, id, ue::ReadFString(item, off.itemName, 64), 1, true, false});
+        }
+    for (const Stack& s : Stacks(own)) out.push_back({s.item, s.id, s.name, s.quantity, false, s.item == held});
+    return out;
+}
+
+// The pieces meant by `wanted` (by Meant's rule over their names), worn and held ones first.
+std::vector<Piece> Matching(const std::vector<Piece>& all, const std::string& wanted) {
+    std::vector<Stack> named;
+    for (const Piece& p : all) named.push_back({p.item, nullptr, p.id, p.name, p.quantity});
+    const std::string name = Meant(named, wanted);
+    std::vector<Piece> out;
+    for (const Piece& p : all)
+        if (!name.empty() && p.name == name) out.push_back(p);
+    std::stable_sort(out.begin(), out.end(), [](const Piece& a, const Piece& b) { return (a.worn || a.held) > (b.worn || b.held); });
+    return out;
+}
+
+// Off them and into their own bag; empty if it worked, else why not.
+std::string TakeOff(void* sailor, const Piece& p) {
+    void* own = Value<void*>(sailor, off.inventory);
+    if (p.held) {
+        if (!fnUnequipWeapon || !PutAwayWeapon(p.item)) return "won't be put away";
+        void* weapon = Value<void*>(sailor, off.currentWeapon);
+        return weapon && ue::IsLive(weapon) && Value<void*>(weapon, off.weaponItem) == p.item ? "won't be put away" : "";
+    }
+    if (!p.worn) return "";
+    // Worn: neither equipping it again nor the game's transfer takes it off. Out of their
+    // inventory and back in, not worn (RemoveAndAddBack).
+    if (!own || !fnAddItem) return "won't come off";
+    std::vector<uint8_t> info(g_netInfoSize + 16);
+    void* aligned = reinterpret_cast<void*>((reinterpret_cast<uintptr_t>(info.data()) + 15) & ~uintptr_t(15));
+    ue::WriteBoolProperty(p.item, "bIsAboutToUnequip", true);  // as equipping marks it about to equip
+    const int r = RemoveAndAddBack(own, p.item, p.id, aligned);
+    if (ue::IsLive(p.item)) ue::WriteBoolProperty(p.item, "bIsAboutToUnequip", false);
+    log::Info("crew: taking off {}: {}", p.name, r == 1 ? "done" : r == 0 ? "refused" : "failed");
+    if (r < 0) return "won't come off (it went wrong)";
+    for (const Piece& q : Belongings(sailor))
+        if (q.name == p.name && q.worn) return "won't come off";
+    if (Total(own, p.name) < 1) return "came off, but went missing";
+    return "";
+}
+
+talk::Outcome HandOverGear(void* pawn, void* sailor, const talk::Order& order) {
+    void* own = Value<void*>(sailor, off.inventory);
+    void* bag = Value<void*>(pawn, off.inventory);
+    void* controller = ue::LocalPlayerController();
+    if (!own || !bag || !controller) return {false, "They can't get at their things."};
+    std::vector<Piece> chosen;
+    std::string missing;
+    const std::vector<Piece> all = Belongings(sailor);
+    if (order.everything) chosen = all;
+    for (const std::string& w : order.items) {
+        const std::vector<Piece> m = Matching(all, w);
+        if (m.empty()) missing += (missing.empty() ? "" : ", ") + w;
+        for (const Piece& p : m)
+            if (std::none_of(chosen.begin(), chosen.end(), [&](const Piece& c) { return c.item == p.item; })) chosen.push_back(p);
+    }
+    std::string done, failed;
+    for (const Piece& p : chosen) {
+        std::string why = TakeOff(sailor, p);
+        if (why.empty() && order.toCaptain) {
+            const int before = Total(bag, p.name);
+            uint64_t id = p.id;  // what was worn is back in their bag as a stack of its own
+            if (p.worn)
+                for (const Stack& st : Stacks(own))
+                    if (st.name == p.name) id = st.id;
+            g_reach = own;
+            Transfer(controller, own, id, p.quantity, false);
+            g_reach = nullptr;
+            if (Total(bag, p.name) <= before) why = "won't go into the captain's bag (it may be too full or too heavy)";
+        }
+        const std::string what = p.quantity > 1 ? std::format("{} {}", p.quantity, p.name) : p.name;
+        if (why.empty()) done += (done.empty() ? "" : ", ") + what;
+        else failed += std::format("{}{} {}", failed.empty() ? "" : "; ", what, why);
+    }
+    log::Info("crew: {} hand over ({}): {} | {} | missing: {}", ue::ObjectName(sailor), order.toCaptain ? "to the captain" : "off", done, failed, missing);
+    std::string text = done.empty() ? "Nothing changed hands"
+                       : order.toCaptain ? "Given to the captain: " + done
+                                         : "Taken off or put away, now in their bag: " + done;
+    if (!failed.empty()) text += ". Not done: " + failed;
+    if (!missing.empty()) text += ". They have no " + missing;
     return {!done.empty(), text + "."};
 }
 
@@ -1666,10 +1825,16 @@ void Works() {
     void* pawn = ue::LocalPawn();
     if (!pawn || g_works.empty()) return;
     const double now = ue::WorldTime();
+    std::set<void*> working;  // one order at a time each; the rest wait their turn
     for (auto it = g_works.begin(); it != g_works.end();) {
         Work& w = *it;
         if (!ue::IsLive(w.actor) || !Alive(w.actor)) {
             it = g_works.erase(it);
+            continue;
+        }
+        if (!working.insert(w.actor).second) {  // waiting: its first piece takes its time once it's up
+            w.next = now + w.each;
+            ++it;
             continue;
         }
         if (now < w.next) {
@@ -2337,16 +2502,20 @@ talk::Outcome CarryOut(const talk::Order& order) {
 
     if (order.what == "leave_station") return LeaveStation(order);
     if (order.what == "make_fire" || order.what == "gather" || order.what == "fetch" || order.what == "use_container" || order.what == "man_station" ||
-        order.what == "craft" || order.what == "equip") {
+        order.what == "craft" || order.what == "equip" || order.what == "hand_over") {
         const int id = order.who.empty() ? 0 : order.who.front();
         const auto known = std::find_if(g_crew.begin(), g_crew.end(), [id](const Known& k) { return k.id == id; });
         if (known == g_crew.end() || !ue::IsLive(known->actor)) return {false, "That sailor isn't here."};
-        CallOff(known->actor);  // a new order replaces whatever they were doing
+        // A new order replaces whatever they were doing; putting something on is done in a moment,
+        // beside whatever else, and doesn't.
+        // Crafting queues up behind what they're making already.
+        if (order.what != "equip" && order.what != "craft" && order.what != "hand_over") CallOff(known->actor);
         if (order.what == "gather") return Gather(pawn, known->actor, order.gather);
         if (order.what == "fetch") return Fetch(pawn, known->actor, order.gather);
         if (order.what == "man_station") return ManStation(known->actor, order.container);
         if (order.what == "craft") return Craft(pawn, known->actor, order);
         if (order.what == "equip") return Equip(pawn, known->actor, order);
+        if (order.what == "hand_over") return HandOverGear(pawn, known->actor, order);
         if (order.what == "use_container") {
             if (!origAllowViewing) return {false, "They can't get at containers."};
             return UseContainer(pawn, order);
@@ -2524,6 +2693,16 @@ bool Init() {
     fnEquipRemote = reinterpret_cast<EquipRemoteFn>(pdb::Address("AShooterPlayerController::ServerEquipToRemoteInventory", 4));
     fnUseItem = reinterpret_cast<UseFn>(pdb::Address("UPrimalItem::Use", 1));
     fnGiveWeapon = reinterpret_cast<GiveWeaponFn>(pdb::Address("APrimalCharacter::GivePrimalItemWeapon", 1));
+    fnUnequipWeapon = reinterpret_cast<UnequipWeaponFn>(pdb::Address("UPrimalItem::UnequipWeapon", 1));
+    fnRemoveItem = reinterpret_cast<RemoveItemFn>(pdb::Address("UPrimalInventoryComponent::RemoveItem", 5));
+    fnNetInfo = reinterpret_cast<NetInfoFn>(pdb::Address("UPrimalItem::GetItemNetInfo", 1));
+    fnNetInfoDtor = reinterpret_cast<NetInfoDtorFn>(pdb::Address("FItemNetInfo::~FItemNetInfo", 0));
+    fnAddItem = reinterpret_cast<AddItemFn>(pdb::Address("UPrimalInventoryComponent::AddItem", 12));
+    g_netInfoSize = pdb::SizeOf("FItemNetInfo");
+    if (!fnRemoveItem || !fnNetInfo || !fnNetInfoDtor || !fnAddItem || g_netInfoSize != 0x218) {
+        log::Error("crew: taking off worn things isn't possible (functions or FItemNetInfo changed)");
+        fnAddItem = nullptr;
+    }
     if (!fnEquipRemote) log::Error("crew: ServerEquipToRemoteInventory not found; sailors can't put things on");
     find(fnTransferFrom, "AShooterPlayerController::ServerTransferFromRemoteInventory", 6);
     find(fnMoveTo, "AAIController::MoveToLocation", 8);
