@@ -32,8 +32,8 @@ talk::Scene MakeScene() {
     s.containers = "4: Campfire, 3 m away, not lit (burns Wood, Thatch), empty\n";
     s.stations = "7: Handling Sail, toward the bow, port, 4 m away, unmanned\n";
     s.concerns = {{"captain:vitaminC", "the captain is very low on vitamin C"}, {"2:pay", "Bawdy Joe Nine Fingers hasn't been paid"}};
-    s.crew = {{1, "Feared Mary the Wanderer", true, 14, "following the captain", "defends", 3, -0.6f},
-              {2, "Bawdy Joe Nine Fingers", false, 9, "at the Handling Sail", "peaceful", 8, 0.7f}};
+    s.crew = {{1, "Feared Mary the Wanderer", true, 14, "following the captain", "defends", 3, -0.6f, "wears and holds: Cloth Shirt, Spear; carries: 2 Bandage"},
+              {2, "Bawdy Joe Nine Fingers", false, 9, "at the Handling Sail", "peaceful", 8, 0.7f, "carries: 1 Stone Pick, 3 Stone"}};
     return s;
 }
 

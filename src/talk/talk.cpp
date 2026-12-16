@@ -162,6 +162,20 @@ const Json& Tools() {
                 "additionalProperties": false
             }
         })");
+        Json equip = Json::parse(R"({
+            "name": "equip",
+            "description": "One sailor puts on armour or clothes, or takes a weapon or tool in hand. Each thing is taken from their own bag, else the captain's, else the captain's containers nearby; what they had on in its place goes back into their bag. What each sailor wears and carries is in the situation.",
+            "strict": true,
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "sailor": {"type": "integer", "description": "Number of the sailor from the situation."},
+                    "items": {"type": "array", "description": "What to put on or take in hand, by name as the situation lists it or in plain words.", "items": {"type": "string"}}
+                },
+                "required": ["sailor", "items"],
+                "additionalProperties": false
+            }
+        })");
         Json all = Json::array();
         all.push_back(std::move(crew));
         all.push_back(std::move(sails));
@@ -170,6 +184,7 @@ const Json& Tools() {
         all.push_back(std::move(box));
         all.push_back(std::move(station));
         all.push_back(std::move(craft));
+        all.push_back(std::move(equip));
         return all;
     }();
     return tools;
@@ -290,8 +305,8 @@ std::string Describe(const Scene& scene) {
     std::string out = std::format("<situation>\nThe captain is {}. {}\nWithin earshot:\n", scene.where, scene.captain);
     if (scene.crew.empty()) out += "nobody\n";
     for (const Sailor& s : scene.crew)
-        out += std::format("{}: {}, {}, level {}, {:.0f} m away, {}, {}\n", s.id, s.name, s.female ? "woman" : "man", s.level,
-                           s.distance, s.doing, s.stance);
+        out += std::format("{}: {}, {}, level {}, {:.0f} m away, {}, {}; {}\n", s.id, s.name, s.female ? "woman" : "man", s.level,
+                           s.distance, s.doing, s.stance, s.gear.empty() ? "no gear" : s.gear);
     if (const Sailor* s = Find(scene, scene.facing)) out += std::format("The captain is looking at {} ({}).\n", s->id, s->name);
     if (!scene.target.empty()) out += std::format("Target in the captain's sight: {}.\n", scene.target);
     if (!scene.away.empty()) out += "Away, out of earshot: " + scene.away + "\n";
@@ -367,6 +382,14 @@ Outcome Run(const Json& call, const Scene& scene) {
         order.amount = std::clamp(input.value("amount", 1), 1, 50);
         order.forSelf = input.value("for_self", false);
         if (order.gather.empty()) return {false, "Make what?"};
+    } else if (name == "equip") {
+        order.what = name;
+        if (const int id = input.value("sailor", 0); Find(scene, id)) order.who.push_back(id);
+        if (order.who.empty()) return {false, "That sailor isn't within earshot."};
+        if (input.contains("items") && input["items"].is_array())
+            for (const Json& i : input["items"])
+                if (i.is_string() && !i.get<std::string>().empty() && order.items.size() < 8) order.items.push_back(i.get<std::string>());
+        if (order.items.empty()) return {false, "Put on what?"};
     } else if (name == "set_sails") {
         const std::string sails = input.value("sails", "");
         if (sails != "open" && sails != "close") return {false, "Sails can only be opened or closed."};

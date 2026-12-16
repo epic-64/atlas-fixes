@@ -69,6 +69,7 @@ void Timed(const char* name, F&& f) {
 }
 
 void OnGameTick(float delta) {
+    af::crash_log::Beat();
     af::host::Update();  // before the snapshot, so it shows what was changed at once
     Timed("af::options::Update", [&] { af::options::Update(); });
     Timed("af::state::Update", [&] { af::state::Update(delta); });

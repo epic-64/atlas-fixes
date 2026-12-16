@@ -84,6 +84,7 @@ struct {
     int32_t controller = -1, forcedTarget = -1, forcedTeam = -1, forcedTeamTime = -1, throttle = -1, index = -1;
     int32_t worldTime = -1, playerState = -1, skillPoints = -1, status = -1, current = -1, max = -1;
     int32_t inventory = -1, ownerId = -1, ownerName = -1, linkedId = -1, requirements = -1;
+    int32_t equippedItems = -1, weaponTemplate = -1, currentWeapon = -1, weaponItem = -1;
     int32_t boxInventory = -1, fuelTypes = -1, items = -1, quantity = -1, maxQuantity = -1, itemName = -1, itemId = -1, boxName = -1;
     int32_t seats = -1, perSeat = -1, followDistance = -1, bounds = -1, attached = -1, instances = -1, harvest = -1, baseHarvest = -1;
     int32_t foliageType = -1, typeAttached = -1, staticMesh = -1, outer = -1, overrides = -1;
@@ -251,6 +252,16 @@ using MoveToFn = int(__fastcall*)(void* ai, const void* dest, float acceptance, 
 using AddNewItemFn = void*(__fastcall*)(void* cls, void* inventory, bool equip, bool dontStack, float quality, bool noBlueprint,
                                          int quantity, bool blueprint, float clamp, bool onClient, void* approved, bool);
 TransferToFn fnTransferTo = nullptr;
+// AShooterPlayerController::ServerEquipToRemoteInventory(inventory, FItemNetID, bool, FString folder): an
+// item in someone else's inventory onto them, as the game's own inventory screen does.
+using EquipRemoteFn = void(__fastcall*)(void* controller, void* remote, uint64_t id, bool alt, const ue::FString* folder);
+EquipRemoteFn fnEquipRemote = nullptr;
+// Weapons and tools aren't worn but held: the item's own Use gives its owner the weapon, as it
+// does a player from the hotbar; failing that, the character is handed it directly.
+using UseFn = void(__fastcall*)(void* item, bool overridePlayerInput);
+using GiveWeaponFn = void(__fastcall*)(void* character, void* item);
+UseFn fnUseItem = nullptr;
+GiveWeaponFn fnGiveWeapon = nullptr;
 TransferFromFn fnTransferFrom = nullptr;
 AllowViewingFn origAllowViewing = nullptr;
 uintptr_t addrSetActive = 0;
@@ -268,6 +279,34 @@ bool Transfer(void* controller, void* remote, uint64_t id, int amount, bool in) 
     __try {
         if (in) fnTransferTo(controller, remote, id, false, amount, &kNoFolder);
         else fnTransferFrom(controller, remote, id, amount, -1, false, false);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+bool EquipOn(void* controller, void* remote, uint64_t id) {
+    static const ue::FString kNoFolder{};
+    __try {
+        fnEquipRemote(controller, remote, id, false, &kNoFolder);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+bool UseItem(void* item) {
+    __try {
+        fnUseItem(item, true);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+bool GiveWeapon(void* character, void* item) {
+    __try {
+        fnGiveWeapon(character, item);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
@@ -1307,6 +1346,121 @@ void CallOff(void* actor) {
     if (busy) log::Info("crew: {}'s errand called off", ue::ObjectName(actor));
 }
 
+// --- Gear -------------------------------------------------------------------------------------
+
+std::vector<std::string> Worn(void* inventory) {
+    std::vector<std::string> out;
+    ue::TArray<void*> items{};
+    if (!inventory || off.equippedItems < 0 || !SafeRead(inventory, off.equippedItems, items) || !items.data) return out;
+    for (int i = 0; i < std::clamp(items.num, 0, 32); ++i) {
+        void* item = nullptr;
+        if (SafeRead(items.data, i * int32_t(sizeof(void*)), item) && item)
+            if (std::string n = ue::ReadFString(item, off.itemName, 64); !n.empty()) out.push_back(std::move(n));
+    }
+    return out;
+}
+
+// "wears Cloth Shirt, Spear; carries 3 Stone"
+std::string Gear(void* sailor) {
+    void* own = Value<void*>(sailor, off.inventory);
+    std::string worn;
+    for (const std::string& n : Worn(own)) worn += (worn.empty() ? "" : ", ") + n;
+    const std::string carried = Summary(Stacks(own), 160);
+    std::string out;
+    if (!worn.empty()) out = "wears: " + worn;
+    void* weapon = off.currentWeapon >= 0 ? Value<void*>(sailor, off.currentWeapon) : nullptr;
+    void* held = weapon && ue::IsLive(weapon) ? Value<void*>(weapon, off.weaponItem) : nullptr;
+    if (const std::string n = held ? ue::ReadFString(held, off.itemName, 64) : std::string(); !n.empty())
+        out += (out.empty() ? "" : "; ") + std::string("holds: ") + n;
+    if (!carried.empty()) out += (out.empty() ? "" : "; ") + std::string("carries: ") + carried;
+    return out;
+}
+
+// Into the sailor's bag from the captain's, or from a container by way of the captain's: one of
+// what's meant by `wanted`. Its name, or empty if there's none anywhere.
+std::string Bring(void* pawn, void* sailor, const std::string& wanted) {
+    void* own = Value<void*>(sailor, off.inventory);
+    void* bag = Value<void*>(pawn, off.inventory);
+    void* controller = ue::LocalPlayerController();
+    if (!own || !bag || !controller) return {};
+    if (std::string n = Meant(Stacks(own), wanted); !n.empty()) return n;
+    const int32_t team = Value<int32_t>(pawn, off.team);
+    std::string name = Meant(Stacks(bag), wanted);
+    if (name.empty())
+        for (const Box& b : g_boxes) {
+            void* inside = ue::IsLive(b.actor) && Value<int32_t>(b.actor, off.team) == team ? Value<void*>(b.actor, off.boxInventory) : nullptr;
+            if (!inside) continue;
+            const std::vector<Stack> there = Stacks(inside);
+            const std::string n = Meant(there, wanted);
+            if (n.empty()) continue;
+            for (const Stack& s : there)
+                if (s.name == n) {
+                    g_reach = inside;
+                    Transfer(controller, inside, s.id, 1, false);
+                    g_reach = nullptr;
+                    break;
+                }
+            name = n;
+            break;
+        }
+    if (name.empty()) return {};
+    for (const Stack& s : Stacks(bag))
+        if (s.name == name) {
+            g_reach = own;
+            Transfer(controller, own, s.id, 1, true);
+            g_reach = nullptr;
+            break;
+        }
+    return Total(own, name) > 0 ? name : std::string();
+}
+
+// Puts on or takes in hand the item called `name` from the sailor's own bag. How that went.
+std::string PutOn(void* sailor, const std::string& name) {
+    void* own = Value<void*>(sailor, off.inventory);
+    void* controller = ue::LocalPlayerController();
+    if (!own || !controller || !fnEquipRemote) return "can't be put on";
+    const auto worn = [&] { const auto w = Worn(own); return std::count(w.begin(), w.end(), name); };
+    const auto before = worn();
+    for (const Stack& s : Stacks(own)) {
+        if (s.name != name) continue;
+        if (Value<void*>(s.item, off.weaponTemplate)) {  // a weapon or tool: held, not worn
+            const auto holds = [&] {
+                void* weapon = Value<void*>(sailor, off.currentWeapon);
+                return weapon && ue::IsLive(weapon) && Value<void*>(weapon, off.weaponItem) == s.item;
+            };
+            if (holds()) return "";
+            if (fnUseItem) UseItem(s.item);
+            if (!holds() && fnGiveWeapon) {
+                log::Info("crew: using {} didn't put it in {}'s hand; handing it over directly", name, ue::ObjectName(sailor));
+                GiveWeapon(sailor, s.item);
+            }
+            void* weapon = Value<void*>(sailor, off.currentWeapon);
+            log::Info("crew: {} now holds {}", ue::ObjectName(sailor), weapon ? ue::ObjectName(weapon) : std::string("nothing"));
+            return holds() ? "" : "wouldn't go in their hand";
+        }
+        if (!Flag(s.item, "bAllowEquppingItem")) return "isn't something to wear or hold";  // sic
+        g_reach = own;
+        EquipOn(controller, own, s.id);
+        g_reach = nullptr;
+        return worn() > before ? "" : "wouldn't go on";
+    }
+    return "isn't in their bag";
+}
+
+talk::Outcome Equip(void* pawn, void* sailor, const talk::Order& order) {
+    std::string done, failed;
+    for (const std::string& wanted : order.items) {
+        const std::string name = Bring(pawn, sailor, wanted);
+        const std::string why = name.empty() ? "isn't in their bag, the captain's or the containers nearby" : PutOn(sailor, name);
+        if (why.empty()) done += (done.empty() ? "" : ", ") + name;
+        else failed += std::format("{}{} {}", failed.empty() ? "" : "; ", name.empty() ? wanted : name, why);
+    }
+    log::Info("crew: {} equip: {} | {}", ue::ObjectName(sailor), done, failed);
+    std::string text = done.empty() ? "Nothing was put on" : "Now wears or holds: " + done;
+    if (!failed.empty()) text += ". Not done: " + failed;
+    return {!done.empty(), text + "."};
+}
+
 // --- Crafting by hand ----------------------------------------------------------------------
 
 struct Need {  // one of a recipe's requirements
@@ -1536,7 +1690,9 @@ void Works() {
                                        recipe ? Needs(recipe) : std::string("?")));
         } else if (w.made >= w.wanted) {
             log::Info("crew: {} made {}", ue::ObjectName(w.actor), what);
-            talk::Happened(w.forSelf ? std::format("{} finished making {} and kept them", w.sailor, what)
+            std::string on;  // what's made for oneself is put on or taken in hand at once
+            if (w.forSelf && PutOn(w.actor, w.item).empty()) on = std::format(", and put on or took in hand a {}", w.item);
+            talk::Happened(w.forSelf ? std::format("{} finished making {} and kept them{}", w.sailor, what, on)
                                      : std::format("{} finished making {} and put them in the captain's bag", w.sailor, what));
         } else {
             ++it;
@@ -2115,6 +2271,7 @@ void LookAround() {
         sailor.distance = s.distance / 100;
         sailor.pan = s.pan;
         sailor.stance = Stance(Value<int32_t>(s.actor, off.aggression));
+        sailor.gear = Gear(s.actor);
         void* seat = ue::ReadWeakObject(s.actor, off.seat);
         if (const std::string busy = Busy(s.actor); !busy.empty())
             sailor.doing = busy;
@@ -2180,7 +2337,7 @@ talk::Outcome CarryOut(const talk::Order& order) {
 
     if (order.what == "leave_station") return LeaveStation(order);
     if (order.what == "make_fire" || order.what == "gather" || order.what == "fetch" || order.what == "use_container" || order.what == "man_station" ||
-        order.what == "craft") {
+        order.what == "craft" || order.what == "equip") {
         const int id = order.who.empty() ? 0 : order.who.front();
         const auto known = std::find_if(g_crew.begin(), g_crew.end(), [id](const Known& k) { return k.id == id; });
         if (known == g_crew.end() || !ue::IsLive(known->actor)) return {false, "That sailor isn't here."};
@@ -2189,6 +2346,7 @@ talk::Outcome CarryOut(const talk::Order& order) {
         if (order.what == "fetch") return Fetch(pawn, known->actor, order.gather);
         if (order.what == "man_station") return ManStation(known->actor, order.container);
         if (order.what == "craft") return Craft(pawn, known->actor, order);
+        if (order.what == "equip") return Equip(pawn, known->actor, order);
         if (order.what == "use_container") {
             if (!origAllowViewing) return {false, "They can't get at containers."};
             return UseContainer(pawn, order);
@@ -2311,6 +2469,10 @@ bool Init() {
         {"APrimalStructureItemContainer", "ActiveRequiresFuelItems", &off.fuelTypes},
         {"APrimalStructureItemContainer", "BoxName", &off.boxName},
         {"UPrimalInventoryComponent", "InventoryItems", &off.items},
+        {"UPrimalInventoryComponent", "EquippedItems", &off.equippedItems},
+        {"UPrimalItem", "WeaponTemplate", &off.weaponTemplate},
+        {"APrimalCharacter", "CurrentWeapon", &off.currentWeapon},
+        {"AShooterWeapon", "AssociatedPrimalItem", &off.weaponItem},
         {"UPrimalItem", "ItemQuantity", &off.quantity},
         {"UPrimalItem", "MaxItemQuantity", &off.maxQuantity},
         {"UPrimalItem", "DescriptiveNameBase", &off.itemName},
@@ -2359,6 +2521,10 @@ bool Init() {
     find(fnLevel, "APrimalCharacter::GetCharacterLevel", 0);
     find(fnOverlap, "UVictoryCore::ServerOctreeOverlapActors", 5);
     find(fnTransferTo, "AShooterPlayerController::ServerTransferToRemoteInventory", 5);
+    fnEquipRemote = reinterpret_cast<EquipRemoteFn>(pdb::Address("AShooterPlayerController::ServerEquipToRemoteInventory", 4));
+    fnUseItem = reinterpret_cast<UseFn>(pdb::Address("UPrimalItem::Use", 1));
+    fnGiveWeapon = reinterpret_cast<GiveWeaponFn>(pdb::Address("APrimalCharacter::GivePrimalItemWeapon", 1));
+    if (!fnEquipRemote) log::Error("crew: ServerEquipToRemoteInventory not found; sailors can't put things on");
     find(fnTransferFrom, "AShooterPlayerController::ServerTransferFromRemoteInventory", 6);
     find(fnMoveTo, "AAIController::MoveToLocation", 8);
     fnFindTeleport = reinterpret_cast<FindTeleportFn>(pdb::Address("APrimalCharacter::FindTeleportLocation", 3));

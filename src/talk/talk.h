@@ -18,6 +18,7 @@ struct Sailor {
     std::string stance;  // "defends", "attacks on sight"...
     float distance = 0;  // m
     float pan = 0;       // -1 left of the player, 1 right
+    std::string gear;    // "wears and holds: Cloth Shirt, Spear; carries: 3 Stone"
 };
 
 struct Scene {
@@ -52,6 +53,7 @@ struct Order {
     std::string fire;             // use_container: "light", "put_out" or "" to leave it
     int amount = 0;               // craft: how many
     bool forSelf = false;         // craft: the sailor keeps what they make
+    std::vector<std::string> items;  // equip: what to put on or take in hand
 };
 struct Outcome {
     bool ok = false;

@@ -3,6 +3,8 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <atomic>
+#include <thread>
 #include <cstdint>
 #include <format>
 #include <string>
@@ -115,7 +117,49 @@ void __fastcall ExitDetour(bool force) {
     origExit(force);
 }
 
+std::atomic<uint64_t> g_beat{0};  // GetTickCount64 at the game thread's last tick
+
+// Where the game thread is, while it's held still for a moment. Nothing that allocates or
+// takes a lock in here: the game thread may be holding it.
+int Sample(DWORD thread, uintptr_t* out, int capacity) {
+    HANDLE h = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION, FALSE, thread);
+    if (!h) return 0;
+    int n = 0;
+    if (SuspendThread(h) != DWORD(-1)) {
+        CONTEXT c{};
+        c.ContextFlags = CONTEXT_FULL;
+        if (GetThreadContext(h, &c)) n = Unwind(c, out, capacity);
+        ResumeThread(h);
+    }
+    CloseHandle(h);
+    return n;
+}
+
+void Watch() {
+    uint64_t reported = 0;  // the beat a stall was last written for
+    int samples = 0;
+    uint64_t nextSample = 0;
+    for (;;) {
+        Sleep(250);
+        const uint64_t beat = g_beat.load(), now = GetTickCount64();
+        if (!beat || now - beat < 2000) continue;
+        if (beat != reported) reported = beat, samples = 0, nextSample = now;
+        if (samples >= 3 || now < nextSample) continue;
+        uintptr_t frames[kFrames];
+        const int n = Sample(DWORD(*gameThread), frames, kFrames);
+        ++samples;
+        nextSample = now + 1500;
+        log::Info("freeze: the game thread hasn't finished a tick for {:.1f} s; it's at:", double(now - beat) / 1000);
+        for (int i = 0; i < n; ++i) {
+            const pdb::Function f = pdb::FunctionAt(frames[i]);
+            log::Info("freeze:   {} {}", Place(frames[i]), f.name.empty() ? "" : std::format("{}+{:#x}", f.name, frames[i] - f.start));
+        }
+    }
+}
+
 }  // namespace
+
+void Beat() { g_beat = GetTickCount64(); }
 
 bool Init() {
     idsReady = reinterpret_cast<const volatile bool*>(pdb::Address("GIsGameThreadIdInitialized"));
@@ -131,6 +175,7 @@ bool Init() {
     bool ok = hooks::Install("StaticFailDebug", fail, &FailDetour, &origFail);
     ok &= hooks::Install("ReportCrash", report, &ReportDetour, &origReport);
     ok &= hooks::Install("FWindowsPlatformMisc::RequestExit", exit, &ExitDetour, &origExit);
+    std::thread(&Watch).detach();
     return ok;
 }
 
