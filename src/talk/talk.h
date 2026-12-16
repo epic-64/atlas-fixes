@@ -43,7 +43,7 @@ struct Scene {
 struct Order {
     std::string what;      // one of the tool's orders (see talk.cpp), "open_sails", "close_sails", "gather" or "use_container"
     std::vector<int> who;  // sailors; empty for the sails
-    std::string gather;    // gather: what to bring back; craft: what to make; in the captain's words ("wood", "spear")
+    std::string gather;    // gather: what to bring back; craft: what to make; fetch_ship: the ship's name; in the captain's words ("wood", "spear")
     int container = 0;     // use_container, man_station: its number from the scene
     struct Move {
         std::string item;  // as the captain or the scene names it

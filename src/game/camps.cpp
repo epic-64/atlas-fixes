@@ -739,6 +739,29 @@ void* SpawnMeshAt(void* world, const wchar_t* mesh, const float at[3], float yaw
 
 void RemoveActor(void* actor) { Remove(actor); }
 
+bool Sea(void* world, float x, float y, float& surface, float& depth) {
+    if (!fnGround || !fnOceanZ) return false;
+    Vec3 found{};
+    float water = 0;
+    const bool hit = Ground(world, {x, y, 0}, found, water, 0, 0);  // only the water level, first
+    (void)hit;
+    if (!std::isfinite(water) || water < -1e8f) return false;
+    surface = water;
+    if (!Ground(world, {x, y, water + 3000}, found, water, 0, 60000)) depth = 1e6f;
+    else depth = std::max(0.0f, water - found.z);
+    return true;
+}
+
+bool Bounds(void* actor, float origin[3], float extent[3]) {
+    if (!fnBounds) return false;
+    Vec3 o{}, e{};
+    MeshBounds(actor, o, e);
+    if (e.x <= 0 && e.y <= 0) return false;
+    origin[0] = o.x, origin[1] = o.y, origin[2] = o.z;
+    extent[0] = e.x, extent[1] = e.y, extent[2] = e.z;
+    return true;
+}
+
 bool BuiltNear(void* world, const float at[3], float radius, int team) {
     if (!fnOverlap) return false;
     for (void* actor : Around(world, {at[0], at[1], at[2]}, radius, kStructureGroup)) {

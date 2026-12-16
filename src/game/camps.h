@@ -31,6 +31,10 @@ void* SpawnCreatureAt(void* world, void* cls, const float at[3], float yaw, int 
 void* SpawnMeshAt(void* world, const wchar_t* mesh, const float at[3], float yaw);
 void RemoveActor(void* actor);  // destroys it if it's still there
 bool IsDead(const void* character);
+// The sea at x, y: its surface, and how deep it is there (cm; 0 on land, 1e6 where no bottom is found).
+bool Sea(void* world, float x, float y, float& surface, float& depth);
+// The actor's bounding box: middle and half size.
+bool Bounds(void* actor, float origin[3], float extent[3]);
 // Whether any structure of team `team` stands within `radius` cm of `at`.
 bool BuiltNear(void* world, const float at[3], float radius, int team);
 

@@ -192,7 +192,22 @@ const Json& Tools() {
                 "additionalProperties": false
             }
         })");
+        Json ship = Json::parse(R"({
+            "name": "fetch_ship",
+            "description": "Sends one sailor to bring one of the captain's ships to the captain: they run off, and a while later the ship lies at anchor in deep water close to the captain, sails furled, with the sailor aboard. Only a ship in the same region; not while the captain is aboard it. The captain's ships are in the situation. The result says when it can't be done, and why; when it's done, that's told later.",
+            "strict": true,
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "sailor": {"type": "integer", "description": "Number of the sailor from the situation."},
+                    "ship": {"type": "string", "description": "The ship's name as the situation lists it; empty for the one the captain was last aboard."}
+                },
+                "required": ["sailor", "ship"],
+                "additionalProperties": false
+            }
+        })");
         Json all = Json::array();
+        all.push_back(std::move(ship));
         all.push_back(std::move(crew));
         all.push_back(std::move(sails));
         all.push_back(std::move(gather));
@@ -391,6 +406,11 @@ Outcome Run(const Json& call, const Scene& scene) {
         moves("take", order.take);
         order.fire = input.value("fire", "leave");
         if (order.fire == "leave") order.fire.clear();
+    } else if (name == "fetch_ship") {
+        order.what = name;
+        if (const int id = input.value("sailor", 0); Find(scene, id)) order.who.push_back(id);
+        if (order.who.empty()) return {false, "That sailor isn't within earshot."};
+        order.gather = input.value("ship", "");
     } else if (name == "craft") {
         order.what = name;
         if (const int id = input.value("sailor", 0); Find(scene, id)) order.who.push_back(id);

@@ -1223,6 +1223,17 @@ struct Work {
 std::vector<Work> g_works;
 void* g_workWorld = nullptr;
 
+// A sailor off to bring a ship to the captain: they run off, and once out of sight a while the
+// ship is moved to deep water near the captain, with them aboard.
+struct ShipRun {
+    void* actor;
+    void* ship;
+    std::string name, shipName;
+    bool following;
+    double until;  // world time it's there
+};
+std::vector<ShipRun> g_shipRuns;
+
 // What keeps a sailor busy, if anything.
 std::string Busy(const void* actor) {
     if (const Trip* t = TripOf(actor)) return TripText(*t);
@@ -1237,6 +1248,8 @@ std::string Busy(const void* actor) {
                                   queued ? std::format(", then {} more order{}", queued, queued > 1 ? "s" : "") : "");
     if (std::any_of(g_returns.begin(), g_returns.end(), [&](const Return& r) { return r.actor == actor; }))
         return "lost ashore, making their way back to the ship";
+    for (const ShipRun& r : g_shipRuns)
+        if (r.actor == actor) return "off to bring the " + r.shipName + " round to the captain";
     return {};
 }
 
@@ -1387,6 +1400,7 @@ void CallOff(void* actor) {
     std::erase_if(g_trips, [&](const Trip& t) { return t.actor == actor; });
     std::erase_if(g_returns, [&](const Return& r) { return r.actor == actor; });
     std::erase_if(g_works, [&](const Work& w) { return w.actor == actor; });
+    std::erase_if(g_shipRuns, [&](const ShipRun& r) { return r.actor == actor; });
     Stop(actor);
     if (busy) log::Info("crew: {}'s errand called off", ue::ObjectName(actor));
 }
@@ -2092,7 +2106,7 @@ void HandOver(void* pawn, const Trip& t) {
 
 // Moves the trips along: arrived, done working, back with the captain.
 void Trips() {
-    if (ue::World() != g_tripWorld) g_trips.clear(), g_returns.clear(), g_routes.clear(), g_shipOf.clear(), g_captainShip = nullptr, g_tripWorld = ue::World();
+    if (ue::World() != g_tripWorld) g_trips.clear(), g_returns.clear(), g_shipRuns.clear(), g_routes.clear(), g_shipOf.clear(), g_captainShip = nullptr, g_tripWorld = ue::World();
     if (g_trips.empty()) return;
     void* pawn = ue::LocalPawn();
     Vec3 me;
@@ -2139,6 +2153,161 @@ void Trips() {
             }
         }
         ++it;
+    }
+}
+
+// --- Bringing a ship round ---------------------------------------------------------------------
+
+// bool APrimalCharacter::TeleportTo(FVector*, FRotator*, bool bIsATest, bool bNoCheck, bool). Ships
+// don't override it; it ends in APrimalRaft::TeleportSucceeded, which moves those standing aboard along.
+using TeleportToFn = bool(__fastcall*)(void* actor, const Vec3* at, const Vec3* rotation, bool test, bool noCheck, bool);
+TeleportToFn fnTeleportTo = nullptr;
+
+bool MoveShip(void* ship, const Vec3& at, float yaw) {
+    const Vec3 rotation{0, yaw, 0};  // pitch, yaw, roll
+    __try {
+        return fnTeleportTo(ship, &at, &rotation, false, true, false);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// The captain's ships in this region (the octree holds them all, however far).
+std::vector<void*> Ships(void* pawn, const Vec3& me) {
+    std::vector<void*> out;
+    const int team = Value<int32_t>(pawn, off.team);
+    for (void* actor : PawnsAround(ue::World(), me, 2.5e6f))
+        if (ue::IsA(actor, "PrimalRaft") && Value<int32_t>(actor, off.team) == team && Alive(actor)) out.push_back(actor);
+    return out;
+}
+
+// The half length of the ship, from its bounds (hull, masts and sails).
+float HalfLength(void* ship) {
+    float o[3], e[3];
+    if (!camps::Bounds(ship, o, e)) return 1500;
+    return std::clamp(std::max(e[0], e[1]), 500.0f, 5000.0f);
+}
+
+// Deep water as near the captain as there is, with room all round for the ship; its bow out to sea.
+bool Mooring(void* ship, const Vec3& me, Vec3& at, float& yaw) {
+    void* world = ue::World();
+    const float half = HalfLength(ship);
+    Vec3 now;
+    float nowSurface = 0, nowDepth = 0;
+    if (!Where(ship, now) || !camps::Sea(world, now.x, now.y, nowSurface, nowDepth)) return false;
+    const float floating = now.z - nowSurface;  // where the ship's middle sits against the water
+    const float keel = std::clamp(half * 0.35f, 400.0f, 1200.0f);
+    for (float r = std::max(2500.0f, half + 1500); r <= 45000; r += 800) {
+        const int steps = std::clamp(int(r / 400), 16, 64);
+        const float turn = r * 0.37f;  // a different start each ring, so the first tried isn't always east
+        for (int k = 0; k < steps; ++k) {
+            const float a = (turn + k * 360.0f / steps) / 57.29578f;
+            const float x = me.x + std::cos(a) * r, y = me.y + std::sin(a) * r;
+            float surface = 0, depth = 0;
+            if (!camps::Sea(world, x, y, surface, depth) || depth < keel) continue;
+            bool room = true;
+            for (int j = 0; j < 12 && room; ++j) {
+                const float b = j * 30 / 57.29578f;
+                float s2 = 0, d2 = 0;
+                room = camps::Sea(world, x + std::cos(b) * (half + 400), y + std::sin(b) * (half + 400), s2, d2) && d2 >= keel * 0.6f;
+            }
+            if (!room) continue;
+            at = {x, y, surface + floating};
+            yaw = a * 57.29578f;
+            return true;
+        }
+    }
+    return false;
+}
+
+talk::Outcome FetchShip(void* pawn, void* sailor, const std::string& which) {
+    Vec3 me, at;
+    if (!Where(pawn, me) || !Where(sailor, at)) return {false, "The sailor can't be found."};
+    if (!fnTeleportTo) return {false, "Ships can't be moved."};
+    const std::vector<void*> ships = Ships(pawn, me);
+    if (ships.empty()) return {false, "The captain has no ship in these waters."};
+    void* ship = nullptr;
+    std::string names;
+    const std::vector<std::string> words = Words(which);
+    for (void* s : ships) {
+        const std::string name = NameOf(s);
+        names += (names.empty() ? "" : ", ") + name;
+        const std::string all = Lower(name + " " + ue::ClassName(s));
+        if (!words.empty() && std::any_of(words.begin(), words.end(), [&](const std::string& w) { return all.find(w) != std::string::npos; }))
+            ship = ship ? ship : s;
+    }
+    if (!ship && !words.empty()) return {false, "No ship of the captain's by that name is in these waters. There is: " + names + "."};
+    if (!ship && g_captainShip && std::find(ships.begin(), ships.end(), g_captainShip) != ships.end()) ship = g_captainShip;
+    if (!ship) {
+        float best = FLT_MAX;
+        for (void* s : ships) {
+            Vec3 w;
+            if (Where(s, w) && Flat(w, me) < best) best = Flat(w, me), ship = s;
+        }
+    }
+    if (!ship) return {false, "The ship can't be found."};
+    const std::string shipName = NameOf(ship);
+    if (RaftOf(pawn) == ship) return {false, "The captain is aboard the " + shipName + " already."};
+    Vec3 where, spot;
+    float yaw = 0;
+    if (Where(ship, where) && Flat(where, me) < HalfLength(ship) + 6000) return {false, "The " + shipName + " is right here already."};
+    if (!Mooring(ship, me, spot, yaw)) return {false, "There's no water deep enough for the " + shipName + " anywhere near the captain."};
+    const bool following = ue::ReadWeakObject(sailor, off.following) == pawn;
+    if (following) Tell(pawn, sailor, kStopFollowing, nullptr);
+    // Off, away from the captain, out of sight.
+    const float dx = at.x - me.x, dy = at.y - me.y, d = std::max(1.0f, std::sqrt(dx * dx + dy * dy));
+    Walk(sailor, {me.x + dx / d * 6000, me.y + dy / d * 6000, at.z});
+    const float seconds = std::clamp(config::GetFloat("crew:shipFetchSeconds", 30), 3.0f, 600.0f);
+    g_shipRuns.push_back({sailor, ship, NameOf(sailor), shipName, following, ue::WorldTime() + seconds});
+    log::Info("crew: {} off to bring {} round, {:.0f} m away; a spot found {:.0f} m from the captain", ue::ObjectName(sailor),
+              ue::ObjectName(ship), Flat(where, me) / 100, Flat(spot, me) / 100);
+    return {true, std::format("They run off to bring the {} round; it's {:.0f} m away. It'll take a while.", shipName, Flat(where, me) / 100)};
+}
+
+void ShipRuns() {
+    if (g_shipRuns.empty()) return;
+    const double now = ue::WorldTime();
+    void* pawn = ue::LocalPawn();
+    for (auto it = g_shipRuns.begin(); it != g_shipRuns.end();) {
+        ShipRun& r = *it;
+        if (!ue::IsLive(r.actor) || !Alive(r.actor) || !ue::IsLive(r.ship)) {
+            log::Info("crew: bringing the ship round given up: {}", ue::IsLive(r.ship) ? "the sailor's gone" : "the ship's gone");
+            it = g_shipRuns.erase(it);
+            continue;
+        }
+        Vec3 me;
+        if (now < r.until || !pawn || !Alive(pawn) || !Where(pawn, me)) {
+            ++it;
+            continue;
+        }
+        const ShipRun run = r;
+        it = g_shipRuns.erase(it);
+        Stop(run.actor);
+        Vec3 spot;
+        float yaw = 0;
+        if (RaftOf(pawn) == run.ship) {
+            talk::Happened(std::format("{} came back: the captain went aboard the {} themselves", run.name, run.shipName));
+        } else if (!Mooring(run.ship, me, spot, yaw)) {
+            log::Info("crew: no water deep enough near the captain for {}", ue::ObjectName(run.ship));
+            talk::Happened(std::format("{} couldn't bring the {} round: there's no water deep enough anywhere near the captain now", run.name, run.shipName));
+        } else {
+            Sails(run.ship, false);
+            const bool moved = MoveShip(run.ship, spot, yaw);
+            Vec3 there;
+            const bool arrived = Where(run.ship, there) && Flat(there, spot) < 500;
+            const bool aboard = arrived && Board(run.actor, run.ship);
+            log::Info("crew: {} moved to {:.0f}, {:.0f}, {:.0f} ({}, {}), {:.0f} m from the captain; {} {}", ue::ObjectName(run.ship), spot.x, spot.y,
+                      spot.z, moved ? "teleported" : "refused", arrived ? "there" : "not there", Flat(spot, me) / 100, ue::ObjectName(run.actor),
+                      aboard ? "aboard" : "not aboard");
+            if (arrived) {
+                g_shipOf[run.actor] = run.ship;
+                talk::Happened(std::format("{} brought the {} round: she lies at anchor {:.0f} m from the captain, sails furled{}", run.name,
+                                           run.shipName, Flat(spot, me) / 100, aboard ? std::format(", {} aboard", run.name) : ""));
+            } else {
+                talk::Happened(std::format("{} couldn't bring the {} round: she wouldn't move", run.name, run.shipName));
+            }
+        }
+        if (run.following && !RaftOf(run.actor)) Tell(pawn, run.actor, kFollowMe, nullptr);
     }
 }
 
@@ -2271,6 +2440,7 @@ std::string AwayText() {
     std::vector<const void*> busy;
     for (const Trip& t : g_trips) busy.push_back(t.actor);
     for (const Return& r : g_returns) busy.push_back(r.actor);
+    for (const ShipRun& r : g_shipRuns) busy.push_back(r.actor);
     for (const void* actor : busy)
         if (std::none_of(g_crew.begin(), g_crew.end(), [&](const Known& k) { return k.actor == actor; }))
             out += std::format("{}{} ({})", out.empty() ? "" : "; ", NameOf(actor), Busy(actor));
@@ -2502,7 +2672,7 @@ talk::Outcome CarryOut(const talk::Order& order) {
 
     if (order.what == "leave_station") return LeaveStation(order);
     if (order.what == "make_fire" || order.what == "gather" || order.what == "fetch" || order.what == "use_container" || order.what == "man_station" ||
-        order.what == "craft" || order.what == "equip" || order.what == "hand_over") {
+        order.what == "craft" || order.what == "equip" || order.what == "hand_over" || order.what == "fetch_ship") {
         const int id = order.who.empty() ? 0 : order.who.front();
         const auto known = std::find_if(g_crew.begin(), g_crew.end(), [id](const Known& k) { return k.id == id; });
         if (known == g_crew.end() || !ue::IsLive(known->actor)) return {false, "That sailor isn't here."};
@@ -2512,6 +2682,7 @@ talk::Outcome CarryOut(const talk::Order& order) {
         if (order.what != "equip" && order.what != "craft" && order.what != "hand_over") CallOff(known->actor);
         if (order.what == "gather") return Gather(pawn, known->actor, order.gather);
         if (order.what == "fetch") return Fetch(pawn, known->actor, order.gather);
+        if (order.what == "fetch_ship") return FetchShip(pawn, known->actor, order.gather);
         if (order.what == "man_station") return ManStation(known->actor, order.container);
         if (order.what == "craft") return Craft(pawn, known->actor, order);
         if (order.what == "equip") return Equip(pawn, known->actor, order);
@@ -2708,6 +2879,7 @@ bool Init() {
     find(fnMoveTo, "AAIController::MoveToLocation", 8);
     fnFindTeleport = reinterpret_cast<FindTeleportFn>(pdb::Address("APrimalCharacter::FindTeleportLocation", 3));
     fnTeleport = reinterpret_cast<TeleportFn>(pdb::Address("APrimalCharacter::TeleportToTargetLocation", 3));
+    fnTeleportTo = reinterpret_cast<TeleportToFn>(pdb::Address("APrimalCharacter::TeleportTo", 5));
     if (!fnFindTeleport || !fnTeleport) log::Error("crew: lost sailors can only walk back, not be put aboard");
     find(fnAddNewItem, "UPrimalItem::AddNewItem", 12);
     find(fnArrived, "APrimalStructure::NPC_OnArrivedAtStructure", 1);
@@ -2732,6 +2904,7 @@ void Update() {
     if (!fnOverlap) return;
     RunErrands();
     Trips();
+    ShipRuns();
     Works();
     Returns();
     if (void* pawn = ue::LocalPawn(); pawn && Value<uint8_t>(pawn, off.role) == kAuthority && Alive(pawn)) {
