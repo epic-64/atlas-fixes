@@ -322,13 +322,13 @@ void Draw(const state::Snapshot& s) {
             ImGui::TextDisabled("A smithy for a fraction of the materials it usually takes.");
             ImGui::Spacing();
             bool sloop = config::GetBool("gameplay:cheapSloop", true);
-            if (ImGui::Checkbox("Cheaper ramshackle sloop", &sloop)) config::SetBool("gameplay:cheapSloop", sloop);
+            if (ImGui::Checkbox("Cheaper sloop", &sloop)) config::SetBool("gameplay:cheapSloop", sloop);
             if (sloop) {
                 float percent = config::GetFloat("gameplay:sloopCost", 30);
                 ImGui::SetNextItemWidth(200);
                 if (ImGui::SliderFloat("of the usual cost##sloop", &percent, 10, 100, "%.0f%%")) config::SetFloat("gameplay:sloopCost", percent);
             }
-            ImGui::TextDisabled("A sloop for a fraction of the wood, fibre and hide it usually takes.");
+            ImGui::TextDisabled("The sloop's hull at the shipyard for a fraction of the usual materials\n(not the ramshackle sloop).");
             ImGui::Spacing();
             bool gentle = config::GetBool("gameplay:gentleSurvival", true);
             if (ImGui::Checkbox("Hunger, thirst, vitamins, heat and cold don't hurt", &gentle)) config::SetBool("gameplay:gentleSurvival", gentle);
