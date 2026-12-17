@@ -100,6 +100,8 @@ add_library(atlas_fixes SHARED
     src/game/wild_levels.cpp
     src/game/free_camera.cpp
     src/game/ship_sway.cpp
+    src/game/helm.cpp
+    src/game/preload.cpp
     src/game/rigging.cpp
     src/game/ship_spots.cpp
     src/game/pirates.cpp

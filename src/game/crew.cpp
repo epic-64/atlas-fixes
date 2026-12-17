@@ -23,6 +23,7 @@
 #include "core/pdb.h"
 #include "game/atlas.h"
 #include "game/camps.h"
+#include "game/preload.h"
 #include "game/footpath.h"
 #include "game/safe_read.h"
 #include "game/state.h"
@@ -153,13 +154,9 @@ bool Sails(void* raft, bool open) {
     }
 }
 
-using LoadClassFn = void*(__fastcall*)(void* base, void* outer, const wchar_t* name, const wchar_t* file, uint32_t flags, void* sandbox);
-using StaticClassFn = void*(__fastcall*)(const wchar_t* package);
 // bool UPrimalItem::TestMeetsCraftingRequirementsPercent(int, UPrimalInventoryComponent*, float, UPrimalInventoryComponent*)
 using MeetsFn = bool(__fastcall*)(void* item, int index, void* inventory, float percent, void* second);
 using ConsumeFn = void(__fastcall*)(void* item, int index, void* inventory, float percent, void* second);
-LoadClassFn fnLoadClass = nullptr;
-StaticClassFn fnItemClass = nullptr;
 MeetsFn fnMeets = nullptr;
 ConsumeFn fnConsume = nullptr;
 // float UPrimalItem::GetTimeToCraftBlueprint(); bool UPrimalItem::CanCraftInInventory(UPrimalInventoryComponent*)
@@ -167,15 +164,6 @@ using CraftTimeFn = float(__fastcall*)(void* item);
 using ByHandFn = bool(__fastcall*)(void* item, void* inventory);
 CraftTimeFn fnTimeToCraft = nullptr;
 ByHandFn fnCraftInInventory = nullptr;
-
-void* LoadItemClass(const wchar_t* path) {
-    __try {
-        void* base = fnItemClass(nullptr);
-        return base ? fnLoadClass(base, nullptr, path, nullptr, 0, nullptr) : nullptr;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return nullptr;
-    }
-}
 
 int Recipe(void* item, void* inventory, bool consume) {  // 1 has it (and took it), 0 hasn't, -1 failed
     __try {
@@ -904,12 +892,14 @@ talk::Outcome UseContainer(void* pawn, const talk::Order& order) {
 
 // A campfire beside the sailor, paid for from the captain's bag as if the captain had made one,
 // with wood (else whatever it burns) put in and lit.
+constexpr wchar_t kFireItem[] = L"/Game/Atlas/Structures/Containers/Campfire/PrimalItemStructure_Campfire.PrimalItemStructure_Campfire_C";
+constexpr wchar_t kFire[] = L"/Game/Atlas/Structures/Containers/Campfire/StructureBP_Campfire.StructureBP_Campfire_C";
+
 talk::Outcome MakeFire(void* pawn, void* sailor) {
-    static void* item = nullptr;
-    static void* structure = nullptr;
-    if (!item) item = LoadItemClass(L"/Game/Atlas/Structures/Containers/Campfire/PrimalItemStructure_Campfire.PrimalItemStructure_Campfire_C");
-    if (!structure) structure = camps::LoadActorClass(L"/Game/Atlas/Structures/Containers/Campfire/StructureBP_Campfire.StructureBP_Campfire_C");
-    void* recipe = item ? ue::DefaultObject(item) : nullptr;
+    // Loaded in the background from the start (preload): loading them here froze the game.
+    void *item = preload::Class(kFireItem), *structure = preload::Class(kFire);
+    if (!item || !structure) return {false, "The things for a fire are still being fetched; ask again in a few seconds."};
+    void* recipe = ue::DefaultObject(item);
     void* bag = Value<void*>(pawn, off.inventory);
     if (!recipe || !structure || !bag) return {false, "There's nothing to build a fire with here."};
     if (RaftOf(pawn) || RaftOf(sailor)) return {false, "No fires on a ship's deck."};
@@ -2220,6 +2210,20 @@ bool Mooring(void* ship, const Vec3& me, Vec3& at, float& yaw) {
     return false;
 }
 
+}  // namespace
+
+bool MoorNear(void* ship, const void* place) {
+    Vec3 at, spot, before;
+    float yaw = 0;
+    if (!fnTeleportTo || !Where(place, at) || !Where(ship, before) || !Mooring(ship, at, spot, yaw)) return false;
+    if (!MoveShip(ship, spot, yaw)) return false;
+    log::Info("crew: {} moored {:.0f} m out from {} ({:.0f} m from where it was)", ue::ObjectName(ship), Flat(spot, at) / 100,
+              ue::ObjectName(place), Flat(spot, before) / 100);
+    return true;
+}
+
+namespace {
+
 talk::Outcome FetchShip(void* pawn, void* sailor, const std::string& which) {
     Vec3 me, at;
     if (!Where(pawn, me) || !Where(sailor, at)) return {false, "The sailor can't be found."};
@@ -2847,8 +2851,8 @@ bool Init() {
     find(fnFree, "FMemory::Free", 1);
     find(fnOrder, "APrimalCharacter::ServerDinoOrder", 3);
     find(fnThrottle, "APrimalRaft::SetThrottleRatio", 2);
-    find(fnLoadClass, "StaticLoadClass", 6);
-    find(fnItemClass, "UPrimalItem::GetPrivateStaticClass", 1);
+    preload::Want(kFireItem);
+    preload::Want(kFire);
     find(fnMeets, "UPrimalItem::TestMeetsCraftingRequirementsPercent", 4);
     find(fnConsume, "UPrimalItem::ConsumeCraftingRequirementsPercent", 4);
     fnTimeToCraft = reinterpret_cast<CraftTimeFn>(pdb::Address("UPrimalItem::GetTimeToCraftBlueprint", 0));

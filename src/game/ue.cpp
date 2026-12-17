@@ -292,6 +292,51 @@ bool FindBoolProperty(const void* object, std::string_view property, BoolLocatio
     return where.offset >= 0;
 }
 
+// The UProperty named `property` in `object`'s class or a parent; cached.
+void* FindProperty(const void* object, std::string_view property) {
+    void* cls = nullptr;
+    if (!SafeRead(object, off.objClass, cls)) return nullptr;
+    static std::map<std::pair<void*, std::string>, void*, std::less<>> cache;
+    auto key = std::make_pair(cls, std::string(property));
+    if (auto it = cache.find(key); it != cache.end()) return it->second;
+    void* found = nullptr;
+    for (void* c = cls; c && !found;) {
+        void* field = nullptr;
+        SafeRead(c, off.structChildren, field);
+        for (int guard = 0; field && guard < 5000; ++guard) {
+            if (ObjectName(field) == property) {
+                found = field;
+                break;
+            }
+            void* next = nullptr;
+            SafeRead(field, off.fieldNext, next);
+            field = next;
+        }
+        void* super = nullptr;
+        SafeRead(c, off.structSuper, super);
+        c = super;
+    }
+    cache.emplace(std::move(key), found);
+    return found;
+}
+
+int32_t PropertyOffset(const void* object, std::string_view property) {
+    void* field = FindProperty(object, property);
+    int32_t at = -1;
+    return field && SafeRead(field, off.propOffset, at) ? at : -1;
+}
+
+int32_t ArrayElementSize(const void* object, std::string_view property) {
+    static const int32_t innerAt = pdb::Offset("UArrayProperty", "Inner"), sizeAt = pdb::Offset("UProperty", "ElementSize");
+    void* field = FindProperty(object, property);
+    void* inner = nullptr;
+    int32_t size = -1;
+    if (!field || innerAt < 0 || sizeAt < 0 || ClassName(field) != "ArrayProperty" || !SafeRead(field, innerAt, inner) || !inner ||
+        !SafeRead(inner, sizeAt, size) || size <= 0 || size > 4096)
+        return -1;
+    return size;
+}
+
 bool ReadBoolProperty(const void* object, std::string_view property, bool& out) {
     BoolLocation where;
     uint8_t byte = 0;

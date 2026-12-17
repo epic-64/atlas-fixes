@@ -28,12 +28,15 @@ static_assert(sizeof(Requirement) == 0x20);
 int32_t g_requirements = -1;  // UPrimalItem::BaseCraftingResourceRequirements
 
 struct Cheaper {
-    const char* classPart;  // in the item's class name ("..._Sloop_C" leaves out the ramshackle one)
+    const char* classPart;  // in the item's class name, or the whole of it if it ends in "_C"
     const char *enabled, *percent;
     float fallback;         // percent of the game's cost
 };
 const Cheaper kCheaper[] = {{"Smithy", "gameplay:cheapSmithy", "gameplay:smithyCost", 30},
-                            {"PrimalItem_Ship_Sloop_C", "gameplay:cheapSloop", "gameplay:sloopCost", 30}};
+                            {"PrimalItem_Ship_Sloop_C", "gameplay:cheapShips", "gameplay:shipCost", 30},
+                            {"PrimalItem_Ship_Schooner_C", "gameplay:cheapShips", "gameplay:shipCost", 30},
+                            {"PrimalItem_Ship_Brigantine_C", "gameplay:cheapShips", "gameplay:shipCost", 30},
+                            {"PrimalItem_Ship_Galleon_C", "gameplay:cheapShips", "gameplay:shipCost", 30}};
 
 // The game's own amounts, per item class: read off its default object before it's changed.
 std::unordered_map<void*, std::vector<float>> g_original;
@@ -46,8 +49,11 @@ int Which(void* cls, const void* object) {
     int which = -1;
     if (ue::IsA(object, "PrimalItem")) {
         const std::string name = ue::ClassName(object);
-        for (int i = 0; i < int(std::size(kCheaper)); ++i)
-            if (name.find(kCheaper[i].classPart) != std::string::npos) which = i;
+        for (int i = 0; i < int(std::size(kCheaper)); ++i) {
+            const std::string_view part = kCheaper[i].classPart;
+            const bool exact = part.ends_with("_C");  // a whole class name: not ..._Sloop_Cheat_C
+            if (exact ? name == part : name.find(part) != std::string::npos) which = i;
+        }
     }
     return g_which.emplace(cls, which).first->second;
 }

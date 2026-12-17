@@ -32,6 +32,8 @@
 #include "core/crash_log.h"
 #include "game/save_guard.h"
 #include "game/ship_sway.h"
+#include "game/helm.h"
+#include "game/preload.h"
 #include "game/skills.h"
 #include "game/weapon_harvest.h"
 #include "game/wild_levels.h"
@@ -85,7 +87,9 @@ void OnGameTick(float delta) {
     Timed("af::pirates::Update", [&] { af::pirates::Update(); });
     Timed("af::camps::Update", [&] { af::camps::Update(); });
     Timed("af::skeleton_camps::Update", [&] { af::skeleton_camps::Update(); });
+    Timed("af::preload::Update", [&] { af::preload::Update(); });
     Timed("af::costs::Update", [&] { af::costs::Update(); });
+    Timed("af::shipyards::Update", [&] { af::shipyards::Update(); });
     Timed("af::survival::Update", [&] { af::survival::Update(); });
     Timed("af::crew::Update", [&] { af::crew::Update(); });
     Timed("af::grass::Update", [&] { af::grass::Update(); });
@@ -141,7 +145,8 @@ DWORD WINAPI InitThread(LPVOID) {
     if (!pirates::Init()) log::Error("pirate ships unavailable");
     if (!camps::Init()) log::Error("sailors' camps unavailable");
     if (!skeleton_camps::Init()) log::Error("skeleton camps unavailable");
-    if (!costs::Init()) log::Error("the cheaper smithy unavailable");
+    if (!preload::Init()) log::Error("loading in the background unavailable");
+    if (!costs::Init()) log::Error("cheaper smithy and sloop unavailable");
     if (!survival::Init()) log::Error("gentler survival unavailable");
     footpath::Init();
     if (!crew::Init()) log::Error("talking to the crew unavailable");
@@ -149,6 +154,7 @@ DWORD WINAPI InitThread(LPVOID) {
     if (!crash_log::Init()) log::Error("crash log unavailable");
     if (!save_guard::Init()) log::Error("save guard unavailable");
     if (!ship_sway::Init()) log::Error("ship sway unavailable");
+    if (!helm::Init()) log::Error("the sloop's gentler helm unavailable");
     if (!overlay::Install(g_module)) log::Error("overlay hooks failed; running without overlay");
     log::Info("atlas-fixes ready");
     return 0;

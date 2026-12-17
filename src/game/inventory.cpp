@@ -104,6 +104,13 @@ using MaxCraftsFn = int(__fastcall*)(void* item, void* inventory, void* controll
 using CraftInInventoryFn = bool(__fastcall*)(void* item, void* inventory);
 using ItemFloatFn = float(__fastcall*)(void* item);
 CraftItemFn fnCraftItem = nullptr;
+// bool UPrimalItem::MeetBlueprintCraftingRequirements(int, UPrimalInventoryComponent*, int, AShooterPlayerController*, bool, bool, bool):
+// the check ServerCraftItem quits on without a word. Only to say why a recipe wasn't queued.
+using MeetFn = bool(__fastcall*)(void* item, int index, void* inventory, int amount, void* controller, bool, bool, bool);
+MeetFn fnMeetCraft = nullptr;
+// bool UPrimalItem::CanFullyCraft(AShooterPlayerController*, bool): what AddToCraftQueue asks first
+using FullyFn = bool(__fastcall*)(void* item, void* controller, bool);
+FullyFn fnFullyCraft = nullptr;
 // Repairing: the controller's RPC takes the same arguments as crafting. The server queues it
 // in the craft queue, and only looks among the carried items, not the worn ones.
 CraftItemFn fnRepairItem = nullptr;
@@ -271,6 +278,24 @@ bool CallLevelUp(void* controller, void* status, int stat) {
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
+    }
+}
+
+int CallMeetCraft(void* item, void* inventory, void* controller) {  // 1 meets, 0 doesn't, -1 unknown
+    if (!fnMeetCraft) return -1;
+    __try {
+        return fnMeetCraft(item, 0, inventory, 0, controller, false, false, false) ? 1 : 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return -1;
+    }
+}
+
+int CallFullyCraft(void* item, void* controller) {  // 1 can, 0 can't, -1 unknown
+    if (!fnFullyCraft) return -1;
+    __try {
+        return fnFullyCraft(item, controller, false) ? 1 : 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return -1;
     }
 }
 
@@ -707,6 +732,8 @@ bool Init() {
     off.craftingItems = pdb::Offset("UPrimalInventoryComponent", "CraftingItems");
     off.craftQueueEntries = pdb::Offset("UPrimalInventoryComponent", "ItemCraftQueueEntries");
     fnCraftItem = reinterpret_cast<CraftItemFn>(pdb::Address("AShooterPlayerController::ServerCraftItem", 2));
+    fnMeetCraft = reinterpret_cast<MeetFn>(pdb::Address("UPrimalItem::MeetBlueprintCraftingRequirements", 7));
+    fnFullyCraft = reinterpret_cast<FullyFn>(pdb::Address("UPrimalItem::CanFullyCraft", 2));
     fnClearCraftQueue = reinterpret_cast<ClearCraftQueueFn>(
         pdb::Address("AShooterPlayerController::ServerInventoryClearCraftQueue_Implementation", 1));
     fnMaxCrafts = reinterpret_cast<MaxCraftsFn>(pdb::Address("UPrimalItem::GetMaximumAdditionalCrafting", 2));
@@ -1524,7 +1551,35 @@ bool StationCraft(const OpenStation& station, void* bag, void* controller, state
         }
     }
     for (int i = 0; ok && !automatic && i < count; ++i) ok = CallCraft(controller, station.inventory, Pack(id));
-    log::Info("station: make recipe {} x{}: put in {} items{}", id.id1, count, moved, ok ? "" : " (a call failed)");
+    ue::TArray<uint8_t> queue{};
+    const int queued = off.craftQueueEntries >= 0 && SafeRead(station.inventory, off.craftQueueEntries, queue) ? queue.num : -1;
+    log::Info("station: make recipe {} ({}) x{}: put in {} items{}, {} in the queue", id.id1, ue::ClassName(recipe), count, moved,
+              ok ? "" : " (a call failed)", queued);
+    if (!automatic && queued == 0) {  // refused without a word: say what the game's check sees
+        std::string list;
+        for (int i = 0; i < reqs.num; ++i) {
+            CraftRequirement req{};
+            if (!SafeRead(reqs.data, i * int32_t(sizeof(CraftRequirement)), req)) continue;
+            int have = 0;
+            for (const Stack& s : stacks(station.inventory))
+                if (req.type && (req.exact ? s.cls == req.type : ue::IsChildOf(s.cls, req.type))) have += s.quantity;
+            list += std::format("{}{:.1f} {} (have {}{}{}{})", list.empty() ? "" : ", ", req.amount,
+                                req.type ? ue::ObjectName(req.type) : std::string("?"), have, req.exact ? ", exact" : "",
+                                req.visible ? "" : ", hidden", req.groupId ? std::format(", group {}", req.groupId) : std::string());
+        }
+        // It also wants the player's level (base + extra) at least CraftingMinLevelRequirement.
+        static const int32_t minLevelAt = pdb::Offset("UPrimalItem", "CraftingMinLevelRequirement"),
+                             statusAt = pdb::Offset("APrimalCharacter", "MyCharacterStatusComponent"),
+                             baseAt = pdb::Offset("UPrimalCharacterStatusComponent", "BaseCharacterLevel"),
+                             extraAt = pdb::Offset("UPrimalCharacterStatusComponent", "ExtraCharacterLevel");
+        int32_t minLevel = -1, base = -1;
+        uint16_t extra = 0;
+        void* status = nullptr;
+        SafeRead(recipe, minLevelAt, minLevel);
+        if (SafeRead(ue::LocalPawn(), statusAt, status) && status) SafeRead(status, baseAt, base), SafeRead(status, extraAt, extra);
+        log::Info("station: not queued; the game's check of the materials says {}, CanFullyCraft {}; level {} needed, the player's {}; needs {}",
+                  CallMeetCraft(recipe, station.inventory, controller), CallFullyCraft(recipe, controller), minLevel, base + extra, list);
+    }
     return ok;
 }
 

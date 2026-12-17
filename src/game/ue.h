@@ -79,6 +79,12 @@ struct BoolLocation {
 };
 bool FindBoolProperty(const void* object, std::string_view property, BoolLocation& where);
 
+// Byte offset of any UPROPERTY (blueprint variables too) in objects of `object`'s class, by name;
+// -1 if it has none. Bools are bitfields: use the functions above for those.
+int32_t PropertyOffset(const void* object, std::string_view property);
+// The element size of an array UPROPERTY (TArray<...>) by name; -1 if it's no array.
+int32_t ArrayElementSize(const void* object, std::string_view property);
+
 // UWorld::TimeSeconds of the current world (game time, pauses with the game). -1 if unknown.
 double WorldTime();
 

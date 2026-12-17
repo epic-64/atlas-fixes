@@ -312,6 +312,15 @@ void Draw(const state::Snapshot& s) {
                 config::SetBool("gameplay:tinyShipyardSloop", tinySloop);
             ImGui::TextDisabled("Build it there for the materials the Shipyardsman asks for.");
             ImGui::Spacing();
+            bool ships = config::GetBool("gameplay:tinyShipyardShips", true);
+            if (ImGui::Checkbox("Sloop, schooner, brigantine, galleon at the Tiny Shipyard, fully built", &ships))
+                config::SetBool("gameplay:tinyShipyardShips", ships);
+            ImGui::TextDisabled("With planks, decks, sails and wheel already on, from any shipyard.");
+            ImGui::Spacing();
+            bool helm = config::GetBool("gameplay:sloopHelm", true);
+            if (ImGui::Checkbox("Steadier ramshackle sloop at the helm", &helm)) config::SetBool("gameplay:sloopHelm", helm);
+            ImGui::TextDisabled("Turns slower from a standstill, and stops turning soon after the rudder is back.");
+            ImGui::Spacing();
             bool smithy = config::GetBool("gameplay:cheapSmithy", true);
             if (ImGui::Checkbox("Cheaper smithy", &smithy)) config::SetBool("gameplay:cheapSmithy", smithy);
             if (smithy) {
@@ -321,20 +330,25 @@ void Draw(const state::Snapshot& s) {
             }
             ImGui::TextDisabled("A smithy for a fraction of the materials it usually takes.");
             ImGui::Spacing();
-            bool sloop = config::GetBool("gameplay:cheapSloop", true);
-            if (ImGui::Checkbox("Cheaper sloop", &sloop)) config::SetBool("gameplay:cheapSloop", sloop);
-            if (sloop) {
-                float percent = config::GetFloat("gameplay:sloopCost", 30);
+            bool cheapShips = config::GetBool("gameplay:cheapShips", true);
+            if (ImGui::Checkbox("Cheaper ships", &cheapShips)) config::SetBool("gameplay:cheapShips", cheapShips);
+            if (cheapShips) {
+                float percent = config::GetFloat("gameplay:shipCost", 30);
                 ImGui::SetNextItemWidth(200);
-                if (ImGui::SliderFloat("of the usual cost##sloop", &percent, 10, 100, "%.0f%%")) config::SetFloat("gameplay:sloopCost", percent);
+                if (ImGui::SliderFloat("of the usual cost##ships", &percent, 10, 100, "%.0f%%")) config::SetFloat("gameplay:shipCost", percent);
             }
-            ImGui::TextDisabled("The sloop's hull at the shipyard for a fraction of the usual materials\n(not the ramshackle sloop).");
+            ImGui::TextDisabled("Sloop, schooner, brigantine and galleon for a fraction of the usual materials\n(not the ramshackle sloop).");
             ImGui::Spacing();
             bool gentle = config::GetBool("gameplay:gentleSurvival", true);
             if (ImGui::Checkbox("Hunger, thirst, vitamins, heat and cold don't hurt", &gentle)) config::SetBool("gameplay:gentleSurvival", gentle);
             ImGui::TextDisabled("Hunger lowers your stamina's top, vitamins out of balance your health's top.\n"
                                 "Heatstroke lowers your stamina's top, freezing makes you take more damage; they still make you\n"
                                 "thirsty and hungry. Thirst lowers your health's top.");
+            ImGui::Spacing();
+            bool pirateShips = config::GetBool("gameplay:pirateShips", true);
+            if (ImGui::Checkbox("Pirate ships instead of the Ships of the Damned", &pirateShips))
+                config::SetBool("gameplay:pirateShips", pirateShips);
+            ImGui::TextDisabled("Few small ones in the starter waters, bigger ones where it's dangerous. From the next region you sail into, or the next load.");
             ImGui::Spacing();
             if (ImGui::Button("Test: pirate sloop")) pirates::SpawnTestShip();
             const std::string pirateStatus = pirates::TestStatus();
