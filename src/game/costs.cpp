@@ -32,7 +32,8 @@ struct Cheaper {
     const char *enabled, *percent;
     float fallback;         // percent of the game's cost
 };
-const Cheaper kCheaper[] = {{"Smithy", "gameplay:cheapSmithy", "gameplay:smithyCost", 30}};
+const Cheaper kCheaper[] = {{"Smithy", "gameplay:cheapSmithy", "gameplay:smithyCost", 30},
+                            {"PrimalItem_Ship_Sloop", "gameplay:cheapSloop", "gameplay:sloopCost", 30}};
 
 // The game's own amounts, per item class: read off its default object before it's changed.
 std::unordered_map<void*, std::vector<float>> g_original;
