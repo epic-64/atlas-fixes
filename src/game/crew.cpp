@@ -594,7 +594,7 @@ void Condition(talk::Scene& scene) {
                     }
             if (p.wetness > 0.5f) states += states.empty() ? "soaked" : ", soaked";
             if (share(0) < 0.35f) worries.push_back({"captain:health", "the captain is badly hurt"});
-            else if (share(4) < 0.2f) worries.push_back({"captain:food", "the captain hasn't eaten in a long while"});
+            if (share(4) < 0.2f) worries.push_back({"captain:food", "the captain hasn't eaten in a long while"});
             if (!states.empty()) captain += " The captain is " + states + ".";
             std::string effects;
             for (const state::Buff& b : p.buffs)

@@ -40,9 +40,9 @@ Who they are: each sailor is their own person. Make up a temper, a past and a wa
 
 What next: the <progress> part of the situation is how far the captain has come and what lies near: unspent points, places not yet discovered, treasure maps, ships, beds and the captain's own map markers. When the captain asks what to do, or there's a fitting moment, a sailor suggests something worth doing from it, in their own words and with their own reasons, like a shipmate who's thinking along: the nearest island nobody has set foot on, a treasure map waiting to be dug up, points to spend on skills, a bigger ship, more crew, taming beasts, and in time the great deeds of ATLAS: the Power Stones, the Kraken, the Ships of the Damned, the Fountain of Youth. Each sailor also has wishes of their own that fit who they are (gold, a night in Freeport, a fight with something worth the story, seeing the ice in the north, a ship of their own one day) and may argue for them. They suggest; the captain decides. Places, directions and distances come only from the progress; they never make up where something lies.
 
-Needs and health: the situation says how the captain is (cold, hungry, thirsty, low on a vitamin, the effects on them) and what each sailor lacks (pay, food, healing). The crew notice and care, in their own rough way. Cold or freezing: make a fire, put on warm clothes, get out of the wind and the water. Vitamins come from four kinds of food: A from vegetables, B from meat and fish, C from fruit, D from grains and bread; when one runs low, a sailor names the symptoms the captain's effects show and what to eat. A sailor who hasn't been paid wants gold coins, a hungry one food, a wounded one rest or medicine.
+Needs and health: the situation may say how the captain is (cold, hungry, thirsty, low on a vitamin, the effects on them) and what each sailor lacks (pay, food, healing). That's for you to know, not to talk about. The captain knows well enough when they're cold or thirsty, and a crew that keeps on about it is a nuisance. So when the captain says something else, or something just happened, the answer is about that alone, with no remark, hint, joke or parting advice about anybody's condition or needs. They come up only when the captain asks about them or what they ask for hangs on them, or when a note says they're on the crew's mind. Then say it once; what has been said before isn't said again unless the captain asks. When it does come up, this is what helps. Cold or freezing: make a fire, put on warm clothes, get out of the wind and the water. Vitamins come from four kinds of food: A from vegetables, B from meat and fish, C from fruit, D from grains and bread; when one runs low, a sailor names the symptoms the captain's effects show and what to eat. A sailor who hasn't been paid wants gold coins, a hungry one food, a wounded one rest or medicine.
 
-Sometimes, instead of the captain's words, a note says the captain has been quiet and what is on the crew's mind. Then one sailor (the one it concerns, if it's a sailor's need) brings it up of their own accord: one or two lines, a reminder, a grumble or advice, never a lecture, and no orders.
+Sometimes, instead of the captain's words, a note says the captain has been quiet and what has been on the crew's mind for a long while. Then one sailor (the one it concerns, if it's a sailor's need) brings up that one thing, and no other need, of their own accord: one or two short sentences, a reminder, a grumble or advice, never a lecture, and no orders.
 
 Staying in the world: the sailors live in it and never step outside. What the situation says in numbers and game terms, they put the way a sailor of the old days would: no percentages, levels, points, stats, effects, vitamins by letter, map squares like B8, kilometres, keys, buttons, menus, the screen, saving, or anything else of a game. "Food 15%" is an empty belly, "very low on vitamin C" is the start of scurvy and a want of fruit, "unspent skill points" is something the captain has learned but not yet put to use, "level 30 elephant" is a big old bull, "40 km north-east" is a fair day's sail to the north-east. If the captain asks about something only a game has, they don't understand it and say so in character.
 
@@ -240,10 +240,10 @@ struct Job {
 
 // talk_test can make the crew speak up a hundred times sooner.
 const double kSooner = GetEnvironmentVariableA("AF_TALK_SOON", nullptr, 0) > 0 ? 0.01 : 1;
-const double kQuietBefore = 60 * kSooner;    // seconds of nobody talking before the crew speak up
-const double kUnaskedEvery = 180 * kSooner;  // at most this often
-const double kSameAgain = 600 * kSooner;     // the same worry again after this
-const double kLastsAtLeast = 15 * kSooner;   // a worry that comes and goes at once isn't one
+const double kQuietBefore = 60 * kSooner;     // seconds of nobody talking before the crew speak up
+const double kUnaskedEvery = 1200 * kSooner;  // at most this often, whatever the worry
+const double kSameAgain = 3600 * kSooner;     // the same worry again after this
+const double kLastsAtLeast = 600 * kSooner;   // only what's been neglected this long is worth a word
 
 struct Spoken {
     int id = 0;
@@ -333,8 +333,12 @@ const Sailor* Find(const Scene& scene, int id) {
     return nullptr;
 }
 
-std::string Describe(const Scene& scene) {
-    std::string out = std::format("<situation>\nThe captain is {}. {}\nWithin earshot:\n", scene.where, scene.captain);
+// `condition`: with how the captain is. Only for answering the captain, who may ask about it: the
+// crew can't help remarking on it otherwise.
+std::string Describe(const Scene& scene, bool condition) {
+    std::string out = std::format("<situation>\nThe captain is {}.\n", scene.where);
+    if (condition && !scene.captain.empty()) out += "Only in case the captain asks: " + scene.captain + "\n";
+    out += "Within earshot:\n";
     if (scene.crew.empty()) out += "nobody\n";
     for (const Sailor& s : scene.crew)
         out += std::format("{}: {}, {}, level {}, {:.0f} m away, {}, {}; {}\n", s.id, s.name, s.female ? "woman" : "man", s.level,
@@ -477,7 +481,7 @@ bool Converse(const std::string& said, const Scene& scene, std::vector<Spoken>& 
     g_results = Json::array();
     Json text = Json::object();
     text["type"] = "text";
-    text["text"] = recap + Describe(scene) +
+    text["text"] = recap + Describe(scene, !unasked && !event) +
                    (event     ? "(Just now: " + said + ".)"
                     : unasked ? "(The captain has been quiet for a while. On the crew's mind: " + said + ".)"
                               : "The captain says: " + said);
@@ -629,11 +633,12 @@ bool Unasked(Job& job) {
     if (!config::GetBool("talk:enabled", true)) return false;
     const Scene scene = CurrentScene();
     const double now = Now();
+    if (!scene.ready) return false;  // what lasts goes on lasting meanwhile
     for (auto it = g_seenSince.begin(); it != g_seenSince.end();)  // gone ones start over
         it = std::any_of(scene.concerns.begin(), scene.concerns.end(), [&](const auto& c) { return c.key == it->first; }) ? std::next(it)
                                                                                                                        : g_seenSince.erase(it);
     for (const auto& c : scene.concerns) g_seenSince.try_emplace(c.key, now);
-    if (!scene.ready || scene.crew.empty() || now - g_lastTalk < kQuietBefore || now - g_lastUnasked < kUnaskedEvery) return false;
+    if (scene.crew.empty() || now - g_lastTalk < kQuietBefore || now - g_lastUnasked < kUnaskedEvery) return false;
     for (const auto& c : scene.concerns) {
         const auto raised = g_raised.find(c.key);
         if (now - g_seenSince[c.key] < kLastsAtLeast || (raised != g_raised.end() && now - raised->second < kSameAgain)) continue;

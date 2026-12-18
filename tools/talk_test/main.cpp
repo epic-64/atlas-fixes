@@ -5,6 +5,7 @@
 //   talk_test.exe mic <seconds>                          records, then sends what was said
 //   talk_test.exe quiet <seconds>                        says nothing: the crew may speak up (with AF_TALK_SOON=1, soon)
 //   talk_test.exe --at http://127.0.0.1:8123 ...         against a stand-in (mock_services.py) instead
+//   talk_test.exe --voices-at http://127.0.0.1:8123 ...  real answers, only the voices from the stand-in
 //
 // Uses the keys in %LOCALAPPDATA%\atlas-fixes\keys.txt and costs what the services charge.
 
@@ -26,7 +27,7 @@ talk::Scene MakeScene() {
     talk::Scene s;
     s.ready = true;
     s.where = "aboard the Ramshackle Sloop \"Grey Gull\", with 1 manned sail";
-    s.captain = "Health 80%.";
+    s.captain = "Captain's health 80%, food 15%, water 10%. The captain is freezing, parched, very low on vitamin C, soaked.";
     s.facing = 2;
     s.bag = "40 Wood, 12 Raw Meat, 20 Thatch, 8 Flint";
     s.containers = "4: Campfire, 3 m away, not lit (burns Wood, Thatch), empty\n";
@@ -42,8 +43,9 @@ talk::Scene MakeScene() {
 int main(int argc, char** argv) {
     SetConsoleOutputCP(CP_UTF8);
     std::vector<std::string> args(argv + 1, argv + argc);
-    std::string at;
-    if (args.size() >= 2 && args[0] == "--at") at = args[1], args.erase(args.begin(), args.begin() + 2);
+    std::string at, voicesAt;
+    if (args.size() >= 2 && (args[0] == "--at" || args[0] == "--voices-at"))
+        (args[0] == "--at" ? at : voicesAt) = args[1], args.erase(args.begin(), args.begin() + 2);
     if (args.empty()) return printf("what should be said?\n"), 2;
     if (const std::string missing = talk::Missing(); !missing.empty())
         return printf("%s Put it into %s\n", missing.c_str(), secrets::FileName().c_str()), 2;
@@ -60,7 +62,7 @@ int main(int argc, char** argv) {
             if (order.what == "attack_target") return talk::Outcome{false, "There's nothing to attack in the captain's sight."};
             return talk::Outcome{true, "Done."};
         },
-        at, at);
+        at, voicesAt.empty() ? at : voicesAt);
 
     if (args[0] == "quiet") {
         const int seconds = args.size() > 1 ? std::atoi(args[1].c_str()) : 10;
