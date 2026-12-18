@@ -16,6 +16,7 @@
 #include "core/config.h"
 #include "core/log.h"
 #include "core/pdb.h"
+#include "game/meals.h"
 #include "game/safe_read.h"
 #include "game/ship.h"
 #include "game/shipyards.h"
@@ -571,6 +572,8 @@ std::string Lasting(float seconds) {
 // item of a kind, so kept per class).
 std::vector<state::ItemEffect> Effects(void* item) {
     static std::unordered_map<const void*, std::vector<state::ItemEffect>> known;
+    static float knownTimes = 1;
+    if (const float times = meals::Times(4, 1); times != knownTimes) known.clear(), knownTimes = times;
     const void* cls = ue::ClassOf(item);
     if (auto k = known.find(cls); k != known.end()) return k->second;
     std::vector<state::ItemEffect> out;
@@ -587,6 +590,8 @@ std::vector<state::ItemEffect> Effects(void* item) {
             // The bits in order: percent of max, percent of current, item quality, don't require
             // less than max, over time, over time speed in seconds, continue unchanged, set value.
             const bool ofMax = flags & 1, ofNow = flags & 2, overTime = flags & 16, inSeconds = flags & 32, set = flags & 128;
+            const float times = ofMax || ofNow || set || !overTime ? 1.0f : meals::Times(type, amount);
+            amount *= times, speed *= inSeconds ? 1.0f : times;
             state::ItemEffect e;
             e.what = state::kStatusNames[type];
             if (set) e.amount = "to " + Number(amount);

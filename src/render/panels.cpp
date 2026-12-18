@@ -330,6 +330,11 @@ void Draw(const state::Snapshot& s) {
             }
             ImGui::TextDisabled("A smithy for a fraction of the materials it usually takes.");
             ImGui::Spacing();
+            float foodTimes = config::GetFloat("gameplay:foodTimes", 6);
+            ImGui::SetNextItemWidth(200);
+            if (ImGui::SliderFloat("times the food and vitamins", &foodTimes, 1, 10, "%.1fx")) config::SetFloat("gameplay:foodTimes", foodTimes);
+            ImGui::TextDisabled("From everything you eat. The extra vitamins stop where they're in balance.");
+            ImGui::Spacing();
             bool cheapBuilding = config::GetBool("gameplay:cheapBuilding", true);
             if (ImGui::Checkbox("Cheaper building", &cheapBuilding)) config::SetBool("gameplay:cheapBuilding", cheapBuilding);
             if (cheapBuilding) {
