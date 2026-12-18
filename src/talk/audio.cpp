@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstring>
 
 #include "core/log.h"
 
@@ -95,29 +96,21 @@ void Recorder::Run() {
     CloseHandle(ready);
 }
 
-struct Playback::Block {
-    WAVEHDR header{};
-    std::vector<int16_t> samples;
-};
-
-Playback::Playback(float gain, float pan) {
-    pan = std::clamp(pan, -1.0f, 1.0f);
-    gain = std::clamp(gain, 0.0f, 1.0f);
-    left_ = gain * std::min(1.0f, 1 - pan);
-    right_ = gain * std::min(1.0f, 1 + pan);
+Playback::Playback(std::function<Place()> place) : place_(std::move(place)) {
     const WAVEFORMATEX format = Format(2, kVoiceRate);
     HWAVEOUT device = nullptr;
     const MMRESULT opened = waveOutOpen(&device, WAVE_MAPPER, &format, 0, 0, CALLBACK_NULL);
-    if (opened != MMSYSERR_NOERROR) log::Error("talk: the speakers couldn't be opened ({})", opened);
-    else device_ = device;
+    if (opened != MMSYSERR_NOERROR) {
+        log::Error("talk: the speakers couldn't be opened ({})", opened);
+        return;
+    }
+    device_ = device;
+    thread_ = std::thread([this] { Run(); });
 }
 
 Playback::~Playback() {
-    if (!device_) return;
-    const HWAVEOUT device = static_cast<HWAVEOUT>(device_);
-    waveOutReset(device);
-    for (Block& b : blocks_) waveOutUnprepareHeader(device, &b.header, sizeof(WAVEHDR));
-    waveOutClose(device);
+    stop_ = true;
+    if (thread_.joinable()) thread_.join();
 }
 
 void Playback::Add(std::string_view pcm) {
@@ -126,38 +119,65 @@ void Playback::Add(std::string_view pcm) {
     bytes += pcm;
     carry_.clear();
     if (bytes.size() % 2) carry_ = bytes.back(), bytes.pop_back();
-    const auto* s = reinterpret_cast<const int16_t*>(bytes.data());
-    for (size_t i = 0; i < bytes.size() / 2; ++i) {
-        pending_.push_back(int16_t(float(s[i]) * left_));
-        pending_.push_back(int16_t(float(s[i]) * right_));
-    }
-    // The first block is longer, so a slow piece of the stream doesn't tear the first word.
-    const size_t enough = size_t(kVoiceRate) * 2 / (blocks_.empty() ? 5 : 20);
-    if (pending_.size() >= enough) Queue();
+    const size_t count = bytes.size() / 2;
+    std::lock_guard lock(mutex_);
+    const size_t had = samples_.size();
+    samples_.resize(had + count);
+    if (count) std::memcpy(samples_.data() + had, bytes.data(), count * 2);
 }
 
-void Playback::Queue() {
-    if (!device_ || pending_.empty()) return;
+// Hands the device short blocks, few at a time, so a turn of the head is heard at once.
+void Playback::Run() {
+    constexpr size_t kBlock = kVoiceRate / 50;  // 20 ms
+    constexpr size_t kAhead = kVoiceRate / 5;   // before the first word, and after the stream ran dry
     const HWAVEOUT device = static_cast<HWAVEOUT>(device_);
-    while (blocks_.size() > 1 && (blocks_.front().header.dwFlags & WHDR_DONE)) {
-        waveOutUnprepareHeader(device, &blocks_.front().header, sizeof(WAVEHDR));
-        blocks_.pop_front();
+    std::array<std::array<int16_t, kBlock * 2>, 6> data{};
+    std::array<WAVEHDR, 6> headers{};
+    for (size_t i = 0; i < headers.size(); ++i) {
+        headers[i].lpData = reinterpret_cast<char*>(data[i].data());
+        headers[i].dwBufferLength = DWORD(kBlock * 4);
+        waveOutPrepareHeader(device, &headers[i], sizeof(WAVEHDR));
+        headers[i].dwFlags |= WHDR_DONE;
     }
-    Block& b = blocks_.emplace_back();
-    b.samples = std::move(pending_);
-    pending_.clear();
-    b.header.lpData = reinterpret_cast<char*>(b.samples.data());
-    b.header.dwBufferLength = DWORD(b.samples.size() * 2);
-    waveOutPrepareHeader(device, &b.header, sizeof(WAVEHDR));
-    waveOutWrite(device, &b.header, sizeof(WAVEHDR));
+    Spatial spatial(kVoiceRate);
+    size_t next = 0, at = 0;
+    bool flowing = false;
+    while (!stop_) {
+        const bool idle = std::all_of(headers.begin(), headers.end(), [](const WAVEHDR& h) { return (h.dwFlags & WHDR_DONE) != 0; });
+        if (idle) flowing = false;
+        while (headers[next].dwFlags & WHDR_DONE) {
+            std::array<int16_t, kBlock> mono{};
+            {
+                std::lock_guard lock(mutex_);
+                const size_t left = samples_.size() - at;
+                if (!left && complete_) {
+                    if (idle) heard_ = true;
+                    break;
+                }
+                if (!complete_ && left < (flowing ? kBlock : kAhead)) break;
+                const size_t count = std::min(left, kBlock);
+                std::copy_n(samples_.begin() + ptrdiff_t(at), count, mono.begin());
+                at += count;
+            }
+            flowing = true;
+            spatial.Mix(mono.data(), kBlock, place_(), data[next].data());
+            headers[next].dwFlags &= ~DWORD(WHDR_DONE);
+            waveOutWrite(device, &headers[next], sizeof(WAVEHDR));
+            next = (next + 1) % headers.size();
+        }
+        Sleep(5);
+    }
+    waveOutReset(device);
+    for (WAVEHDR& h : headers) waveOutUnprepareHeader(device, &h, sizeof(WAVEHDR));
+    waveOutClose(device);
 }
 
 void Playback::Finish(const std::function<bool()>& cancelled) {
-    Queue();
-    auto playing = [&] {
-        return std::any_of(blocks_.begin(), blocks_.end(), [](const Block& b) { return !(b.header.dwFlags & WHDR_DONE); });
-    };
-    while (device_ && playing() && !(cancelled && cancelled())) Sleep(20);
+    {
+        std::lock_guard lock(mutex_);
+        complete_ = true;
+    }
+    while (device_ && !heard_ && !(cancelled && cancelled())) Sleep(10);
 }
 
 }  // namespace af::talk

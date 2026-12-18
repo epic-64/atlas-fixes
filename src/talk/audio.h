@@ -3,11 +3,13 @@
 #include <atomic>
 #include <cstdint>
 #include <functional>
-#include <list>
+#include <mutex>
 #include <string>
 #include <string_view>
 #include <thread>
 #include <vector>
+
+#include "talk/spatial.h"
 
 // Microphone and speakers (Windows' default devices).
 namespace af::talk {
@@ -33,24 +35,26 @@ private:
     std::vector<int16_t> samples_;
 };
 
-// Plays a voice while it's still arriving.
+// Plays a voice while it's still arriving, from wherever its speaker is at that moment.
 class Playback {
 public:
-    // gain 0..1; pan -1 (left) to 1 (right)
-    Playback(float gain, float pan);
+    // `place` is asked for every 20 ms, on a thread of the playback's own.
+    explicit Playback(std::function<Place()> place);
     ~Playback();
     bool Ok() const { return device_ != nullptr; }
     void Add(std::string_view pcm);
     void Finish(const std::function<bool()>& cancelled);  // waits until it has been heard
 
 private:
-    struct Block;
-    void Queue();
+    void Run();
     void* device_ = nullptr;
-    float left_, right_;
-    std::string carry_;             // half a sample from the last piece
-    std::vector<int16_t> pending_;  // stereo, not yet handed to the device
-    std::list<Block> blocks_;
+    std::function<Place()> place_;
+    std::string carry_;  // half a sample from the last piece
+    std::mutex mutex_;   // for the next two
+    std::vector<int16_t> samples_;
+    bool complete_ = false;
+    std::atomic<bool> stop_{false}, heard_{false};
+    std::thread thread_;
 };
 
 }  // namespace af::talk

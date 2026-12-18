@@ -1,8 +1,11 @@
 #pragma once
 
 #include <functional>
+#include <map>
 #include <string>
 #include <vector>
+
+#include "talk/spatial.h"
 
 // Talking to the crew: the player speaks (while a key is held) or types, Claude plays the crew and
 // gives their orders through tools, ElevenLabs lends them voices. Runs on a thread of its own.
@@ -17,7 +20,6 @@ struct Sailor {
     std::string doing;   // "following the captain", "at the Handling Sail"
     std::string stance;  // "defends", "attacks on sight"...
     float distance = 0;  // m
-    float pan = 0;       // -1 left of the player, 1 right
     std::string gear;    // "wears and holds: Cloth Shirt, Spear; carries: 3 Stone"
 };
 
@@ -69,6 +71,9 @@ using Command = std::function<Outcome(const Order&)>;
 // The addresses are the services' own unless a test gives others.
 void Start(Command command, std::string claudeAddress = {}, std::string voicesAddress = {});
 void SetScene(Scene scene);
+// Where the sailors are right now, by id: their voices come from there. Every frame; those left
+// out stay where they were last.
+void SetPlaces(const std::map<int, Place>& places);
 Scene CurrentScene();
 
 // What's missing before it can be used ("" if nothing is). Cheap enough for every frame.

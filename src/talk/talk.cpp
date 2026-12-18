@@ -254,6 +254,7 @@ std::mutex g_mutex;  // for everything up to the next blank line
 std::condition_variable g_wake;
 std::deque<Job> g_jobs;
 Scene g_scene;
+std::map<int, Place> g_places;  // of the sailors
 View g_view;
 Usage g_usage;
 bool g_started = false;
@@ -586,8 +587,11 @@ void Speak(const std::vector<Spoken>& lines, const Scene& scene, int hush) {
         Remember(name + ": " + shown);
         const Voice* voice = sailor ? VoiceFor(*sailor) : nullptr;
         if (!voice || cancelled()) continue;
-        // Quieter from afar, but always loud enough to be understood.
-        Playback playback(std::clamp(1.0f - sailor->distance / 60.0f, 0.35f, 1.0f), sailor->pan * 0.6f);
+        Playback playback([id = sailor->id, fallback = Place{0, 1, sailor->distance}] {
+            std::lock_guard lock(g_mutex);
+            const auto at = g_places.find(id);
+            return at != g_places.end() ? at->second : fallback;
+        });
         if (!playback.Ok()) continue;
         const std::string spoken = line.text.substr(0, kMaxSpoken);
         Usage usage;
@@ -699,6 +703,11 @@ void Start(Command command, std::string claudeAddress, std::string voicesAddress
 void SetScene(Scene scene) {
     std::lock_guard lock(g_mutex);
     g_scene = std::move(scene);
+}
+
+void SetPlaces(const std::map<int, Place>& places) {
+    std::lock_guard lock(g_mutex);
+    for (const auto& [id, place] : places) g_places[id] = place;
 }
 
 Scene CurrentScene() {

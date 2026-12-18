@@ -2569,7 +2569,6 @@ void LookAround() {
         void* actor;
         float distance;
         float off;  // cosine of the angle to where the player looks
-        float pan;
         bool crew;
     };
     std::vector<Seen> seen;
@@ -2578,11 +2577,9 @@ void LookAround() {
         if (actor == pawn || !ue::IsA(actor, "PrimalCharacter") || ue::IsA(actor, "PrimalRaft") || !Where(actor, at) || !Alive(actor)) continue;
         const Vec3 d{at.x - me.x, at.y - me.y, at.z - me.z};
         const float distance = std::max(1.0f, std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z));
-        const float flat = std::max(1.0f, std::sqrt(d.x * d.x + d.y * d.y));
         const bool crew = Value<int32_t>(actor, off.team) == team;
         if (crew && (!ue::IsA(actor, "HumanDinoCharacter") || distance > kEarshot)) continue;
-        seen.push_back({actor, distance, (d.x * forward.x + d.y * forward.y + d.z * forward.z) / distance,
-                        (-d.x * std::sin(yaw) + d.y * std::cos(yaw)) / flat, crew});
+        seen.push_back({actor, distance, (d.x * forward.x + d.y * forward.y + d.z * forward.z) / distance, crew});
     }
     std::sort(seen.begin(), seen.end(), [](const Seen& a, const Seen& b) { return a.distance < b.distance; });
     std::vector<void*> close;  // possible foes
@@ -2608,7 +2605,6 @@ void LookAround() {
         sailor.female = ue::ClassName(s.actor).find("Female") != std::string::npos || Flag(s.actor, "bIsFemale");
         sailor.level = Level(s.actor);
         sailor.distance = s.distance / 100;
-        sailor.pan = s.pan;
         sailor.stance = Stance(Value<int32_t>(s.actor, off.aggression));
         sailor.gear = Gear(s.actor);
         void* seat = ue::ReadWeakObject(s.actor, off.seat);
@@ -2904,8 +2900,27 @@ bool Init() {
     return true;
 }
 
+// Where the crew's voices come from, as the camera is turned now. Every tick, so they stay put
+// while the player turns or walks.
+void PlaceVoices() {
+    void *pawn = ue::LocalPawn(), *controller = ue::LocalPlayerController();
+    Vec3 me, look, at;
+    if (g_crew.empty() || !pawn || !Where(pawn, me) || !SafeRead(controller, off.controlRotation, look)) return;
+    const float yaw = look.y / 57.29578f;
+    std::map<int, talk::Place> places;
+    for (const Known& k : g_crew) {
+        if (!ue::IsLive(k.actor) || !Where(k.actor, at)) continue;
+        const Vec3 d{at.x - me.x, at.y - me.y, at.z - me.z};
+        const float flat = std::max(1.0f, std::sqrt(d.x * d.x + d.y * d.y));
+        places[k.id] = {(-d.x * std::sin(yaw) + d.y * std::cos(yaw)) / flat, (d.x * std::cos(yaw) + d.y * std::sin(yaw)) / flat,
+                        std::sqrt(flat * flat + d.z * d.z) / 100};
+    }
+    talk::SetPlaces(places);
+}
+
 void Update() {
     if (!fnOverlap) return;
+    PlaceVoices();
     RunErrands();
     Trips();
     ShipRuns();
