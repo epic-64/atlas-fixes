@@ -19,4 +19,7 @@ bool OnWall(const void* actor);
 // there's nowhere else to go, and `follow` is whether they follow the captain from the top.
 void LetGo(void* actor, bool follow);
 
+// Off the wall, wherever they are, to be put somewhere else right away.
+void Drop(void* actor);
+
 }  // namespace af::climb

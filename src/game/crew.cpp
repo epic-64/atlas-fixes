@@ -26,6 +26,7 @@
 #include "game/preload.h"
 #include "game/climb.h"
 #include "game/footpath.h"
+#include "game/party.h"
 #include "game/safe_read.h"
 #include "game/state.h"
 #include "game/world_map.h"
@@ -135,13 +136,18 @@ void Free(void* memory) {
     }
 }
 
+bool g_telling = false;
+
 bool Tell(void* pawn, void* sailor, uint8_t order, void* target) {
+    bool ok = true;
+    g_telling = true;
     __try {
         fnOrder(pawn, sailor, order, target);
-        return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
+        ok = false;
     }
+    g_telling = false;
+    return ok;
 }
 
 // What the game's own whistle does in the end. The whistle itself also wants the right animation
@@ -1240,6 +1246,7 @@ std::string Busy(const void* actor) {
     if (std::any_of(g_returns.begin(), g_returns.end(), [&](const Return& r) { return r.actor == actor; }))
         return "lost ashore, making their way back to the ship";
     if (std::string climbing = climb::Doing(actor); !climbing.empty()) return climbing;
+    if (std::string hurt = party::Doing(actor); !hurt.empty()) return hurt;
     for (const ShipRun& r : g_shipRuns)
         if (r.actor == actor) return "off to bring the " + r.shipName + " round to the captain";
     return {};
@@ -2376,7 +2383,7 @@ void LookForLost(void* pawn, const Vec3& me) {
         if ((seat && ue::IsA(seat, "PrimalStructureSeating")) ||
             std::any_of(g_returns.begin(), g_returns.end(), [&](const Return& r) { return r.actor == actor; }))
             continue;
-        const bool following = ue::ReadWeakObject(actor, off.following) == pawn;
+        const bool following = ue::ReadWeakObject(actor, off.following) == pawn && !config::GetBool("crew:stayTogether", true);  // else party.cpp brings them
         Vec3 at;
         if ((!following && !TripOf(actor)) || !Where(actor, at) || Flat(at, me) < kLost) continue;
         void* ship = nullptr;
@@ -2451,6 +2458,9 @@ std::string AwayText() {
     for (const void* actor : busy)
         if (std::none_of(g_crew.begin(), g_crew.end(), [&](const Known& k) { return k.actor == actor; }))
             out += std::format("{}{} ({})", out.empty() ? "" : "; ", NameOf(actor), Busy(actor));
+    for (void* actor : party::Members())
+        if (Busy(actor).empty() && std::none_of(g_crew.begin(), g_crew.end(), [&](const Known& k) { return k.actor == actor; }))
+            out += std::format("{}{} (should be with the captain, but has fallen behind)", out.empty() ? "" : "; ", NameOf(actor));
     return out;
 }
 
@@ -2679,6 +2689,7 @@ talk::Outcome CarryOut(const talk::Order& order) {
         const int id = order.who.empty() ? 0 : order.who.front();
         const auto known = std::find_if(g_crew.begin(), g_crew.end(), [id](const Known& k) { return k.id == id; });
         if (known == g_crew.end() || !ue::IsLive(known->actor)) return {false, "That sailor isn't here."};
+        if (party::OutCold(known->actor)) return {false, "They're out cold and can't hear it."};
         if (climb::OnWall(known->actor)) return {false, "They're climbing a wall after the captain. Once they're up."};
         // A new order replaces whatever they were doing; putting something on is done in a moment,
         // beside whatever else, and doesn't.
@@ -2687,6 +2698,7 @@ talk::Outcome CarryOut(const talk::Order& order) {
         if (order.what == "gather") return Gather(pawn, known->actor, order.gather);
         if (order.what == "fetch") return Fetch(pawn, known->actor, order.gather);
         if (order.what == "fetch_ship") return FetchShip(pawn, known->actor, order.gather);
+        if (order.what == "man_station") party::Leave(known->actor);
         if (order.what == "man_station") return ManStation(known->actor, order.container);
         if (order.what == "craft") return Craft(pawn, known->actor, order);
         if (order.what == "equip") return Equip(pawn, known->actor, order);
@@ -2698,6 +2710,17 @@ talk::Outcome CarryOut(const talk::Order& order) {
         return MakeFire(pawn, known->actor);
     }
     if (order.what == "come_closer" || order.what == "keep_distance") return Distance(order);
+
+    if (order.what == "come_to_me") {
+        int coming = 0;
+        if (order.who.empty()) coming = party::CallEveryone();
+        for (int id : order.who) {
+            const auto known = std::find_if(g_crew.begin(), g_crew.end(), [id](const Known& k) { return k.id == id; });
+            if (known != g_crew.end() && ue::IsLive(known->actor) && Alive(known->actor) && !Posted(known->actor)) coming += party::Call(known->actor);
+        }
+        if (!coming) return {false, order.who.empty() ? "There's nobody with the captain to call." : "They're at a station and would have to leave it first, or they're hurt and still resting."};
+        return {true, std::format("{} on their way; they're with the captain in a moment.", coming)};
+    }
 
     uint8_t code = kFollowMe;
     if (order.what == "stay") code = kStopFollowing;
@@ -2713,9 +2736,14 @@ talk::Outcome CarryOut(const talk::Order& order) {
     int did = 0, didnt = 0;
     for (int id : order.who) {
         const auto known = std::find_if(g_crew.begin(), g_crew.end(), [id](const Known& k) { return k.id == id; });
+        if (known != g_crew.end() && party::OutCold(known->actor)) {
+            ++didnt;
+            continue;
+        }
         // On a wall they can only climb on; whether they follow or stay then is up to the captain.
         if (known != g_crew.end() && code > kAggressive && climb::OnWall(known->actor)) {
             if (code != kAttackTarget) climb::LetGo(known->actor, code == kFollowMe);
+            if (code == kStopFollowing) party::Leave(known->actor);
             ++(code == kAttackTarget ? didnt : did);
             continue;
         }
@@ -2744,6 +2772,8 @@ talk::Outcome CarryOut(const talk::Order& order) {
         if (code <= kAggressive) obeys = aggression == code;
         if (code == kAttackTarget) obeys = ai && ue::ReadWeakObject(ai, off.forcedTarget) == target;
         log::Info("crew: {} {}: following {}, stance {}", ue::ObjectName(known->actor), order.what, leader == pawn, aggression);
+        if (obeys && code == kFollowMe) party::Join(known->actor);
+        if (code == kStopFollowing) party::Leave(known->actor);
         ++(obeys ? did : didnt);
     }
     if (!did) return {false, "The game didn't let them do it."};
@@ -2972,6 +3002,75 @@ void Follow(void* actor, bool follow) {
     void* pawn = ue::LocalPawn();
     if (fnOverlap && pawn) Tell(pawn, actor, follow ? kFollowMe : kStopFollowing, nullptr);
 }
+
+bool Here(void* pawn) { return fnOverlap && Value<uint8_t>(pawn, off.role) == kAuthority && Alive(pawn); }
+
+std::vector<void*> CrewNear(const footpath::Point& at, float radius) {
+    std::vector<void*> out;
+    void *world = ue::World(), *pawn = ue::LocalPawn();
+    if (!world || !pawn || !Here(pawn)) return out;
+    const int team = Value<int32_t>(pawn, off.team);
+    for (void* actor : PawnsAround(world, V(at), radius))
+        if (actor != pawn && ue::IsA(actor, "HumanDinoCharacter") && Value<int32_t>(actor, off.team) == team && Alive(actor)) out.push_back(actor);
+    return out;
+}
+
+void* ShipOf(void* character) { return fnOverlap ? RaftOf(character) : nullptr; }
+
+void* OwnShip(void* pawn) {
+    void* ship = ShipOf(pawn);
+    return ship && ue::IsLive(ship) && Value<int32_t>(ship, off.team) == Value<int32_t>(pawn, off.team) ? ship : nullptr;
+}
+
+bool PutAboard(void* actor, void* ship) {
+    Stop(actor);  // or the path they were on would lead them off again
+    return Board(actor, ship);
+}
+
+bool Posted(const void* actor) {
+    void* seat = ue::ReadWeakObject(actor, off.seat);
+    return seat && ue::IsA(seat, "PrimalStructureSeating");
+}
+
+bool OnErrand(const void* actor) {
+    return TripOf(actor) || !climb::Doing(actor).empty() ||
+           std::any_of(g_returns.begin(), g_returns.end(), [&](const Return& r) { return r.actor == actor; }) ||
+           std::any_of(g_shipRuns.begin(), g_shipRuns.end(), [&](const ShipRun& r) { return r.actor == actor; });
+}
+
+bool Fighting(void* actor) {
+    void* target = FightingWhat(actor);
+    return target && ue::IsLive(target) && ue::IsA(target, "PrimalCharacter") && Alive(target);
+}
+
+bool Release(void* actor) {
+    if (std::any_of(g_shipRuns.begin(), g_shipRuns.end(), [&](const ShipRun& r) { return r.actor == actor; })) return false;
+    if (const Trip* t = TripOf(actor); t && t->stage == Trip::kReturning) HandOver(ue::LocalPawn(), *t);  // what they gathered comes along
+    std::erase_if(g_trips, [&](const Trip& t) { return t.actor == actor; });
+    std::erase_if(g_returns, [&](const Return& r) { return r.actor == actor; });
+    climb::Drop(actor);
+    Stop(actor);
+    return true;
+}
+
+int StanceOf(const void* actor) { return Value<int32_t>(actor, off.aggression, -1); }
+
+// Straight into the field where there's no order for it: 3 is what sailors begin with (attack what
+// the captain attacks), but as an order 3 is something else.
+void SetStance(void* actor, int stance) {
+    void* pawn = ue::LocalPawn();
+    if (pawn && stance >= kPassive && stance <= kAggressive) Tell(pawn, actor, uint8_t(stance), nullptr);
+    if (StanceOf(actor) != stance) Put(actor, off.aggression, int32_t(stance));
+}
+
+std::string Name(const void* character) { return NameOf(character); }
+
+bool IsOwnShip(void* ship) {
+    void* pawn = ue::LocalPawn();
+    return pawn && ue::IsLive(ship) && ue::IsA(ship, "PrimalRaft") && !Flag(ship, "bIsDead") && Value<int32_t>(ship, off.team) == Value<int32_t>(pawn, off.team);
+}
+
+bool Telling() { return g_telling; }
 
 std::string Doing(const void* actor) { return fnOverlap ? Busy(actor) : std::string(); }
 

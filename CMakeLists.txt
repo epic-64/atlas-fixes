@@ -77,6 +77,7 @@ add_library(atlas_fixes SHARED
     src/game/crew.cpp
     src/game/climb.cpp
     src/game/footpath.cpp
+    src/game/party.cpp
     src/game/creature_tag.cpp
     src/game/costs.cpp
     src/game/survival.cpp
@@ -84,6 +85,7 @@ add_library(atlas_fixes SHARED
     src/game/ue.cpp
     src/game/state.cpp
     src/game/grass.cpp
+    src/game/knockout.cpp
     src/game/ladders.cpp
     src/game/vanilla_hud.cpp
     src/game/hub.cpp

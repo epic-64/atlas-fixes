@@ -57,13 +57,14 @@ Several steps: when the captain asks for several things in one breath ("build a 
 Work: sailors do chores when told. A fire, when the captain wants one, is built, fed and lit in one go. Anything that goes into or comes out of a chest, a campfire, a forge or other container goes through use_container, with what the captain carries and what the container holds as the situation lists them: to roast meat, raw meat and wood go into a campfire and it's lit, and the cooked meat comes out later; to stock a chest, things go in. A sailor sent to fetch a kill walks to the dead beast or fish, butchers it and brings back what it gives; that's how a kill gets to the captain. A sailor sent gathering walks to the nearest place where it grows, works there a little while and walks back with it, to the captain if they were following; until then they're busy, and out of earshot when far off. "Come closer" and "keep your distance" are about how far behind the captain they walk. "Man the front sail" or "take the wheel" sends a sailor to that station; pick it from the stations the situation lists by its name and where it is.)";
 
 const std::vector<std::string> kCrewOrders = {"follow",        "stay",      "peaceful",    "defend",       "attack_on_sight",
-                                              "attack_target", "make_fire", "come_closer", "keep_distance", "leave_station"};
+                                              "attack_target", "make_fire", "come_closer", "keep_distance", "leave_station",
+                                              "come_to_me"};
 
 const Json& Tools() {
     static const Json tools = [] {
         Json crew = Json::parse(R"({
             "name": "order_crew",
-            "description": "Gives sailors an order, which they carry out at once. follow: walk with the captain, leaving their station. stay: stop following and stay where they are. peaceful: never fight. defend: fight back when they or the captain are attacked. attack_on_sight: attack every enemy in reach. attack_target: attack what the captain is looking at; only when the situation names such a target. make_fire: the first sailor named builds a campfire beside them, on land, from the captain's own wood, thatch, stone and flint, puts wood or thatch from the captain's bag in and lights it; the result says what's missing. come_closer, keep_distance: they follow a step closer behind the captain, or a step further back; the result says when they already are as close or as far as they go. leave_station: they let go of the sail, wheel or gun they're at and stand by.",
+            "description": "Gives sailors an order, which they carry out at once. follow: walk with the captain, leaving their station. stay: stop following and stay where they are. peaceful: never fight. defend: fight back when they or the captain are attacked. attack_on_sight: attack every enemy in reach. attack_target: attack what the captain is looking at; only when the situation names such a target. make_fire: the first sailor named builds a campfire beside them, on land, from the captain's own wood, thatch, stone and flint, puts wood or thatch from the captain's bag in and lights it; the result says what's missing. come_closer, keep_distance: they follow a step closer behind the captain, or a step further back; the result says when they already are as close or as far as they go. leave_station: they let go of the sail, wheel or gun they're at and stand by. come_to_me: they're at the captain's side in a moment, however far off or stuck they are, and follow from then on; for \"everyone to me\", \"where are you all\", \"come here\" when someone is far off or lost. For everyone, leave the sailors empty: that also brings those out of earshot, and works when nobody is within earshot.",
             "strict": true,
             "input_schema": {
                 "type": "object",
@@ -395,7 +396,9 @@ Outcome Run(const Json& call, const Scene& scene) {
         if (input.contains("sailors") && input["sailors"].is_array())
             for (const Json& id : input["sailors"])
                 if (id.is_number_integer() && Find(scene, id.get<int>())) order.who.push_back(id.get<int>());
-        if (order.who.empty()) return {false, "None of those sailors is within earshot."};
+        // "Everyone to me" is also for those out of earshot; a sailor named who isn't there is no "everyone".
+        const bool everyone = order.what == "come_to_me" && (!input.contains("sailors") || input["sailors"].empty());
+        if (order.who.empty() && !everyone) return {false, "None of those sailors is within earshot."};
     } else if (name == "gather" || name == "fetch" || name == "use_container" || name == "man_station") {
         order.what = name;
         if (const int id = input.value("sailor", 0); Find(scene, id)) order.who.push_back(id);

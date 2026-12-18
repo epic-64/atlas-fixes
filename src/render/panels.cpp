@@ -330,6 +330,14 @@ void Draw(const state::Snapshot& s) {
             }
             ImGui::TextDisabled("A smithy for a fraction of the materials it usually takes.");
             ImGui::Spacing();
+            bool together = config::GetBool("crew:stayTogether", true);
+            if (ImGui::Checkbox("Nobody gets left behind", &together)) config::SetBool("crew:stayTogether", together);
+            ImGui::TextDisabled("Sailors who follow you are brought along when they fall behind or get stuck.");
+            ImGui::Spacing();
+            bool knockedOut = config::GetBool("crew:knockedOut", true);
+            if (ImGui::Checkbox("Companions don't die", &knockedOut)) config::SetBool("crew:knockedOut", knockedOut);
+            ImGui::TextDisabled("Sailors who follow you are knocked out instead, and wake up on your ship to rest.");
+            ImGui::Spacing();
             bool climbAfter = config::GetBool("crew:climbAfterYou", true);
             if (ImGui::Checkbox("The crew climbs after you", &climbAfter)) config::SetBool("crew:climbAfterYou", climbAfter);
             ImGui::TextDisabled("Sailors who follow you climb the walls you climb with picks, your way.");

@@ -28,4 +28,20 @@ bool OnFoot(void* actor);  // still on the way there
 void Halt(void* actor);
 void Follow(void* actor, bool follow);
 
+// For party.cpp, game thread.
+bool Here(void* pawn);                // the captain is alive, in a world this game runs
+std::vector<void*> CrewNear(const footpath::Point& at, float radius);  // living sailors of the captain's
+void* ShipOf(void* character);        // the ship they're aboard, or null
+void* OwnShip(void* pawn);            // the same, if it's the captain's own
+bool PutAboard(void* actor, void* ship);
+bool Posted(const void* actor);       // at a sail, the wheel, a gun...
+bool OnErrand(const void* actor);     // sent off, or on a wall
+bool Fighting(void* actor);
+bool Release(void* actor);            // from what they were sent to do; false: bringing a ship round, which they finish
+int StanceOf(const void* actor);
+void SetStance(void* actor, int stance);  // 0 peaceful to 3, as StanceOf gives it
+std::string Name(const void* character);
+bool IsOwnShip(void* ship);           // a live ship of the captain's
+bool Telling();                       // the mod itself is giving a sailor an order
+
 }  // namespace af::crew

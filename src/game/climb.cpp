@@ -87,6 +87,8 @@ struct Climber {
     Stage stage = Stage::Walk;
     double since = 0;       // world time this stage began
     int tries = 0;
+    double look = 0;        // walking: when to see whether they get anywhere
+    Vec last;
     void* ahead = nullptr;  // the sailor who set out before them
     bool follow = true;     // the captain, once up
     bool hadIk = true;
@@ -334,11 +336,23 @@ void Step(Climber& c, float dt, double now) {
 
     if (c.stage == Stage::Walk) {
         const bool walking = crew::OnFoot(c.actor), there = Flat(at, start) < kAtWall && std::fabs(at.z - start.z) < 250;
-        if (there || (!walking && c.tries > 0 && Flat(at, start) < 600)) {
+        if (there) {
             crew::Halt(c.actor);
             return Enter(c, Stage::Wait, now);
         }
-        if (now - c.since > kWalkSeconds || (!walking && (++c.tries > 3 || !crew::WalkTo(c.actor, P(start))))) Finish(c, "can't get to the wall");
+        // On the mod's own path they're looked after there. On the game's, see whether they move.
+        if (!c.look) c.look = now + 1.5, c.last = at;
+        if (!walking && now >= c.look) {
+            c.tries = Flat(at, c.last) < 50 ? c.tries + 1 : 0;
+            c.look = now + 1.5, c.last = at;
+            if (c.tries) crew::WalkTo(c.actor, P(start));
+        }
+        if (now - c.since <= kWalkSeconds && c.tries < 3) return;
+        // No way there on foot: put there, rather than left behind.
+        crew::Halt(c.actor);
+        Put(c.actor, start, {0, track.samples.front().turn.yaw, 0});
+        log::Info("climb: {} couldn't walk to the wall, {:.0f} m; put there", ue::ObjectName(c.actor), Flat(at, start) / 100);
+        Enter(c, Stage::Wait, now);
         return;
     }
     if (c.stage == Stage::Wait) {
@@ -448,6 +462,11 @@ void LetGo(void* actor, bool follow) {
         c.track->settled.insert(actor);
         c.done = true;
     }
+}
+
+void Drop(void* actor) {
+    for (Climber& c : g_climbers)
+        if (c.actor == actor && !c.done) Finish(c, "is brought to the captain");
 }
 
 void Update() {
