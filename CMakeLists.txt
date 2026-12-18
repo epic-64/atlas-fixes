@@ -75,6 +75,7 @@ add_library(atlas_fixes SHARED
     src/talk/services.cpp
     src/talk/talk.cpp
     src/game/crew.cpp
+    src/game/climb.cpp
     src/game/footpath.cpp
     src/game/creature_tag.cpp
     src/game/costs.cpp

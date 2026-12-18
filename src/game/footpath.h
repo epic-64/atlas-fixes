@@ -22,6 +22,9 @@ bool Init();
 // nearest place to it the search found. Empty if there's no way at all. `ignore` is the walker.
 std::vector<Point> Find(void* world, const Point& from, const Point& to, void* ignore);
 
+// Whether one can step from a place (the middle of someone standing there) to (x, y), and the ground there.
+bool Stand(void* world, const Point& from, float x, float y, void* ignore, Point& ground);
+
 // Whether nothing stands between two places at knee and chest height (on the ground, both).
 bool Clear(void* world, const Point& a, const Point& b, void* ignore);
 

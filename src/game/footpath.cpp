@@ -79,6 +79,11 @@ bool Clear(void* world, const Point& a, const Point& b, void* ignore) {
     return true;
 }
 
+bool Stand(void* world, const Point& from, float x, float y, void* ignore, Point& ground) {
+    const Point feet = Feet(world, from);
+    return Ground(world, x, y, feet.z + 100, ground) && std::fabs(ground.z - feet.z) <= kStep && Clear(world, feet, ground, ignore);
+}
+
 std::vector<Point> Find(void* world, const Point& from, const Point& to, void* ignore) {
     if (!fnTrace || !world) return {};
     const Point start = Feet(world, from), goal = Feet(world, to);

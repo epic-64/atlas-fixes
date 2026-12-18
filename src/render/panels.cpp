@@ -330,6 +330,10 @@ void Draw(const state::Snapshot& s) {
             }
             ImGui::TextDisabled("A smithy for a fraction of the materials it usually takes.");
             ImGui::Spacing();
+            bool climbAfter = config::GetBool("crew:climbAfterYou", true);
+            if (ImGui::Checkbox("The crew climbs after you", &climbAfter)) config::SetBool("crew:climbAfterYou", climbAfter);
+            ImGui::TextDisabled("Sailors who follow you climb the walls you climb with picks, your way.");
+            ImGui::Spacing();
             float foodTimes = config::GetFloat("gameplay:foodTimes", 6);
             ImGui::SetNextItemWidth(200);
             if (ImGui::SliderFloat("times the food and vitamins", &foodTimes, 1, 10, "%.1fx")) config::SetFloat("gameplay:foodTimes", foodTimes);

@@ -24,6 +24,7 @@
 #include "game/atlas.h"
 #include "game/camps.h"
 #include "game/preload.h"
+#include "game/climb.h"
 #include "game/footpath.h"
 #include "game/safe_read.h"
 #include "game/state.h"
@@ -1238,6 +1239,7 @@ std::string Busy(const void* actor) {
                                   queued ? std::format(", then {} more order{}", queued, queued > 1 ? "s" : "") : "");
     if (std::any_of(g_returns.begin(), g_returns.end(), [&](const Return& r) { return r.actor == actor; }))
         return "lost ashore, making their way back to the ship";
+    if (std::string climbing = climb::Doing(actor); !climbing.empty()) return climbing;
     for (const ShipRun& r : g_shipRuns)
         if (r.actor == actor) return "off to bring the " + r.shipName + " round to the captain";
     return {};
@@ -1391,6 +1393,7 @@ void CallOff(void* actor) {
     std::erase_if(g_returns, [&](const Return& r) { return r.actor == actor; });
     std::erase_if(g_works, [&](const Work& w) { return w.actor == actor; });
     std::erase_if(g_shipRuns, [&](const ShipRun& r) { return r.actor == actor; });
+    climb::LetGo(actor, false);
     Stop(actor);
     if (busy) log::Info("crew: {}'s errand called off", ue::ObjectName(actor));
 }
@@ -2676,6 +2679,7 @@ talk::Outcome CarryOut(const talk::Order& order) {
         const int id = order.who.empty() ? 0 : order.who.front();
         const auto known = std::find_if(g_crew.begin(), g_crew.end(), [id](const Known& k) { return k.id == id; });
         if (known == g_crew.end() || !ue::IsLive(known->actor)) return {false, "That sailor isn't here."};
+        if (climb::OnWall(known->actor)) return {false, "They're climbing a wall after the captain. Once they're up."};
         // A new order replaces whatever they were doing; putting something on is done in a moment,
         // beside whatever else, and doesn't.
         // Crafting queues up behind what they're making already.
@@ -2709,6 +2713,12 @@ talk::Outcome CarryOut(const talk::Order& order) {
     int did = 0, didnt = 0;
     for (int id : order.who) {
         const auto known = std::find_if(g_crew.begin(), g_crew.end(), [id](const Known& k) { return k.id == id; });
+        // On a wall they can only climb on; whether they follow or stay then is up to the captain.
+        if (known != g_crew.end() && code > kAggressive && climb::OnWall(known->actor)) {
+            if (code != kAttackTarget) climb::LetGo(known->actor, code == kFollowMe);
+            ++(code == kAttackTarget ? didnt : did);
+            continue;
+        }
         // Following, staying or attacking ends a gathering trip; a change of stance doesn't.
         if (known != g_crew.end() && (code == kFollowMe || code == kStopFollowing || code == kAttackTarget)) CallOff(known->actor);
         if (known == g_crew.end() || !ue::IsLive(known->actor) || !Alive(known->actor) || !Tell(pawn, known->actor, code, target)) {
@@ -2936,6 +2946,31 @@ void Update() {
     g_next = now + kEvery;
     if (!config::GetBool("talk:enabled", true) || !talk::Missing().empty()) return talk::SetScene({});
     LookAround();
+}
+
+std::vector<void*> FollowersNear(const footpath::Point& at, float radius) {
+    std::vector<void*> out;
+    void *world = ue::World(), *pawn = ue::LocalPawn();
+    if (!fnOverlap || !world || !pawn || Value<uint8_t>(pawn, off.role) != kAuthority) return out;
+    const int team = Value<int32_t>(pawn, off.team);
+    for (void* actor : PawnsAround(world, V(at), radius)) {
+        if (actor == pawn || !ue::IsA(actor, "HumanDinoCharacter") || Value<int32_t>(actor, off.team) != team || !Alive(actor) ||
+            ue::ReadWeakObject(actor, off.following) != pawn || ue::ReadWeakObject(actor, off.seat) || TripOf(actor) || RaftOf(actor))
+            continue;
+        out.push_back(actor);
+    }
+    return out;
+}
+
+bool Aboard(void* character) { return fnOverlap && RaftOf(character); }
+bool WalkTo(void* actor, const footpath::Point& to) { return fnOverlap && Walk(actor, V(to)) > 0; }
+bool OnFoot(void* actor) { return Walking(actor); }
+void Halt(void* actor) {
+    if (fnOverlap) Stop(actor);
+}
+void Follow(void* actor, bool follow) {
+    void* pawn = ue::LocalPawn();
+    if (fnOverlap && pawn) Tell(pawn, actor, follow ? kFollowMe : kStopFollowing, nullptr);
 }
 
 std::string Doing(const void* actor) { return fnOverlap ? Busy(actor) : std::string(); }

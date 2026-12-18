@@ -17,6 +17,7 @@
 #include "game/survival.h"
 #include "game/creature_tag.h"
 #include "game/crew.h"
+#include "game/climb.h"
 #include "game/footpath.h"
 #include "game/free_camera.h"
 #include "game/host.h"
@@ -94,6 +95,7 @@ void OnGameTick(float delta) {
     Timed("af::shipyards::Update", [&] { af::shipyards::Update(); });
     Timed("af::survival::Update", [&] { af::survival::Update(); });
     Timed("af::crew::Update", [&] { af::crew::Update(); });
+    Timed("af::climb::Update", [&] { af::climb::Update(); });
     Timed("af::grass::Update", [&] { af::grass::Update(); });
     af::canvas_text::EndFrame();
 }
@@ -154,6 +156,7 @@ DWORD WINAPI InitThread(LPVOID) {
     if (!survival::Init()) log::Error("gentler survival unavailable");
     footpath::Init();
     if (!crew::Init()) log::Error("talking to the crew unavailable");
+    if (!climb::Init()) log::Error("the crew climbing after you unavailable");
     if (!shipyards::Init()) log::Error("the Tiny Shipyard's sloop unavailable");
     if (!crash_log::Init()) log::Error("crash log unavailable");
     if (!save_guard::Init()) log::Error("save guard unavailable");
