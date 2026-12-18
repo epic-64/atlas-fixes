@@ -116,6 +116,7 @@ add_library(atlas_fixes SHARED
     src/game/weapon_harvest.cpp
     src/game/meals.cpp
     src/game/field_repair.cpp
+    src/game/knockback.cpp
     src/render/fonts.cpp
     src/render/game_textures.cpp
     src/render/hud.cpp

@@ -39,6 +39,7 @@
 #include "game/skills.h"
 #include "game/meals.h"
 #include "game/field_repair.h"
+#include "game/knockback.h"
 #include "game/weapon_harvest.h"
 #include "game/wild_levels.h"
 #include "game/ue.h"
@@ -145,6 +146,7 @@ DWORD WINAPI InitThread(LPVOID) {
     if (!weapon_harvest::Init()) log::Error("harvesting with a weapon unavailable");
     if (!meals::Init()) log::Error("filling meals unavailable");
     if (!field_repair::Init()) log::Error("repairing anywhere unavailable");
+    if (!knockback::Init()) log::Error("gentler knockback unavailable");
     if (!free_camera::Init()) log::Error("free camera unavailable");
     if (!rigging::Init()) log::Error("climbing the rigging unavailable");
     if (!ladders::Init()) log::Error("the ladder fix unavailable");

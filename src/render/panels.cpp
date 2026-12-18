@@ -365,6 +365,13 @@ void Draw(const state::Snapshot& s) {
             }
             ImGui::TextDisabled("Sloop, schooner, brigantine and galleon for a fraction of the usual materials\n(not the ramshackle sloop).");
             ImGui::Spacing();
+            float knockYou = config::GetFloat("combat:knockbackYou", 15), knockOthers = config::GetFloat("combat:knockbackOthers", 30);
+            ImGui::SetNextItemWidth(200);
+            if (ImGui::SliderFloat("knockback when you're hit", &knockYou, 0, 100, "%.0f%%")) config::SetFloat("combat:knockbackYou", knockYou);
+            ImGui::SetNextItemWidth(200);
+            if (ImGui::SliderFloat("knockback of beasts, foes and crew", &knockOthers, 0, 100, "%.0f%%")) config::SetFloat("combat:knockbackOthers", knockOthers);
+            ImGui::TextDisabled("Of the game's push. Below 100%, a hit doesn't throw anyone off their feet.");
+            ImGui::Spacing();
             bool repairAnywhere = config::GetBool("gameplay:repairAnywhere", true);
             if (ImGui::Checkbox("Repair anywhere", &repairAnywhere)) config::SetBool("gameplay:repairAnywhere", repairAnywhere);
             ImGui::TextDisabled("Tools, weapons and armour you carry, without a crafting station.");
