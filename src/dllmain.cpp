@@ -148,7 +148,7 @@ DWORD WINAPI InitThread(LPVOID) {
     if (!camps::Init()) log::Error("sailors' camps unavailable");
     if (!skeleton_camps::Init()) log::Error("skeleton camps unavailable");
     if (!preload::Init()) log::Error("loading in the background unavailable");
-    if (!costs::Init()) log::Error("cheaper smithy and sloop unavailable");
+    if (!costs::Init()) log::Error("cheaper smithy, ships and building unavailable");
     if (!survival::Init()) log::Error("gentler survival unavailable");
     footpath::Init();
     if (!crew::Init()) log::Error("talking to the crew unavailable");

@@ -330,6 +330,15 @@ void Draw(const state::Snapshot& s) {
             }
             ImGui::TextDisabled("A smithy for a fraction of the materials it usually takes.");
             ImGui::Spacing();
+            bool cheapBuilding = config::GetBool("gameplay:cheapBuilding", true);
+            if (ImGui::Checkbox("Cheaper building", &cheapBuilding)) config::SetBool("gameplay:cheapBuilding", cheapBuilding);
+            if (cheapBuilding) {
+                float percent = config::GetFloat("gameplay:buildingCost", 30);
+                ImGui::SetNextItemWidth(200);
+                if (ImGui::SliderFloat("of the usual cost##building", &percent, 10, 100, "%.0f%%")) config::SetFloat("gameplay:buildingCost", percent);
+            }
+            ImGui::TextDisabled("Walls, ceilings, floors, roofs, pillars, doors, gates, stairs and the like,\nfor a fraction of the usual materials.");
+            ImGui::Spacing();
             bool cheapShips = config::GetBool("gameplay:cheapShips", true);
             if (ImGui::Checkbox("Cheaper ships", &cheapShips)) config::SetBool("gameplay:cheapShips", cheapShips);
             if (cheapShips) {
