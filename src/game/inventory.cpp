@@ -6,9 +6,12 @@
 #include <atomic>
 #include <climits>
 #include <cmath>
+#include <cstddef>
+#include <cstring>
 #include <format>
 #include <functional>
 #include <mutex>
+#include <set>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -30,6 +33,7 @@ struct {
     int32_t inventory = -1, inventoryItems = -1, equippedItems = -1, itemSlots = -1, maxItems = -1;
     int32_t currentWeapon = -1, weaponItem = -1;
     int32_t itemId = -1, itemIcon = -1, quantity = -1, maxQuantity = -1, name = -1, customName = -1;
+    int32_t statInfos = -1, statGroups = -1, wornDecrease = -1, singleton = -1, gameData = -1, gameDataOverride = -1, groupDefs = -1, moreGroupDefs = -1;
     int32_t description = -1, category = -1, itemType = -1, equipType = -1, qualityIndex = -1, nextSpoil = -1;
     // Effects of use: UPrimalItem::UseItemAddCharacterStatusValues (FUseItemAddCharacterStatusValue) and its buff
     int32_t useValues = -1, useSize = -1, useAmount = -1, useFlags = -1, useSpeed = -1, useType = -1;
@@ -75,6 +79,9 @@ struct LinearColor {
 using GetItemQualityColorFn = LinearColor*(__fastcall*)(void* item, LinearColor* out);  // returned via rdx
 using GetItemIconFn = void*(__fastcall*)(void* item, void* controller);
 using GetDurabilityPercentageFn = float(__fastcall*)(void* item);
+// float GetItemStatModifier(EPrimalItemStat::Type) and BPGetItemStatGroupModifier(FName, bool, bool)
+using StatModifierFn = float(__fastcall*)(void* item, int32_t stat);
+using GroupModifierFn = float(__fastcall*)(void* item, uint64_t group, bool upgradeOnly, bool withoutUpgrade);
 
 // Levelling. The request's RPC thunk is inlined in this build, so we call its handler; it
 // checks that the status component is the caller's own, then applies the point.
@@ -156,6 +163,8 @@ GetSpoilingTimeFn fnGetSpoilingTime = nullptr;
 GetItemQualityColorFn fnGetItemQualityColor = nullptr;
 GetItemIconFn fnGetItemIcon = nullptr;
 GetDurabilityPercentageFn fnGetDurabilityPercentage = nullptr;
+StatModifierFn fnStatModifier = nullptr;
+GroupModifierFn fnGroupModifier = nullptr;
 
 // The vtable slot of LocalUse and of the hub's CloseWithAnimation, found on the first live
 // object whose vtable holds the function (-2 = searched, not there).
@@ -507,6 +516,7 @@ std::vector<void*> ReadItemArray(const void* inventory, int32_t offset, int limi
 }
 
 std::vector<state::ItemEffect> Effects(void* item);
+std::vector<state::ItemEffect> Worn(void* item);
 
 bool ReadItem(void* item, void* controller, double now, state::InventoryItem& it) {
     if (!SafeRead(item, off.itemId, it.id) || !it.id.Valid()) return false;
@@ -541,6 +551,7 @@ bool ReadItem(void* item, void* controller, double now, state::InventoryItem& it
     it.blueprint = Flag(item, "bIsBlueprint");
     it.cls = ue::ClassOf(item);
     if (it.type == state::ItemType::Consumable) it.effects = Effects(item);
+    if (it.type == state::ItemType::Equipment) it.worn = Worn(item);
 
     float spoilTime = 0;
     double next = 0;
@@ -624,6 +635,97 @@ std::vector<state::ItemEffect> Effects(void* item) {
         log::Info("inventory: {} does {}", ue::ObjectName(cls), line);
     }
     return known.emplace(cls, out).first->second;
+}
+
+float CallStat(void* item, int stat) {
+    __try {
+        return fnStatModifier(item, stat);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return 0;
+    }
+}
+
+float CallGroup(void* item, uint64_t group) {
+    __try {
+        return fnGroupModifier(item, group, false, false);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return 0;
+    }
+}
+
+// The game's name for a group of bonuses ("TemperatureFortitude_ADD": Fortitude) and how it's shown.
+struct Group {
+    std::string name;
+    bool hidden = false, percent = false, multiplies = false;
+};
+const Group* GroupOf(uint64_t id) {
+    struct Definition {  // FPrimalStatGroupDefinition
+        void* icon;
+        uint64_t name;
+        uint8_t text[16];
+        bool hideFromCharacter, hideFromItem, percent, absolutePercent, multiplicativePercent;
+    };
+    static_assert(sizeof(Definition) == 0x28);
+    static std::unordered_map<uint64_t, Group> groups;
+    if (groups.empty() && off.groupDefs >= 0 && off.singleton >= 0) {
+        void *singleton = nullptr, *data = nullptr;
+        if (SafeRead(ue::Engine(), off.singleton, singleton))
+            if (!SafeRead(singleton, off.gameDataOverride, data) || !data) SafeRead(singleton, off.gameData, data);
+        for (const int32_t list : {off.groupDefs, off.moreGroupDefs}) {
+            ue::TArray<uint8_t> defs{};
+            if (!data || list < 0 || !SafeRead(data, list, defs) || !defs.data) continue;
+            for (int i = 0; i < std::clamp(defs.num, 0, 500); ++i) {
+                const uint8_t* at = defs.data + ptrdiff_t(i) * sizeof(Definition);
+                Definition d{};
+                if (!SafeCopy(&d, at, sizeof(d))) break;
+                std::string name = ue::ReadFString(at, offsetof(Definition, text), 60);
+                while (!name.empty() && (name.front() == '+' || name.front() == ' ')) name.erase(0, 1);
+                groups[d.name] = {name, d.hideFromItem, d.percent || d.absolutePercent || d.multiplicativePercent, d.multiplicativePercent};
+            }
+        }
+    }
+    const auto it = groups.find(id);
+    return it == groups.end() ? nullptr : &it->second;
+}
+
+// What wearing it does: armour, protection from cold and heat (the game adds these two up over all
+// that's worn, RefreshInsulation), and the bonuses of better pieces, fortitude among them.
+std::vector<state::ItemEffect> Worn(void* item) {
+    std::vector<state::ItemEffect> out;
+    if (off.statInfos < 0 || !fnStatModifier) return out;
+    constexpr int kInfo = 0x60;  // FItemStatInfo
+    std::string raw;
+    for (const auto& [stat, what] : {std::pair{1, "Armour"}, std::pair{5, "Cold protection"}, std::pair{7, "Heat protection"}}) {  // EPrimalItemStat
+        uint8_t flags = 0;
+        if (!SafeRead(item, off.statInfos + stat * kInfo, flags) || !(flags & 1)) continue;
+        const float v = CallStat(item, stat);
+        raw += std::format("{} {:.2f}; ", what, v);
+        if (!std::isfinite(v) || std::fabs(v) < 0.05f) continue;
+        out.push_back({what, (v < 0 ? "" : "+") + Number(v), {}, v > 0 ? 1 : -1});
+    }
+    struct Value {  // FItemStatGroupValue
+        uint32_t name[2];
+        uint32_t value;
+    };
+    ue::TArray<Value> values{};
+    if (fnGroupModifier && off.statGroups >= 0 && SafeRead(item, off.statGroups, values) && values.data)
+        for (int i = 0; i < std::clamp(values.num, 0, 32); ++i) {
+            Value g{};
+            if (!SafeRead(values.data, i * int32_t(sizeof(Value)), g)) break;
+            uint64_t id = 0;
+            std::memcpy(&id, g.name, sizeof(id));
+            const Group* group = GroupOf(id);
+            float v = CallGroup(item, id);
+            raw += std::format("{} {:.3f}; ", group ? group->name : "?", v);
+            if (!group || group->hidden || group->name.empty() || !std::isfinite(v)) continue;
+            if (group->multiplies) v -= 1;
+            if (group->percent) v *= 100;
+            if (std::fabs(v) < 0.05f) continue;
+            out.push_back({group->name, (v < 0 ? "" : "+") + Number(v) + (group->percent ? "%" : ""), {}, 0});
+        }
+    static std::set<const void*> told;  // to check against the game's own numbers
+    if (const void* cls = ue::ClassOf(item); told.insert(cls).second) log::Info("inventory: wearing {}: {}", ue::ObjectName(cls), raw);
+    return out;
 }
 
 // What a point adds, as ServerApplyLevelUp computes it for a player: the per-level amount
@@ -715,6 +817,16 @@ bool Init() {
     off.equipType = pdb::Offset("UPrimalItem", "MyEquipmentType");
     off.qualityIndex = pdb::Offset("UPrimalItem", "ItemQualityIndex");
     off.nextSpoil = pdb::Offset("UPrimalItem", "NextSpoilingTime");
+    off.statInfos = pdb::Offset("UPrimalItem", "ItemStatInfos");
+    off.statGroups = pdb::Offset("UPrimalItem", "ItemStatGroupValues");
+    off.singleton = pdb::Offset("UEngine", "GameSingleton");
+    off.gameData = pdb::Offset("UPrimalGlobals", "PrimalGameData");
+    off.gameDataOverride = pdb::Offset("UPrimalGlobals", "PrimalGameDataOverride");
+    off.groupDefs = pdb::Offset("UPrimalGameData", "StatGroupDefinitions");
+    off.moreGroupDefs = pdb::Offset("UPrimalGameData", "AdditionalStatGroupDefinitions");
+    fnStatModifier = reinterpret_cast<StatModifierFn>(pdb::Address("UPrimalItem::GetItemStatModifier", 1));
+    fnGroupModifier = reinterpret_cast<GroupModifierFn>(pdb::Address("UPrimalItem::BPGetItemStatGroupModifier", 3));
+    if (off.statInfos < 0 || !fnStatModifier) log::Error("inventory: what armour does can't be read");
     off.useValues = pdb::Offset("UPrimalItem", "UseItemAddCharacterStatusValues");
     off.useSize = pdb::SizeOf("FUseItemAddCharacterStatusValue");
     off.useAmount = pdb::Offset("FUseItemAddCharacterStatusValue", "BaseAmountToAdd");
@@ -1073,6 +1185,7 @@ void ReadCrafting(void* inventory, void* controller, RecipeCache& rc, const Stat
             r.description = ue::ReadFString(item, off.description, 400);
             uint8_t type = 0;
             if (SafeRead(item, off.itemType, type) && type < uint8_t(state::ItemType::Count)) r.type = state::ItemType(type);
+            if (r.type == state::ItemType::Equipment) r.worn = Worn(item);
             if (fnTimeToCraft) r.craftTime = CallItemFloat(fnTimeToCraft, item);
             r.automatic = station && IsAutomaticRecipe(item);
             ue::TArray<CraftRequirement> reqs{};

@@ -481,6 +481,12 @@ void Details(const InventoryItem* it, ImVec2 a, ImVec2 b, float A, float S) {
         ey = EffectRows(dl, it->effects, x, ey + f.label->FontSize + 6 * S, w, A, S);
         ImGui::SetCursorScreenPos(ImVec2(x, ey - 4 * S));
     }
+    if (!it->worn.empty()) {
+        float ey = ImGui::GetCursorScreenPos().y + 8 * S;
+        SectionLabel(dl, ImVec2(x, ey), "When worn", A);
+        ey = EffectRows(dl, it->worn, x, ey + f.label->FontSize + 6 * S, w, A, S);
+        ImGui::SetCursorScreenPos(ImVec2(x, ey - 4 * S));
+    }
     if (!it->repairNeeds.empty() && (it->repair == state::Repair::Ready || it->repair == state::Repair::Missing)) {
         float ry = ImGui::GetCursorScreenPos().y + 8 * S;
         SectionLabel(dl, ImVec2(x, ry), "Repair needs", A);
@@ -751,7 +757,7 @@ void DrawCharacter(const state::Snapshot& s, ImVec2 a, ImVec2 b, float A, float 
         const float iconSz = f.text->FontSize * 1.3f, textW = colW - iconSz - 12 * S;
         const float rowE = f.text->FontSize + f.label->FontSize + 14 * S;
         const int perCol = std::max(1, int((b.y - ey) / rowE));
-        const size_t total = p.effects.size() + p.buffs.size();
+        const size_t total = p.effects.size() + size_t(std::count_if(p.buffs.begin(), p.buffs.end(), [](const state::Buff& q) { return !q.condition; }));
         size_t shown = 0;
         auto place = [&](ImVec2& at) {
             if (int(shown) >= 2 * perCol || (shown + 1 < total && int(shown) == 2 * perCol - 1)) return false;
@@ -769,6 +775,7 @@ void DrawCharacter(const state::Snapshot& s, ImVec2 a, ImVec2 b, float A, float 
             ++shown;
         }
         for (const state::Buff& buff : p.buffs) {
+            if (buff.condition) continue;  // among the effects
             ImVec2 at;
             if (!place(at)) break;
             const float cy = at.y + rowE / 2, tx = at.x + iconSz + 12 * S;
@@ -904,6 +911,12 @@ void RecipeDetails(const Recipe* r, ImVec2 a, ImVec2 b, float A, float S) {
         y += 34 * S;
     }
 
+    if (!r->worn.empty()) {
+        y += 6 * S;
+        SectionLabel(dl, ImVec2(x, y), "When worn", A);
+        y = EffectRows(dl, r->worn, x, y + f.label->FontSize + 6 * S, w, A, S);
+    }
+
     if (!r->description.empty()) {
         ImGui::PushTextWrapPos(b.x - pad - ImGui::GetWindowPos().x);
         ImGui::PushFont(f.label);
@@ -985,8 +998,10 @@ void DrawCrafting(const state::Snapshot& s, ImVec2 a, ImVec2 b, float detailsW, 
     ImGui::PushStyleColor(ImGuiCol_HeaderHovered, ImVec4(kXp.r, kXp.g, kXp.b, 0.45f));
     float sortW = 120 * S;
     ImGui::SetNextItemWidth(gx1 - gx0 - sortW - 8 * S);
+    screen_kit::BeforeClear(g.recipeSearch);
     ImGui::InputTextWithHint("##rsearch", "Search recipes", g.recipeSearch, sizeof(g.recipeSearch));
     g_typing = ImGui::IsItemActive();
+    const ImVec2 boxA = ImGui::GetItemRectMin(), boxB = ImGui::GetItemRectMax();
     ImGui::SameLine(0, 8 * S);
     ImGui::SetNextItemWidth(sortW);
     if (ImGui::BeginCombo("##rsort", kRSortNames[int(g.recipeSort)])) {
@@ -994,6 +1009,7 @@ void DrawCrafting(const state::Snapshot& s, ImVec2 a, ImVec2 b, float detailsW, 
             if (ImGui::Selectable(kRSortNames[i], g.recipeSort == RSort(i))) g.recipeSort = RSort(i);
         ImGui::EndCombo();
     }
+    screen_kit::ClearButton("##rsearchclear", g.recipeSearch, boxA, boxB, S, A);
     ImGui::PopStyleColor(8);
     ImGui::PopStyleVar(2);
     ImGui::PopFont();
@@ -1177,8 +1193,10 @@ void SearchAndSort(const char* hint, char* search, size_t size, Sort& sort, floa
     ImGui::PushStyleColor(ImGuiCol_Header, ImVec4(kXp.r, kXp.g, kXp.b, 0.3f));
     ImGui::PushStyleColor(ImGuiCol_HeaderHovered, ImVec4(kXp.r, kXp.g, kXp.b, 0.45f));
     ImGui::SetNextItemWidth(width - sortW - 8 * S);
+    screen_kit::BeforeClear(search);
     ImGui::InputTextWithHint("##search", hint, search, size);
     g_typing = ImGui::IsItemActive();
+    const ImVec2 boxA = ImGui::GetItemRectMin(), boxB = ImGui::GetItemRectMax();
     ImGui::SameLine(0, 8 * S);
     ImGui::SetNextItemWidth(sortW);
     if (ImGui::BeginCombo("##sort", kSortNames[int(sort)])) {
@@ -1186,6 +1204,7 @@ void SearchAndSort(const char* hint, char* search, size_t size, Sort& sort, floa
             if (ImGui::Selectable(kSortNames[i], sort == Sort(i))) sort = Sort(i);
         ImGui::EndCombo();
     }
+    screen_kit::ClearButton("##searchclear", search, boxA, boxB, S);
     ImGui::PopStyleColor(8);
     ImGui::PopStyleVar(2);
 }
@@ -1361,8 +1380,10 @@ void StationRecipes(const state::Station& st, ImVec2 a, ImVec2 b, float A, float
     ImGui::PushStyleColor(ImGuiCol_FrameBgActive, ImVec4(0, 0, 0, 0.65f));
     const float chipW = ChipWidth("Can make");
     ImGui::SetNextItemWidth(b.x - a.x - chipW - 8 * S);
+    screen_kit::BeforeClear(g.stationSearch);
     ImGui::InputTextWithHint("##ssearch", "Search", g.stationSearch, sizeof(g.stationSearch));
     g_typing = ImGui::IsItemActive();
+    screen_kit::ClearButton("##ssearchclear", g.stationSearch, ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), S, A);
     const float searchH = ImGui::GetFrameHeight(), chipH = std::round(f.label->FontSize + 11 * S);
     ImGui::PopStyleColor(3);
     ImGui::PopStyleVar(2);
@@ -1942,6 +1963,11 @@ void StorageItem(const state::Inventory& inv, ImVec2 a, ImVec2 b, float A, float
         y += 6 * S;
         SectionLabel(dl, ImVec2(x, y), "When used", A);
         y = EffectRows(dl, it->effects, x, y + f.label->FontSize + 6 * S, w, A, S);
+    }
+    if (!it->worn.empty()) {
+        y += 6 * S;
+        SectionLabel(dl, ImVec2(x, y), "When worn", A);
+        y = EffectRows(dl, it->worn, x, y + f.label->FontSize + 6 * S, w, A, S);
     }
 
     // Buttons, from the bottom up.

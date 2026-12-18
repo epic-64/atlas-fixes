@@ -23,7 +23,8 @@ inline constexpr std::array<const char*, 17> kStatusNames = {
 enum class StatusState : int {
     Starvation = 2, Dehydration = 3, Suffocation = 4, Encumbered = 5,
     Hypothermia = 6, Hyperthermia = 7, Injured = 8, Cold = 11, Hot = 12,
-    Exhausted = 31, LowStamina = 32, CombatState = 33,
+    Overeat = 30,
+    Exhausted = 31, LowStamina = 32, CombatState = 33, Overdrink = 36,
     Count = 39,
 };
 
@@ -54,6 +55,7 @@ struct Buff {
     float remaining = -1;        // seconds left, or -1 if untimed / timer hidden
     float duration = 0;          // total seconds, if known (for the sweep)
     int stacks = 1;
+    bool condition = false;      // not one of the game's buffs but a state it's in, also in Player::effects
 };
 
 // An entry of the game's item log ("ADDED: 1x Stone"), newest last.
@@ -194,6 +196,7 @@ struct InventoryItem {
     const void* cls = nullptr;   // its UClass: the same for every stack of a kind
     bool accepted = true;        // the open storage box would take it now
     std::vector<ItemEffect> effects;  // of using it, for food, drink and medicine
+    std::vector<ItemEffect> worn;     // of wearing it: armour, protection from cold and heat, fortitude...
 };
 
 // A recipe the player has learned (an engram in their inventory), for the crafting tab.
@@ -208,6 +211,7 @@ struct Recipe {
     int canMake = 0;             // crafts the inventory's resources allow (the game's count)
     bool needsStation = false;   // can't be crafted in the player's own inventory
     int queued = 0;              // in the craft queue
+    std::vector<ItemEffect> worn;  // as InventoryItem::worn, of one made at plain quality
     bool automatic = false;      // the station makes it by itself once the ingredients are in
     std::vector<Ingredient> ingredients;
 };

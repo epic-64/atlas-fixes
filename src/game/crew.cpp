@@ -89,7 +89,7 @@ struct {
     int32_t inventory = -1, ownerId = -1, ownerName = -1, linkedId = -1, requirements = -1;
     int32_t equippedItems = -1, weaponTemplate = -1, currentWeapon = -1, weaponItem = -1;
     int32_t boxInventory = -1, fuelTypes = -1, items = -1, quantity = -1, maxQuantity = -1, itemName = -1, itemId = -1, boxName = -1;
-    int32_t seats = -1, perSeat = -1, followDistance = -1, bounds = -1, attached = -1, instances = -1, harvest = -1, baseHarvest = -1;
+    int32_t seats = -1, perSeat = -1, followDistance = -1, pathStatus = -1, bounds = -1, attached = -1, instances = -1, harvest = -1, baseHarvest = -1;
     int32_t foliageType = -1, typeAttached = -1, staticMesh = -1, outer = -1, overrides = -1;
     int32_t dinoTarget = -1, aiTarget = -1;
     int32_t deathHarvest = -1, deathHarvestClass = -1, harvestHealth = -1, giveInterval = -1;
@@ -1178,6 +1178,7 @@ struct Trip {
     int stuck = 0;
     bool reached = true;
     void* body = nullptr;  // fetching: the dead beast to butcher
+    int plan = 0, goal_ = -1;  // part of getting a list of things (Plan), or not
 };
 std::vector<Trip> g_trips;
 void* g_tripWorld = nullptr;
@@ -1206,6 +1207,9 @@ std::map<void*, void*> g_shipOf;  // the ship each sailor was last aboard
 void* g_captainShip = nullptr;
 
 std::string TripText(const Trip& t);
+std::string PlanText(const void* actor);
+void LeavePlan(void* actor);
+bool PlanGot(const Trip& t, int given);
 
 // Something a sailor makes by hand, one piece after the other, while doing whatever else they do.
 struct Work {
@@ -1216,6 +1220,7 @@ struct Work {
     bool forSelf;
     float each;   // seconds a piece
     double next;  // world time the next piece is done
+    bool quiet = false;  // a step of a plan: only worth a word if it goes wrong
 };
 std::vector<Work> g_works;
 void* g_workWorld = nullptr;
@@ -1233,7 +1238,8 @@ std::vector<ShipRun> g_shipRuns;
 
 // What keeps a sailor busy, if anything.
 std::string Busy(const void* actor) {
-    if (const Trip* t = TripOf(actor)) return TripText(*t);
+    const std::string plan = PlanText(actor);
+    if (const Trip* t = TripOf(actor)) return TripText(*t) + (plan.empty() ? "" : " (" + plan + ")");
     int queued = 0;
     const Work* first = nullptr;
     for (const Work& w : g_works) {
@@ -1249,17 +1255,21 @@ std::string Busy(const void* actor) {
     if (std::string hurt = party::Doing(actor); !hurt.empty()) return hurt;
     for (const ShipRun& r : g_shipRuns)
         if (r.actor == actor) return "off to bring the " + r.shipName + " round to the captain";
-    return {};
+    return plan;
 }
 
 bool Away(const void* actor) { return !Busy(actor).empty(); }
+
+// bool APrimalCharacter::TeleportTo(FVector*, FRotator*, bool bIsATest, bool bNoCheck, bool)
+using TeleportToFn = bool(__fastcall*)(void* actor, const Vec3* at, const Vec3* rotation, bool test, bool noCheck, bool);
+TeleportToFn fnTeleportTo = nullptr;
 
 // --- Walking ---------------------------------------------------------------------------------
 
 // A way on foot that a sailor is on: straight legs around what's in the way (footpath), one
 // after the other, planned again when they stop getting anywhere.
 constexpr float kLegDone = 120;  // cm from the end of a leg: on to the next
-constexpr int kMostPlans = 10;
+constexpr int kMostPlans = 10, kMostPlansFollowing = 2;  // a follower who's stuck has other ways out (Unstick)
 
 struct Route {
     std::vector<footpath::Point> legs;
@@ -1286,6 +1296,8 @@ int Walk(void* sailor, const Vec3& to) {
     const int plans = old == g_routes.end() ? 0 : old->second.plans + 1;
     const bool refollow = old != g_routes.end() && old->second.refollow;
     std::vector<footpath::Point> legs = footpath::Find(ue::World(), P(at), P(to), sailor);
+    // A way that ends where they stand is none.
+    if (!legs.empty() && Flat(at, V(legs.back())) < kLegDone + 60 && Flat(at, to) > 300) legs.clear();
     if (legs.empty()) {  // no way found: the game's own
         g_routes.erase(sailor);
         return WalkTo(ai, &to, 100);
@@ -1318,6 +1330,7 @@ void Steer(void* pawn) {
     const double now = ue::WorldTime();
     std::vector<void*> ended, replan;
     for (auto& [actor, r] : g_routes) {
+        const int most = r.refollow ? kMostPlansFollowing : kMostPlans;
         Vec3 at;
         void* ai = ue::IsLive(actor) ? Value<void*>(actor, off.controller) : nullptr;
         if (!ai || !Alive(actor) || !Where(actor, at)) {
@@ -1328,7 +1341,7 @@ void Steer(void* pawn) {
             if (++r.next < r.legs.size()) {
                 const Vec3 leg = V(r.legs[r.next]);
                 WalkTo(ai, &leg, 50, true);
-            } else if (Flat(at, r.goal) > 300 && r.plans < kMostPlans) {
+            } else if (Flat(at, r.goal) > 300 && r.plans < most) {
                 replan.push_back(actor);  // only as far as the search went: on from here
             } else {
                 ended.push_back(actor);
@@ -1339,22 +1352,53 @@ void Steer(void* pawn) {
         r.stuck = Flat(at, r.last) < 30 ? r.stuck + 1 : 0;
         r.last = at;
         r.look = now + 2;
-        if (r.stuck >= 2) (r.plans < kMostPlans ? replan : ended).push_back(actor);
+        if (r.stuck >= 2) (r.plans < most ? replan : ended).push_back(actor);
     }
     for (void* actor : ended) EndRoute(pawn, actor);
     for (void* actor : replan) {
         const Vec3 goal = g_routes[actor].goal;
+        const bool refollow = g_routes[actor].refollow;
         if (Walk(actor, goal) <= 0) EndRoute(pawn, actor);
+        else if (refollow && !Walking(actor) && pawn) Tell(pawn, actor, kFollowMe, nullptr);  // no way of ours any more
     }
 }
 
-// Followers the game's AI has walked into something (a boulder, a campfire) and left standing
-// there: they stop following, go round it on a footpath, and follow again once they're there.
+// Whether the game's AI is trying to walk somewhere right now.
+bool Trying(void* actor) {
+    void* ai = Value<void*>(actor, off.controller);
+    return ai && ue::IsLive(ai) && Value<int32_t>(ai, off.pathStatus) == 3;  // EPathFollowingStatus::Moving
+}
+
+bool PutAt(void* actor, const Vec3& at, const Vec3& turn) {  // only where there's room
+    __try {
+        return fnTeleportTo(actor, &at, &turn, false, false, false);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// A few metres on, past whatever holds them.
+bool Blink(void* actor, const Vec3& from, const Vec3& to) {
+    if (!fnTeleportTo) return false;
+    const Vec3 turn{0, std::atan2(to.y - from.y, to.x - from.x) * 57.29578f, 0};
+    for (const footpath::Point& g : footpath::Past(ue::World(), P(from), P(to), actor)) {
+        const Vec3 spot{g.x, g.y, g.z + 92};
+        Vec3 at;
+        if (PutAt(actor, spot, turn) && Where(actor, at) && Flat(at, to) < Flat(from, to) - 50) return true;
+    }
+    return false;
+}
+
+// Followers the game's AI has walked into something (a boulder, a campfire, a thin plant) and left
+// standing or running there. First they go round it on a footpath, if there is one; else, or if they
+// get stuck again, they're put a few metres on, past it; and if that doesn't help either, they're
+// brought to the captain (party).
 void Unstick(void* pawn, const Vec3& me) {
     static double next = 0;
     static std::map<void*, std::pair<Vec3, int>> still;  // where they were, and for how many looks
+    static std::map<void*, std::pair<int, double>> tries;  // what was tried lately, and when
     const double now = ue::WorldTime();
-    if (now < next) return;
+    if (now < next && next < now + 5) return;
     next = now + 1;
     if (RaftOf(pawn)) return still.clear();
     std::map<void*, std::pair<Vec3, int>> seen;
@@ -1368,19 +1412,38 @@ void Unstick(void* pawn, const Vec3& me) {
         const int looks = before != still.end() && Flat(at, before->second.first) < 30 ? before->second.second + 1 : 0;
         seen[actor] = {at, looks};
         const float d = Flat(at, me);
-        if (looks < 2 || d < 600) continue;
-        // In the way? Up to a little short of the captain, or the captain is what's hit.
+        if (looks < 2 || d < 600 || Fighting(actor)) continue;
+        // In the way? Up to a little short of the captain, or the captain is what's hit. What's too
+        // thin for that look still shows: they try to walk and don't get anywhere.
         const float f = (d - 80) / d;
         const Vec3 end{at.x + (me.x - at.x) * f, at.y + (me.y - at.y) * f, me.z};
-        if (footpath::Clear(ue::World(), {at.x, at.y, at.z - 90}, {end.x, end.y, end.z - 90}, actor)) continue;
-        Tell(pawn, actor, kStopFollowing, nullptr);
-        if (Walk(actor, me) > 0 && Walking(actor)) {
-            g_routes[actor].refollow = true;
-            log::Info("crew: {} is stuck {:.0f} m behind; going round", ue::ObjectName(actor), d / 100);
-        } else {
+        const bool clear = footpath::Clear(ue::World(), {at.x, at.y, at.z - 90}, {end.x, end.y, end.z - 90}, actor);
+        if (clear && (looks < 3 || !Trying(actor))) continue;
+
+        auto& [tried, when] = tries[actor];
+        if (now - when > 60 || now < when) tried = 0;
+        when = now;
+        ++tried;
+        const std::string who = ue::ObjectName(actor);
+        seen.erase(actor);
+        if (tried == 1 && !clear) {
+            Tell(pawn, actor, kStopFollowing, nullptr);
+            if (Walk(actor, me) > 0 && Walking(actor)) {
+                g_routes[actor].refollow = true;
+                log::Info("crew: {} is stuck {:.0f} m behind; going round", who, d / 100);
+                continue;
+            }
             Tell(pawn, actor, kFollowMe, nullptr);
         }
-        seen.erase(actor);
+        if (tried <= 4 && Blink(actor, at, me)) {
+            Vec3 there;
+            Where(actor, there);
+            Tell(pawn, actor, kFollowMe, nullptr);
+            log::Info("crew: {} is stuck {:.0f} m behind; put {:.1f} m on, past it", who, d / 100, Flat(at, there) / 100);
+            continue;
+        }
+        log::Info("crew: {} is stuck {:.0f} m behind and can't be put past it; to the captain", who, d / 100);
+        if (config::GetBool("crew:stayTogether", true)) party::Call(actor);
     }
     still = std::move(seen);
 }
@@ -1396,6 +1459,7 @@ void GoBack(void* pawn, Trip& t) {
 void CallOff(void* actor) {
     const bool busy = Away(actor);
     if (!busy && !Walking(actor)) return;
+    LeavePlan(actor);
     std::erase_if(g_trips, [&](const Trip& t) { return t.actor == actor; });
     std::erase_if(g_returns, [&](const Return& r) { return r.actor == actor; });
     std::erase_if(g_works, [&](const Work& w) { return w.actor == actor; });
@@ -1871,7 +1935,7 @@ void Works() {
             log::Info("crew: {} made {}", ue::ObjectName(w.actor), what);
             std::string on;  // what's made for oneself is put on or taken in hand at once
             if (w.forSelf && PutOn(w.actor, w.item).empty()) on = std::format(", and put on or took in hand a {}", w.item);
-            talk::Happened(w.forSelf ? std::format("{} finished making {} and kept them{}", w.sailor, what, on)
+            if (!w.quiet) talk::Happened(w.forSelf ? std::format("{} finished making {} and kept them{}", w.sailor, what, on)
                                      : std::format("{} finished making {} and put them in the captain's bag", w.sailor, what));
         } else {
             ++it;
@@ -1930,6 +1994,58 @@ talk::Outcome SetOff(void* pawn, void* sailor, Trip trip, float distance, const 
     return {true, std::format("They walk off {}, {:.0f} m away, and will be back shortly.", doing, distance / 100)};
 }
 
+// Whether one of `words` is what a thing is called. Resources are named by sort ("Reeds",
+// "Sandstone"); what sort of thing they are (`kind`) is in the classes they derive from ("Thatch",
+// "Stone"), so those names count as well.
+bool Called(void* cls, const std::vector<std::string>& words, std::string* kind = nullptr) {
+    const std::string name = NameOfClass(cls);
+    std::string all = Lower(name + " " + ue::ObjectName(cls));
+    int depth = 0;
+    for (void* c = ue::SuperOf(cls); c && depth < 8; c = ue::SuperOf(c), ++depth) {
+        const std::string object = ue::ObjectName(c);
+        if (object == "PrimalItem" || object == "PrimalItemResource" || object == "PrimalItemResource_C") break;
+        const std::string generic = NameOfClass(c);
+        all += " " + Lower(generic + " " + object);
+        if (kind && kind->empty() && !generic.empty() && generic != name) *kind = generic;
+    }
+    // A word counts at the start of one of theirs: "fur" isn't "sulfur".
+    return std::any_of(words.begin(), words.end(), [&](const std::string& x) {
+        for (size_t p = all.find(x); p != std::string::npos; p = all.find(x, p + 1))
+            if (p == 0 || !std::isalpha(static_cast<unsigned char>(all[p - 1]))) return true;
+        return false;
+    });
+}
+
+// Off to the nearest plant or rock of those kinds (class and how much of it grows). `most`: what
+// they bring back, all together; `plan`, `goal`: what it's for, if it's part of a list.
+talk::Outcome GatherThese(void* pawn, void* sailor, const std::string& what, const std::map<void*, Patch>& growing,
+                          std::vector<std::pair<float, void*>> kinds, int most = kHaul, int plan = 0, int goal = -1) {
+    Vec3 at;
+    if (!Where(sailor, at)) return {false, "The sailor can't be found."};
+    std::sort(kinds.begin(), kinds.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+    kinds.resize(std::min<size_t>(kinds.size(), 3));
+
+    // Where: the nearest plant or rock of those kinds, and there a step short of it, on their side.
+    Vec3 spot{};
+    float best = FLT_MAX;
+    for (const auto& [weight, cls] : kinds)
+        if (const Patch& p = growing.at(cls); p.d2 < best) best = p.d2, spot = p.nearest;
+    const float dx = at.x - spot.x, dy = at.y - spot.y, d = std::max(1.0f, std::sqrt(dx * dx + dy * dy));
+    const float step = std::min(150.0f, d);
+    const Vec3 spotBy{spot.x + dx / d * step, spot.y + dy / d * step, spot.z};
+
+    Trip trip{sailor, NameOf(sailor), what, at, spotBy, ue::ReadWeakObject(sailor, off.following) == pawn, {}};
+    float sum = 0;
+    for (const auto& k : kinds) sum += k.first;
+    std::string list;
+    for (const auto& [weight, cls] : kinds) {
+        trip.haul.push_back({cls, std::max(plan ? 1 : 5, int(most * weight / sum))});
+        list += (list.empty() ? "" : ", ") + NameOfClass(cls);
+    }
+    trip.plan = plan, trip.goal_ = goal;
+    return SetOff(pawn, sailor, std::move(trip), d, "to gather " + list);
+}
+
 talk::Outcome Gather(void* pawn, void* sailor, const std::string& what) {
     Vec3 at;
     if (!Where(sailor, at)) return {false, "The sailor can't be found."};
@@ -1942,52 +2058,29 @@ talk::Outcome Gather(void* pawn, void* sailor, const std::string& what) {
     for (const auto& [cls, patch] : growing) {
         const std::string name = NameOfClass(cls);
         if (name.empty()) continue;
-        // Resources are named by sort ("Reeds", "Sandstone"); what sort of thing they are is in
-        // the classes they derive from ("Thatch", "Stone"), so those names count as well.
-        std::string all = Lower(name + " " + ue::ObjectName(cls)), kind;
-        int depth = 0;
-        for (void* c = ue::SuperOf(cls); c && depth < 8; c = ue::SuperOf(c), ++depth) {
-            const std::string object = ue::ObjectName(c);
-            if (object == "PrimalItem" || object == "PrimalItemResource" || object == "PrimalItemResource_C") break;
-            const std::string generic = NameOfClass(c);
-            all += " " + Lower(generic + " " + object);
-            if (kind.empty() && !generic.empty() && generic != name) kind = generic;
-        }
+        std::string kind;
+        const bool called = Called(cls, words, &kind);
         if (there.size() < 400) there += (there.empty() ? "" : ", ") + name + (kind.empty() ? "" : " (" + kind + ")");
-        // A word counts at the start of one of theirs: "fur" isn't "sulfur".
-        auto starts = [&](const std::string& x) {
-            for (size_t p = all.find(x); p != std::string::npos; p = all.find(x, p + 1))
-                if (p == 0 || !std::isalpha(static_cast<unsigned char>(all[p - 1]))) return true;
-            return false;
-        };
-        if (words.empty() || std::any_of(words.begin(), words.end(), starts))
-            kinds.push_back({patch.weight, cls});
+        if (words.empty() || called) kinds.push_back({patch.weight, cls});
     }
     if (kinds.empty()) {
         log::Info("crew: nothing like '{}' around; there is: {}", what, there);
         return {false, "None of that grows around here. There is: " + there + "."};
     }
-    std::sort(kinds.begin(), kinds.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
-    kinds.resize(std::min<size_t>(kinds.size(), 3));
+    return GatherThese(pawn, sailor, what, growing, std::move(kinds));
+}
 
-    // Where: the nearest plant or rock of those kinds, and there a step short of it, on their side.
-    Vec3 spot{};
-    float best = FLT_MAX;
-    for (const auto& [weight, cls] : kinds)
-        if (const Patch& p = growing.at(cls); p.d2 < best) best = p.d2, spot = p.nearest;
-    const float dx = at.x - spot.x, dy = at.y - spot.y, d = std::max(1.0f, std::sqrt(dx * dx + dy * dy));
-    const float step = std::min(150.0f, d);
-    const Vec3 goal{spot.x + dx / d * step, spot.y + dy / d * step, spot.z};
-
-    Trip trip{sailor, NameOf(sailor), what, at, goal, ue::ReadWeakObject(sailor, off.following) == pawn, {}};
-    float sum = 0;
-    for (const auto& k : kinds) sum += k.first;
-    std::string list;
-    for (const auto& [weight, cls] : kinds) {
-        trip.haul.push_back({cls, std::max(5, int(kHaul * weight / sum))});
-        list += (list.empty() ? "" : ", ") + NameOfClass(cls);
-    }
-    return SetOff(pawn, sailor, std::move(trip), d, "to gather " + list);
+talk::Outcome ToBody(void* pawn, void* sailor, void* body, int plan = 0, int goal = -1) {
+    Vec3 at, b;
+    if (!Where(sailor, at) || !Where(body, b)) return {false, "The sailor can't be found."};
+    const std::string name = Lower(NameOf(body));
+    const float dx = at.x - b.x, dy = at.y - b.y, d = std::max(1.0f, std::sqrt(dx * dx + dy * dy));
+    const float step = std::min(120.0f, d);
+    const Vec3 spot{b.x + dx / d * step, b.y + dy / d * step, b.z};
+    Trip trip{sailor, NameOf(sailor), name, at, spot, ue::ReadWeakObject(sailor, off.following) == pawn, {}};
+    trip.body = body;
+    trip.plan = plan, trip.goal_ = goal;
+    return SetOff(pawn, sailor, std::move(trip), d, "to the dead " + name);
 }
 
 // A dead beast near the captain, fetched: they walk to it, butcher it and bring back what it
@@ -2017,14 +2110,7 @@ talk::Outcome Fetch(void* pawn, void* sailor, const std::string& what) {
         log::Info("crew: no dead '{}' around; there is: {}", what, there);
         return {false, there.empty() ? "There's no dead beast anywhere near the captain." : "Nothing like that lies dead near the captain. There is: " + there + "."};
     }
-    Vec3 b;
-    Where(best, b);
-    const float dx = at.x - b.x, dy = at.y - b.y, d = std::max(1.0f, std::sqrt(dx * dx + dy * dy));
-    const float step = std::min(120.0f, d);
-    const Vec3 goal{b.x + dx / d * step, b.y + dy / d * step, b.z};
-    Trip trip{sailor, NameOf(sailor), Lower(bestName), at, goal, ue::ReadWeakObject(sailor, off.following) == pawn, {}};
-    trip.body = best;
-    return SetOff(pawn, sailor, std::move(trip), d, "to the dead " + Lower(bestName));
+    return ToBody(pawn, sailor, best);
 }
 
 void Destroy(void* actor) {
@@ -2035,9 +2121,13 @@ void Destroy(void* actor) {
     }
 }
 
-// What the dead beast gives, cut up: as many as its harvesting would give, by the weights of its
-// entries. The body's gone after.
-void Butcher(Trip& t) {
+// What cutting up a dead beast is done by, and what that gives: (class, weight).
+void* HarvestOf(void* body) {
+    void* harvest = Value<void*>(body, off.deathHarvest);
+    return harvest ? harvest : ue::DefaultObject(Value<void*>(body, off.deathHarvestClass));
+}
+
+std::vector<std::pair<void*, float>> GivesOf(void* harvest) {
     struct Entry {  // FHarvestResourceEntry
         uint8_t head[0xC];
         float weight;
@@ -2046,20 +2136,10 @@ void Butcher(Trip& t) {
         uint8_t rest[0x58];
     };
     static_assert(sizeof(Entry) == 0x78);
-    if (!ue::IsLive(t.body) || Alive(t.body)) {
-        t.reached = false;
-        return;
-    }
-    void* harvest = Value<void*>(t.body, off.deathHarvest);
-    if (!harvest) harvest = ue::DefaultObject(Value<void*>(t.body, off.deathHarvestClass));
-    if (!harvest) {
-        t.reached = false;
-        return;
-    }
     std::vector<std::pair<void*, float>> gives;
     for (const int32_t list : {off.harvest, off.baseHarvest}) {
         ue::TArray<Entry> entries{};
-        if (!SafeRead(harvest, list, entries) || !entries.data) continue;
+        if (!harvest || !SafeRead(harvest, list, entries) || !entries.data) continue;
         for (int k = 0; k < std::clamp(entries.num, 0, 8); ++k) {
             Entry e{};
             if (SafeRead(entries.data, k * int32_t(sizeof(Entry)), e) && e.item && e.weight > 0 &&
@@ -2068,6 +2148,18 @@ void Butcher(Trip& t) {
         }
         if (!gives.empty()) break;
     }
+    return gives;
+}
+
+// What the dead beast gives, cut up: as many as its harvesting would give, by the weights of its
+// entries. The body's gone after.
+void Butcher(Trip& t) {
+    void* harvest = ue::IsLive(t.body) && !Alive(t.body) ? HarvestOf(t.body) : nullptr;
+    if (!harvest) {
+        t.reached = false;
+        return;
+    }
+    const std::vector<std::pair<void*, float>> gives = GivesOf(harvest);
     const float health = Value<float>(harvest, off.harvestHealth, 100), interval = std::max(1.0f, Value<float>(harvest, off.giveInterval, 10));
     const int total = std::clamp(int(std::lround(health / interval * 2)), 3, 80);
     float sum = 0;
@@ -2085,6 +2177,7 @@ void Butcher(Trip& t) {
 void HandOver(void* pawn, const Trip& t) {
     void* bag = Value<void*>(pawn, off.inventory);
     std::string got;
+    int total = 0;
     if (t.reached)
         for (const auto& [cls, amount] : t.haul) {
             const int most = std::max(1, Value<int32_t>(ue::DefaultObject(cls), off.maxQuantity, 100));
@@ -2094,14 +2187,402 @@ void HandOver(void* pawn, const Trip& t) {
                 if (!AddItems(cls, bag, n)) break;
                 left -= n, given += n;
             }
+            total += given;
             if (given) got += std::format("{}{} {}", got.empty() ? "" : ", ", given, NameOfClass(cls));
         }
     const std::string errand = t.body ? "fetching the " + t.what : "gathering " + t.what;
     log::Info("crew: {} back from {}: {}", ue::ObjectName(t.actor), errand, got);
+    if (PlanGot(t, total)) return;  // told once it's all there
     if (!t.reached) talk::Happened(std::format("{} came back from {} empty-handed: they couldn't get to it", t.name, errand));
     else if (got.empty() && t.haul.empty()) talk::Happened(std::format("{} came back from {} empty-handed: there was nothing on it worth taking", t.name, errand));
     else if (got.empty()) talk::Happened(std::format("{} came back from {}, empty-handed: the captain's bag was full", t.name, errand));
     else talk::Happened(std::format("{} came back from {} and put {} in the captain's bag", t.name, errand, got));
+}
+
+// --- Getting a list of things -------------------------------------------------------------------
+
+// "Get everything for a grappling hook", "I need more wood and metal": a list that one or more
+// sailors work off, trip after trip, until it's all in the captain's bag; parts made by hand are
+// made then, and the thing itself if it's wanted. What the captain puts in the bag meanwhile counts.
+constexpr int kAFullHaul = 100;        // of a thing, when the captain doesn't say how much
+constexpr float kPlanReach = 12000;    // cm around a sailor where they look for it
+constexpr double kPlanWaits = 300;     // s nobody can go on before it's given up
+
+struct Goal {
+    std::string name;
+    void* type = nullptr;              // a recipe's need; null: by `words`
+    bool exact = false;
+    std::vector<std::string> words;
+    int want = 0;                      // more than there was at the start
+    int base = 0;                      // what there was (type)
+    int got = 0;                       // brought so far (words)
+    int fails = 0;
+    bool done = false;                 // all there once: what the making uses up isn't fetched again
+    std::string cant;                  // why it's not to be had
+};
+struct Step {
+    std::string item;
+    int amount;
+};
+struct Plan {
+    int id = 0;
+    std::vector<void*> who;
+    std::vector<Goal> goals;
+    std::vector<Step> steps;           // to make, in order, once the goals are met
+    size_t step = 0;
+    std::string forWhat, note;         // "a Grappling Hook"; what's left for the captain to do
+    bool makes = false;                // the last step is the thing itself
+    bool forSelf = false;
+    int trips = 0;
+    double next = 0, waitingSince = 0;
+};
+std::vector<Plan> g_plans;
+void* g_planWorld = nullptr;
+int g_lastPlan = 0;
+
+// Looking over all that grows takes a moment: once a minute is enough while they stay around.
+const std::map<void*, Patch>& GrowingNear(const Vec3& at) {
+    static std::map<void*, Patch> cached;
+    static Vec3 where;
+    static void* world = nullptr;
+    static double when = 0;
+    const double now = ue::WorldTime();
+    if (world != ue::World() || now < when || now > when + 60 || Flat(at, where) > 2000)
+        cached = Growing(at, kPlanReach), where = at, world = ue::World(), when = now;
+    return cached;
+}
+
+bool IsFor(void* cls, const Goal& g) {
+    if (g.type) return g.exact ? cls == g.type : ue::IsChildOf(cls, g.type);
+    return Called(cls, g.words);
+}
+
+std::string NeedName(void* type) {
+    std::string name = NameOfClass(type);
+    if (!name.empty()) return name;
+    name = ue::ObjectName(type);
+    if (const size_t p = name.rfind("PrimalItemResource_", 0); p == 0) name.erase(0, 19);
+    for (const char* tail : {"_C", "_BASE"})
+        if (name.ends_with(tail)) name.resize(name.size() - std::strlen(tail));
+    return name;
+}
+
+// What the captain has of it, in the bag and the containers nearby, and the first sailor.
+int HaveOf(void* pawn, const Plan& p, void* type, bool exact) {
+    int have = 0;
+    for (void* inv : Sources(pawn, p.who.front())) have += CountFor(inv, {type, 1, exact});
+    return have;
+}
+
+int LeftOf(void* pawn, const Plan& p, const Goal& g) {
+    if (g.done) return 0;
+    return std::max(0, g.type ? g.base + g.want - HaveOf(pawn, p, g.type, g.exact) : g.want - g.got);
+}
+
+// On its way already.
+int Coming(const Plan& p, int goal) {
+    int n = 0;
+    for (const Trip& t : g_trips)
+        if (t.plan == p.id && t.goal_ == goal) {
+            int carried = 0;
+            for (const auto& [cls, amount] : t.haul) carried += amount;
+            n += carried ? carried : kAFullHaul / 4;  // a beast: not known until it's cut up
+        }
+    return n;
+}
+
+// The nearest dead beast that gives it and nobody is at yet.
+void* BodyFor(void* pawn, const Goal& g) {
+    Vec3 me, b;
+    void* best = nullptr;
+    float bestD = FLT_MAX;
+    if (!Where(pawn, me)) return nullptr;
+    for (void* actor : PawnsAround(ue::World(), me, 6000)) {
+        if (!ue::IsA(actor, "PrimalCharacter") || ue::IsA(actor, "ShooterCharacter") || ue::IsA(actor, "HumanDinoCharacter") ||
+            ue::IsA(actor, "PrimalRaft") || Alive(actor) || !Where(actor, b))
+            continue;
+        if (std::any_of(g_trips.begin(), g_trips.end(), [&](const Trip& t) { return t.body == actor; })) continue;
+        const auto gives = GivesOf(HarvestOf(actor));
+        if (std::none_of(gives.begin(), gives.end(), [&](const auto& x) { return IsFor(x.first, g); })) continue;
+        if (const float d = Flat(b, me); d < bestD) bestD = d, best = actor;
+    }
+    return best;
+}
+
+bool Grows(const Vec3& at, const Goal& g) {
+    const auto& growing = GrowingNear(at);
+    return std::any_of(growing.begin(), growing.end(), [&](const auto& k) { return IsFor(k.first, g); });
+}
+
+// One sailor off for the part of the list that needs it most. False if there's nothing for them.
+bool NextTrip(void* pawn, Plan& p, void* sailor) {
+    Vec3 at;
+    if (!Where(sailor, at)) return false;
+    int best = -1, bestLeft = 0, bestOn = 1 << 20;
+    for (int i = 0; i < int(p.goals.size()); ++i) {
+        if (!p.goals[i].cant.empty()) continue;
+        const int left = LeftOf(pawn, p, p.goals[i]) - Coming(p, i);
+        const int on = int(std::count_if(g_trips.begin(), g_trips.end(), [&](const Trip& t) { return t.plan == p.id && t.goal_ == i; }));
+        if (left > 0 && (on < bestOn || (on == bestOn && left > bestLeft))) best = i, bestLeft = left, bestOn = on;
+    }
+    if (best < 0) return false;
+    Goal& g = p.goals[best];
+    talk::Outcome outcome;
+    std::vector<std::pair<float, void*>> kinds;
+    const auto& growing = GrowingNear(at);
+    for (const auto& [cls, patch] : growing)
+        if (IsFor(cls, g)) kinds.push_back({patch.weight, cls});
+    if (!kinds.empty()) {
+        outcome = GatherThese(pawn, sailor, Lower(g.name), growing, std::move(kinds), std::clamp(bestLeft, 5, kHaul), p.id, best);
+    } else if (void* body = BodyFor(pawn, g)) {
+        outcome = ToBody(pawn, sailor, body, p.id, best);
+    } else {
+        g.cant = "there's none around here";
+        return false;
+    }
+    if (outcome.ok) ++p.trips;
+    else if (++g.fails >= 3) g.cant = "they can't get to it";
+    return outcome.ok;
+}
+
+// A trip of a plan's is over: `given` went into the captain's bag. False if it's no plan's.
+bool PlanGot(const Trip& t, int given) {
+    if (!t.plan) return false;
+    const auto p = std::find_if(g_plans.begin(), g_plans.end(), [&](const Plan& x) { return x.id == t.plan; });
+    if (p == g_plans.end() || t.goal_ < 0 || t.goal_ >= int(p->goals.size())) return false;
+    Goal& g = p->goals[t.goal_];
+    if (!t.reached || t.haul.empty()) {
+        if (++g.fails >= 3) g.cant = "they can't get to it";
+    } else if (!given) {
+        for (Goal& any : p->goals) any.cant = "the captain's bag is full";
+    } else if (!g.type) {
+        for (const auto& [cls, amount] : t.haul) g.got += IsFor(cls, g) ? amount : 0;
+    }
+    return true;
+}
+
+void LeavePlan(void* actor) {
+    for (Plan& p : g_plans) std::erase(p.who, actor);
+    if (std::erase_if(g_plans, [](const Plan& p) { return p.who.empty(); })) log::Info("crew: a plan is off, nobody's left for it");
+}
+
+std::string PlanText(const void* actor) {
+    void* pawn = ue::LocalPawn();
+    for (const Plan& p : g_plans) {
+        if (!pawn || std::find(p.who.begin(), p.who.end(), actor) == p.who.end()) continue;
+        std::string left;
+        for (const Goal& g : p.goals)
+            if (const int n = LeftOf(pawn, p, g); n > 0 && g.cant.empty()) left += std::format("{}{} {}", left.empty() ? "" : ", ", n, g.name);
+        return std::format("getting what's needed{}{}", p.forWhat.empty() ? "" : " for " + p.forWhat, left.empty() ? "" : ", still to come: " + left);
+    }
+    return {};
+}
+
+// Adds `amount` of a thing to the list: what's there already counts (once), parts that are made by
+// hand become their own ingredients and a step.
+void Want(void* pawn, Plan& p, const std::vector<Learned>& known, std::map<void*, int>& used, const Need& n, int amount, int depth) {
+    int& taken = used[n.type];
+    const int there = std::clamp(HaveOf(pawn, p, n.type, n.exact) - taken, 0, amount);
+    taken += there;
+    const int missing = amount - there;
+    if (missing <= 0) return;
+    Goal g;
+    g.name = NeedName(n.type), g.type = n.type, g.exact = n.exact, g.want = missing, g.base = HaveOf(pawn, p, n.type, n.exact);
+    Vec3 at;
+    void* bag = Value<void*>(pawn, off.inventory);
+    if (depth < 3 && Where(p.who.front(), at) && !Grows(at, g))
+        for (const Learned& l : known) {
+            void* cls = ue::ClassOf(l.engram);
+            if (!cls || !IsFor(cls, g) || !ByHand(l.engram, bag)) continue;
+            const std::vector<Need> needs = NeedsOf(ue::DefaultObject(cls));
+            if (needs.empty()) continue;
+            for (const Need& part : needs) Want(pawn, p, known, used, part, part.amount * missing, depth + 1);
+            p.steps.push_back({l.name, missing});
+            return;
+        }
+    if (Lower(g.name).find("ingot") != std::string::npos) {  // smelted from ore, two for one
+        p.note = std::format("the {} still have to be smelted from the ore, in a forge", Plural(g.name, 2));
+        g = {};
+        g.name = "Metal", g.words = {"metal"}, g.want = missing * 2;
+        for (void* inv : Sources(pawn, p.who.front()))  // ore that's there counts
+            for (const Stack& s : Stacks(inv))
+                if (Called(s.cls, g.words) && Lower(s.name).find("ingot") == std::string::npos) g.want -= s.quantity;
+        if (g.want <= 0) return;
+    }
+    for (Goal& other : p.goals)
+        if (other.type == g.type && other.exact == g.exact && other.words == g.words) {
+            other.want += g.want;
+            return;
+        }
+    p.goals.push_back(std::move(g));
+}
+
+talk::Outcome GetSupplies(void* pawn, const talk::Order& order) {
+    Plan p;
+    p.id = ++g_lastPlan;
+    std::string cannot;
+    for (int id : order.who) {
+        const auto known = std::find_if(g_crew.begin(), g_crew.end(), [id](const Known& k) { return k.id == id; });
+        if (known == g_crew.end() || !ue::IsLive(known->actor) || !Alive(known->actor)) continue;
+        if (party::OutCold(known->actor)) cannot = "They're out cold and can't hear it.";
+        else if (climb::OnWall(known->actor)) cannot = "They're climbing a wall after the captain. Once they're up.";
+        else if (Posted(known->actor)) cannot = "They're at a station and would have to leave it first.";
+        else if (RaftOf(known->actor)) cannot = "They're aboard a ship; they have to be ashore to get things.";
+        else p.who.push_back(known->actor);
+    }
+    if (p.who.empty()) return {false, cannot.empty() ? "That sailor isn't here." : cannot};
+    void* bag = Value<void*>(pawn, off.inventory);
+    if (!bag) return {false, "The captain has no bag."};
+    const std::vector<Learned> known = LearnedRecipes(bag);
+    std::map<void*, int> used;
+
+    if (!order.gather.empty()) {
+        const Learned* l = MeantRecipe(known, order.gather);
+        if (!l) return {false, "The captain hasn't learned to make " + order.gather + ", so nobody knows what it takes."};
+        void* cls = ue::ClassOf(l->engram);
+        const std::vector<Need> needs = cls ? NeedsOf(ue::DefaultObject(cls)) : std::vector<Need>{};
+        if (needs.empty()) return {false, l->name + ": its recipe can't be read."};
+        const int n = std::max(1, order.amount);
+        p.forWhat = std::format("{} {}", n, Plural(l->name, n));
+        for (const Need& need : needs) Want(pawn, p, known, used, need, need.amount * n, 0);
+        if (order.thenMake && !ByHand(l->engram, bag)) {
+            p.note += std::string(p.note.empty() ? "" : ", and ") + "the " + l->name + " itself is made in a workshop, by the captain";
+        } else if (order.thenMake && p.note.empty()) {
+            p.steps.push_back({l->name, n});
+            p.makes = true, p.forSelf = order.forSelf;
+        }
+    }
+    Vec3 at;
+    Where(p.who.front(), at);
+    for (const auto& m : order.put) {
+        Goal g;
+        g.name = m.item, g.words = Words(m.item), g.want = m.amount > 0 ? m.amount : kAFullHaul;
+        if (g.words.empty()) continue;
+        if (!Grows(at, g) && !BodyFor(pawn, g))  // something that's made?
+            if (const Learned* l = MeantRecipe(known, m.item); l && ByHand(l->engram, bag)) {
+                const int n = std::max(1, m.amount);
+                for (const Need& need : NeedsOf(ue::DefaultObject(ue::ClassOf(l->engram)))) Want(pawn, p, known, used, need, need.amount * n, 1);
+                p.steps.push_back({l->name, n});
+                continue;
+            }
+        p.goals.push_back(std::move(g));
+    }
+    if (p.goals.empty() && p.steps.empty())
+        return p.forWhat.empty() ? talk::Outcome{false, "Get what?"}
+                                 : talk::Outcome{true, "Everything for " + p.forWhat + " is there already" + (p.note.empty() ? "." : "; " + p.note + ".")};
+
+    // What can't be had is said right away; the rest is set about.
+    std::string get, cant;
+    for (Goal& g : p.goals) {
+        if (!Grows(at, g) && !BodyFor(pawn, g)) g.cant = "there's none around here";
+        std::string& list = g.cant.empty() ? get : cant;
+        list += std::format("{}{} {}", list.empty() ? "" : ", ", g.want, g.name);
+    }
+    if (get.empty() && !cant.empty()) {
+        std::string there;
+        for (const auto& [cls, patch] : GrowingNear(at))
+            if (const std::string name = NameOfClass(cls); !name.empty() && there.size() < 300) there += (there.empty() ? "" : ", ") + name;
+        return {false, "Still missing: " + cant + ", and none of it grows or lies dead around here. There is: " + there + "."};
+    }
+    std::string make;
+    for (const Step& s : p.steps) make += std::format("{}{} {}", make.empty() ? "" : ", then ", s.amount, Plural(s.item, s.amount));
+    std::string text = std::format("{} {} at it", p.who.size(), p.who.size() > 1 ? "sailors are" : "sailor is");
+    if (!get.empty()) text += ", trip after trip until it's all there. To get: " + get;
+    if (!cant.empty()) text += ". Not to be had around here: " + cant;
+    if (!make.empty()) text += (cant.empty() ? ". Then they make: " : ". Without it they can't make: ") + make;
+    if (!p.note.empty()) text += ". Left over: " + p.note;
+    log::Info("crew: plan {}: {}", p.id, text);
+    for (void* actor : p.who) CallOff(actor);
+    g_plans.push_back(std::move(p));
+    return {true, text + "."};
+}
+
+void Plans() {
+    if (ue::World() != g_planWorld) g_plans.clear(), g_planWorld = ue::World();
+    void* pawn = ue::LocalPawn();
+    if (g_plans.empty() || !pawn || !Alive(pawn) || Value<uint8_t>(pawn, off.role) != kAuthority) return;
+    const double now = ue::WorldTime();
+    for (size_t i = 0; i < g_plans.size(); ++i) {
+        Plan& p = g_plans[i];
+        if (now < p.next) continue;
+        p.next = now + 1;
+        std::erase_if(p.who, [](void* a) { return !ue::IsLive(a) || !Alive(a); });
+        const auto out = [&] { return std::any_of(g_trips.begin(), g_trips.end(), [&](const Trip& t) { return t.plan == p.id; }); };
+        std::string end;  // how it came out, once it's over
+        if (p.who.empty()) {
+            if (out()) continue;
+            log::Info("crew: plan {}: nobody's left", p.id);
+            g_plans.erase(g_plans.begin() + ptrdiff_t(i--));
+            continue;
+        }
+        int sumWant = 0;
+        bool open = false, missing = false;
+        for (Goal& g : p.goals) {
+            sumWant += g.want;
+            if (LeftOf(pawn, p, g) <= 0) continue;
+            if (g.cant.empty() && p.trips > 6 + sumWant / 10) g.cant = "it took too many trips";
+            open |= g.cant.empty();
+            missing |= !g.cant.empty();
+        }
+        bool waits = false;
+        if (open) {
+            bool sent = false;
+            for (void* actor : p.who) {
+                if (TripOf(actor)) continue;
+                if (RaftOf(actor) || Posted(actor) || party::OutCold(actor) || !climb::Doing(actor).empty() || Fighting(actor)) continue;
+                if (NextTrip(pawn, p, actor)) {
+                    sent = true;
+                    break;  // the next one a second later
+                }
+            }
+            waits = !sent && !out();
+        } else if (out()) {
+            continue;
+        } else if (!missing && p.step < p.steps.size()) {
+            void* maker = p.who.front();
+            if (std::any_of(g_works.begin(), g_works.end(), [&](const Work& w) { return w.actor == maker; })) continue;
+            for (Goal& g : p.goals) g.done = true;
+            const Step s = p.steps[p.step++];
+            const bool last = p.step == p.steps.size();
+            talk::Order make;
+            make.gather = s.item, make.amount = s.amount, make.forSelf = last && p.makes && p.forSelf;
+            const talk::Outcome outcome = Craft(pawn, maker, make);
+            if (!outcome.ok) end = std::format("but {} can't be made: {}", s.item, outcome.text);
+            else g_works.back().quiet = !last;
+            if (outcome.ok && !last) continue;
+            if (outcome.ok && p.note.empty()) {  // its maker tells when it's done
+                log::Info("crew: plan {}: making the last of it", p.id);
+                g_plans.erase(g_plans.begin() + ptrdiff_t(i--));
+                continue;
+            }
+        }
+        if (waits) {
+            if (!p.waitingSince) p.waitingSince = now;
+            if (now - p.waitingSince < kPlanWaits) continue;
+            for (Goal& g : p.goals)
+                if (g.cant.empty() && LeftOf(pawn, p, g) > 0) g.cant = "they couldn't go on";
+        } else {
+            p.waitingSince = 0;
+            if (open) continue;
+        }
+
+        std::string names, got, cant;
+        for (void* a : p.who) names += (names.empty() ? "" : " and ") + NameOf(a);
+        for (const Goal& g : p.goals) {
+            const int left = LeftOf(pawn, p, g);
+            if (g.want > left) got += std::format("{}{} {}", got.empty() ? "" : ", ", g.want - left, g.name);
+            if (left > 0) cant += std::format("{}{} {} ({})", cant.empty() ? "" : ", ", left, g.name, g.cant);
+        }
+        std::string text = names + (cant.empty() ? " got everything the captain asked for" : " brought what they could");
+        if (!p.forWhat.empty()) text += ", for " + p.forWhat;
+        if (!got.empty()) text += ": " + got + " are in the captain's bag";
+        if (!cant.empty()) text += "; still missing: " + cant;
+        if (!end.empty()) text += ", " + end;
+        if (!p.note.empty()) text += "; " + p.note;
+        log::Info("crew: plan {} over: {}", p.id, text);
+        g_plans.erase(g_plans.begin() + ptrdiff_t(i--));
+        talk::Happened(text);
+    }
 }
 
 // Moves the trips along: arrived, done working, back with the captain.
@@ -2158,11 +2639,7 @@ void Trips() {
 
 // --- Bringing a ship round ---------------------------------------------------------------------
 
-// bool APrimalCharacter::TeleportTo(FVector*, FRotator*, bool bIsATest, bool bNoCheck, bool). Ships
-// don't override it; it ends in APrimalRaft::TeleportSucceeded, which moves those standing aboard along.
-using TeleportToFn = bool(__fastcall*)(void* actor, const Vec3* at, const Vec3* rotation, bool test, bool noCheck, bool);
-TeleportToFn fnTeleportTo = nullptr;
-
+// Ships don't override TeleportTo; it ends in APrimalRaft::TeleportSucceeded, which moves those standing aboard along.
 bool MoveShip(void* ship, const Vec3& at, float yaw) {
     const Vec3 rotation{0, yaw, 0};  // pitch, yaw, roll
     __try {
@@ -2684,6 +3161,7 @@ talk::Outcome CarryOut(const talk::Order& order) {
     }
 
     if (order.what == "leave_station") return LeaveStation(order);
+    if (order.what == "get_supplies") return GetSupplies(pawn, order);
     if (order.what == "make_fire" || order.what == "gather" || order.what == "fetch" || order.what == "use_container" || order.what == "man_station" ||
         order.what == "craft" || order.what == "equip" || order.what == "hand_over" || order.what == "fetch_ship") {
         const int id = order.who.empty() ? 0 : order.who.front();
@@ -2858,6 +3336,7 @@ bool Init() {
         {"UPrimalItem", "DescriptiveNameBase", &off.itemName},
         {"UPrimalItem", "ItemID", &off.itemId},
         {"APrimalDinoCharacter", "FollowStoppingDistance", &off.followDistance},
+        {"AAIController", "Status", &off.pathStatus},
         {"APrimalStructureSeating", "NumSeats", &off.seats},
         {"APrimalStructureSeating", "CharacterPerSeat", &off.perSeat},
         {"USceneComponent", "Bounds", &off.bounds},
@@ -2963,6 +3442,7 @@ void Update() {
     PlaceVoices();
     RunErrands();
     Trips();
+    Plans();
     ShipRuns();
     Works();
     Returns();
@@ -3046,6 +3526,7 @@ bool Fighting(void* actor) {
 bool Release(void* actor) {
     if (std::any_of(g_shipRuns.begin(), g_shipRuns.end(), [&](const ShipRun& r) { return r.actor == actor; })) return false;
     if (const Trip* t = TripOf(actor); t && t->stage == Trip::kReturning) HandOver(ue::LocalPawn(), *t);  // what they gathered comes along
+    LeavePlan(actor);
     std::erase_if(g_trips, [&](const Trip& t) { return t.actor == actor; });
     std::erase_if(g_returns, [&](const Return& r) { return r.actor == actor; });
     climb::Drop(actor);

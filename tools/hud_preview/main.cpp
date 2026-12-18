@@ -105,7 +105,8 @@ af::state::Snapshot MakeScenario(const std::string& name) {
     if (name.ends_with("-effects")) {  // conditions locking part of health and stamina (survival)
         p.usable = {0.7f, 0.55f};
         p.current[0] = 62, p.current[1] = 48, p.current[4] = 18;
-        p.effects = {{0, "Hungry", "Stamina tops out at 70%"}, {1, "Very low on vitamin B", "Health tops out 20% lower"},
+        p.buffs.insert(p.buffs.begin(), {nullptr, "Overeaten", 0xFFF2A33Au, -1, 0, 1, true});
+        p.effects = {{0, "Overeaten", "Eat more and you'll pass out"}, {0, "Hungry", "Stamina tops out at 70%"}, {1, "Very low on vitamin B", "Health tops out 20% lower"},
                      {1, "High on vitamin D", "Health tops out 10% lower"}, {2, "Heatstroke", "Stamina tops out 15% lower, and you get thirsty"}};
     }
     // Item log, oldest first: {item, quantity, seconds left}
@@ -214,6 +215,7 @@ af::state::Snapshot MakeScenario(const std::string& name) {
             it.id = {id++, 7};
             it.name = i.name;
             it.category = i.cat;
+            if (i.type == T::Equipment) it.worn = {{"Armour", "+14", "", 1}, {"Cold protection", "+22", "", 1}, {"Heat protection", "-6", "", -1}, {"Fortitude", "+8", "", 0}};
             it.description = "A sample description, as the game writes it for the item: what it does and how to use it.";
             it.type = i.type;
             it.equipSlot = i.slot;

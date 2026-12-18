@@ -355,11 +355,14 @@ bool SearchBox(const Frame& fr, float x, float cy, float w, bool onMap) {
     ImGui::PushStyleColor(ImGuiCol_FrameBgActive, back);
     ImGui::SetCursorScreenPos(ImVec2(std::round(x), std::round(cy - kPillH * S / 2)));
     ImGui::SetNextItemWidth(w);
+    screen_kit::BeforeClear(g.search);
     const bool enter = ImGui::InputTextWithHint("##search", "Search places and things", g.search, sizeof(g.search), ImGuiInputTextFlags_EnterReturnsTrue);
+    const ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
     if (ImGui::IsItemActive()) g_typing = true;
     ImGui::PopStyleColor(3);
     ImGui::PopStyleVar(2);
     Icon(ImGui::GetWindowDrawList(), icons::kSearch, ImVec2(x + 23 * S, cy), 18 * S, Col(kWhite, 0.65f * fr.A));
+    screen_kit::ClearButton("##searchclear", g.search, a, b, S, fr.A);
     return enter;
 }
 

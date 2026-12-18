@@ -43,6 +43,16 @@ bool Ground(void* world, float x, float y, float z, Point& out) {
     return true;
 }
 
+// The ground at (x, y) near the height of the feet someone comes from. Looked for from waist height
+// down: from higher up, a roof, an overhang or a tree's crown would be found instead.
+bool GroundNear(void* world, float x, float y, float feet, Point& out, float above = 130) {
+    const float from[3] = {x, y, feet};
+    float g[3];
+    if (!camps::GroundBetween(world, from, above, 300, g, 20)) return false;
+    out = {g[0], g[1], g[2]};
+    return true;
+}
+
 // Where someone stands: the ground under them, unless the search for it found them instead.
 Point Feet(void* world, const Point& body) {
     Point g;
@@ -81,7 +91,25 @@ bool Clear(void* world, const Point& a, const Point& b, void* ignore) {
 
 bool Stand(void* world, const Point& from, float x, float y, void* ignore, Point& ground) {
     const Point feet = Feet(world, from);
-    return Ground(world, x, y, feet.z + 100, ground) && std::fabs(ground.z - feet.z) <= kStep && Clear(world, feet, ground, ignore);
+    return GroundNear(world, x, y, feet.z, ground) && std::fabs(ground.z - feet.z) <= kStep && Clear(world, feet, ground, ignore);
+}
+
+std::vector<Point> Past(void* world, const Point& from, const Point& to, void* ignore) {
+    std::vector<Point> out;
+    if (!fnTrace || !world) return out;
+    const Point feet = Feet(world, from);
+    const float left = Flat(from, to), ahead = std::atan2(to.y - from.y, to.x - from.x);
+    for (float d = 200; d <= 800; d += 100)
+        for (const float turn : {0.0f, 0.35f, -0.35f, 0.7f, -0.7f, 1.05f, -1.05f}) {
+            Point g;
+            if (!GroundNear(world, from.x + std::cos(ahead + turn) * d, from.y + std::sin(ahead + turn) * d, feet.z, g, 200)) continue;
+            if (std::fabs(g.z - feet.z) > 200 || Flat(g, to) > left - 80) continue;
+            bool room = true;
+            for (const auto [x, y] : {std::pair{50.0f, 0.0f}, {-50.0f, 0.0f}, {0.0f, 50.0f}, {0.0f, -50.0f}})
+                room = room && Clear(world, g, {g.x + x, g.y + y, g.z}, ignore);
+            if (room) out.push_back(g);
+        }
+    return out;
 }
 
 std::vector<Point> Find(void* world, const Point& from, const Point& to, void* ignore) {
@@ -123,7 +151,7 @@ std::vector<Point> Find(void* world, const Point& from, const Point& to, void* i
                 if (it == cells.end()) {
                     Cell n;
                     n.x = nx, n.y = ny;
-                    n.ground = Ground(world, start.x + nx * kCell, start.y + ny * kCell, c.at.z + 100, n.at);
+                    n.ground = GroundNear(world, start.x + nx * kCell, start.y + ny * kCell, c.at.z, n.at);
                     it = cells.emplace(nk, n).first;
                 }
                 Cell& n = it->second;

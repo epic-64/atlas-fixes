@@ -28,16 +28,16 @@ AddFn origAdd = nullptr;
 thread_local void* t_item = nullptr;  // being used right now
 
 struct {
-    int32_t status = -1, current = -1, balance = -1;                                   // the character's stats
+    int32_t status = -1, current = -1, max = -1, balance = -1;                                   // the character's stats
     int32_t pending = -1, pendingSize = -1, pendingType = -1, pendingAmount = -1;      // still being digested
 } off;
 
 bool Scaled(int stat) { return stat == kFood || (stat >= kVitaminA && stat <= kVitaminD); }
 
-// How much of the vitamin is missing until it's in balance, counting what's still being digested.
+// How much food is missing until full, or of a vitamin until it's in balance, counting what's still being digested.
 float Missing(void* status, int stat) {
     float now = 0, balance = 0;
-    if (!SafeRead(status, off.current + stat * 4, now) || !SafeRead(status, off.balance, balance)) return 0;
+    if (!SafeRead(status, off.current + stat * 4, now) || !(stat == kFood ? SafeRead(status, off.max + stat * 4, balance) : SafeRead(status, off.balance, balance))) return 0;
     ue::TArray<uint8_t> list{};
     if (SafeRead(status, off.pending, list) && list.data && list.num > 0 && list.num < 500)
         for (int i = 0; i < list.num; ++i) {
@@ -61,7 +61,7 @@ float TimesNow(void* status, int stat, float amount) {
     float times = Times(stat, amount);
     void *pawn = ue::LocalPawn(), *own = nullptr;
     if (times <= 1 || !std::isfinite(amount) || !pawn || !SafeRead(pawn, off.status, own) || own != status) return 1;
-    if (stat != kFood) times = std::clamp(Missing(status, stat) / amount, 1.0f, times);
+    times = std::clamp(Missing(status, stat) / amount, 1.0f, times);  // too much food knocks you out
     static int logs = 0;
     if (logs < 40 && ++logs)
         log::Info("meals: {} gives {:.1f} {} instead of {:.1f}", ue::ClassName(t_item), amount * times,
@@ -95,6 +95,7 @@ bool Init() {
     } fields[] = {
         {"APrimalCharacter", "MyCharacterStatusComponent", &off.status},
         {"UPrimalCharacterStatusComponent", "CurrentStatusValues", &off.current},
+        {"UPrimalCharacterStatusComponent", "MaxStatusValues", &off.max},
         {"UPrimalCharacterStatusComponent", "VitaminEquilibriumValue", &off.balance},
         {"UPrimalCharacterStatusComponent", "StatusValueModifiers", &off.pending},
         {"FPrimalCharacterStatusValueModifier", "ValueType", &off.pendingType},

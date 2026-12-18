@@ -91,10 +91,13 @@ bool Input(const Look& fr, const char* id, const char* hint, bool search, char* 
     ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(1, 1, 1, search ? 0.10f : 0.18f));
     ImGui::SetCursorScreenPos(ImVec2(std::round(x), std::round(cy - h / 2)));
     ImGui::SetNextItemWidth(w);
-    const bool changed = ImGui::InputTextWithHint(id, hint, buf, size, flags, filter);
+    if (search) screen_kit::BeforeClear(buf);
+    bool changed = ImGui::InputTextWithHint(id, hint, buf, size, flags, filter);
+    const ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
     ImGui::PopStyleColor(4);
     ImGui::PopStyleVar(3);
     if (search) Icon(ImGui::GetWindowDrawList(), icons::kSearch, ImVec2(x + 23 * S, cy), 18 * S, Col(kWhite, 0.65f));
+    if (search && screen_kit::ClearButton((std::string(id) + "clear").c_str(), buf, a, b, S)) changed = true;
     return changed;
 }
 

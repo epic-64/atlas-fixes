@@ -58,7 +58,7 @@ struct {
 constexpr uint8_t kWalking = 1;       // EMovementMode
 constexpr int32_t kToMe = 0x7A0E;     // our number on the wheel; the game's go to about 100
 constexpr float kFar = 4000;          // cm from the captain: left behind
-constexpr float kStuckFar = 2000, kStuckAbove = 500;  // standing still this far off, or this much higher or lower: can't get here
+constexpr float kStuckFar = 1200, kStuckAbove = 500;  // standing still this far off, or this much higher or lower: can't get here
 constexpr float kFighting = 8000;     // cm: a fight this near isn't broken off
 constexpr float kIdle = 10000;        // cm: who comes when nobody is in the party
 constexpr float kHere = 700;          // cm: no need to bring them
@@ -173,10 +173,39 @@ std::optional<Vec> Spot(const Vec& me, void* captain, void* actor) {
     return seen;
 }
 
+// Where the captain walked lately, the newest last: there's always room to stand, also where the
+// look for ground finds none (under a roof, in a cave).
+std::vector<Vec> g_trail;
+
+void Remember(const Vec& me) {
+    if (!g_trail.empty() && sway::Length(g_trail.back() - me) < 100) return;
+    if (!g_trail.empty() && sway::Length(g_trail.back() - me) > 2000) g_trail.clear();  // jumped
+    g_trail.push_back(me);
+    if (g_trail.size() > 15) g_trail.erase(g_trail.begin());
+}
+
+std::optional<Vec> OnTrail(const Vec& me, const void* actor) {
+    for (auto p = g_trail.rbegin(); p != g_trail.rend(); ++p) {
+        const float d = sway::Length(*p - me);
+        if (d < 130 || d > 1500) continue;
+        if (std::none_of(g_party.begin(), g_party.end(), [&](const Member& m) {
+                Vec at;
+                return m.actor != actor && ue::IsLive(m.actor) && Place(m.actor, at) && sway::Length(at - *p) < 110;
+            }))
+            return *p;
+    }
+    return {};
+}
+
 bool Bring(Member& m, const Vec& me, void* captain, const char* why) {
-    const std::optional<Vec> spot = Spot(me, captain, m.actor);
-    if (!spot) return false;
-    if (!crew::Release(m.actor)) return false;
+    if (!crew::Release(m.actor)) {
+        log::Info("party: {} {}, but is with a ship on its way", ue::ObjectName(m.actor), why);
+        return false;
+    }
+    std::optional<Vec> spot = Spot(me, captain, m.actor);
+    const char* where = "near";
+    if (!spot) spot = OnTrail(me, m.actor), where = "where they just walked";
+    if (!spot) spot = me, where = "right where they are";
     Vec was, at;
     Place(m.actor, was);
     const Rot turn{0, std::atan2(me.y - spot->y, me.x - spot->x) * sway::kDegrees, 0};
@@ -184,7 +213,7 @@ bool Bring(Member& m, const Vec& me, void* captain, const char* why) {
     for (const bool noCheck : {false, true})
         if (!went) Guarded([&] { went = fnTeleportTo(m.actor, &*spot, &turn, false, noCheck, false); });
     went = went && Place(m.actor, at) && sway::Length(at - *spot) < 500;
-    log::Info("party: {} {}, {:.0f} m off; {}", ue::ObjectName(m.actor), why, sway::Length(was - me) / 100, went ? "brought to the captain" : "couldn't be brought");
+    log::Info("party: {} {}, {:.0f} m off; {} ({})", ue::ObjectName(m.actor), why, sway::Length(was - me) / 100, went ? "brought to the captain" : "couldn't be brought", where);
     if (went) crew::Halt(m.actor), crew::Follow(m.actor, true);
     return went;
 }
@@ -282,6 +311,7 @@ void Look(void* pawn, const Vec& me, double now) {
     void* ship = crew::OwnShip(pawn);
     if (ship) g_ship = ship;
     const bool ashore = !crew::Aboard(pawn) && Read<uint8_t>(Read<void*>(pawn, off.movement), off.mode) == kWalking;
+    if (ashore) Remember(me);
     for (size_t i = 0; i < g_party.size();) {
         Member& m = g_party[i];
         Vec at;
@@ -340,6 +370,14 @@ void Look(void* pawn, const Vec& me, double now) {
                 if (went) m.calledUntil = 0;
                 Settle(m, now, went ? kGrace : 2);
                 continue;
+            }
+        }
+        if (called && !ship && !ashore) {
+            static double told = 0;
+            if (now > told + 15 || now < told) {
+                told = now;
+                log::Info("party: {} is called, but the captain isn't on firm ground (aboard something: {}, moving as {})", ue::ObjectName(m.actor),
+                          crew::Aboard(pawn), Read<uint8_t>(Read<void*>(pawn, off.movement), off.mode));
             }
         }
         m.last = at;
@@ -501,7 +539,7 @@ int CallEveryone() {
 void Update() {
     if (!fnTeleportTo) return;
     void *world = ue::World(), *pawn = ue::LocalPawn();
-    if (world != g_world) g_party.clear(), g_callEveryone = false, g_ship = nullptr, g_world = world;
+    if (world != g_world) g_party.clear(), g_trail.clear(), g_callEveryone = false, g_ship = nullptr, g_world = world;
     const double now = ue::WorldTime();
     if (world) Knocked(now);
     Vec me;

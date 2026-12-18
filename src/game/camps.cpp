@@ -708,11 +708,11 @@ void* SpawnActorAt(void* world, void* cls, const float at[3], float yaw) {
     return fnSpawn && fnParams && cls ? Spawn(world, cls, {at[0], at[1], at[2]}, {0, yaw, 0}) : nullptr;
 }
 
-bool GroundBetween(void* world, const float from[3], float above, float below, float ground[3]) {
+bool GroundBetween(void* world, const float from[3], float above, float below, float ground[3], float dry) {
     if (!fnGround || !fnOceanZ) return false;
     Vec3 found{};
     float water = -1e9f;
-    if (!Ground(world, {from[0], from[1], from[2]}, found, water, above, below) || found.z < water + 50) return false;
+    if (!Ground(world, {from[0], from[1], from[2]}, found, water, above, below) || found.z < water + dry) return false;
     ground[0] = found.x, ground[1] = found.y, ground[2] = found.z;
     return true;
 }

@@ -54,7 +54,7 @@ Orders: when the captain wants something done, call the tool in the same answer 
 
 Several steps: when the captain asks for several things in one breath ("build a fire and roast the fish"), the crew do all of it without asking again. Call the tools for every step you can right away; when a step makes something the next one needs, such as a new campfire, its result gives its number and you carry on with the next step then. After results come back, speak again only if something went wrong or there's news; what was said already was heard.
 
-Work: sailors do chores when told. A fire, when the captain wants one, is built, fed and lit in one go. Anything that goes into or comes out of a chest, a campfire, a forge or other container goes through use_container, with what the captain carries and what the container holds as the situation lists them: to roast meat, raw meat and wood go into a campfire and it's lit, and the cooked meat comes out later; to stock a chest, things go in. A sailor sent to fetch a kill walks to the dead beast or fish, butchers it and brings back what it gives; that's how a kill gets to the captain. A sailor sent gathering walks to the nearest place where it grows, works there a little while and walks back with it, to the captain if they were following; until then they're busy, and out of earshot when far off. "Come closer" and "keep your distance" are about how far behind the captain they walk. "Man the front sail" or "take the wheel" sends a sailor to that station; pick it from the stations the situation lists by its name and where it is.)";
+Work: sailors do chores when told. A fire, when the captain wants one, is built, fed and lit in one go. Anything that goes into or comes out of a chest, a campfire, a forge or other container goes through use_container, with what the captain carries and what the container holds as the situation lists them: to roast meat, raw meat and wood go into a campfire and it's lit, and the cooked meat comes out later; to stock a chest, things go in. A sailor sent to fetch a kill walks to the dead beast or fish, butchers it and brings back what it gives; that's how a kill gets to the captain. A sailor sent gathering walks to the nearest place where it grows, works there a little while and walks back with it, to the captain if they were following; until then they're busy, and out of earshot when far off. When the captain needs several things, a good amount, or whatever it takes to make something, that's get_supplies: the sailors plan it themselves and go as often as it takes. "Come closer" and "keep your distance" are about how far behind the captain they walk. "Man the front sail" or "take the wheel" sends a sailor to that station; pick it from the stations the situation lists by its name and where it is.)";
 
 const std::vector<std::string> kCrewOrders = {"follow",        "stay",      "peaceful",    "defend",       "attack_on_sight",
                                               "attack_target", "make_fire", "come_closer", "keep_distance", "leave_station",
@@ -99,6 +99,24 @@ const Json& Tools() {
                     "what": {"type": "string", "description": "What to gather, in plain words: wood, thatch, fiber, stone, flint, berries, or anything."}
                 },
                 "required": ["sailor", "what"],
+                "additionalProperties": false
+            }
+        })");
+        Json supplies = Json::parse(R"({
+            "name": "get_supplies",
+            "description": "Sends one or more sailors to get a whole list of things, trip after trip, until all of it is in the captain's bag: for everything it takes to make something (\"get me what I need for a grappling hook\"), for several things at once, or for a certain amount (\"I need more wood and more metal\", \"200 stone\"). They work out what's missing themselves, counting what the captain and the containers nearby already have, make the parts that are made by hand, and share the work when there are several. What grows or lies around is gathered, and dead beasts nearby are cut up; what's not to be had around here, the result says. It takes a while, and when it's done that's told later. For a single quick trip of one thing, gather is enough.",
+            "strict": true,
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "sailors": {"type": "array", "items": {"type": "integer"}, "description": "Numbers of the sailors from the situation who do it together: the ones the captain means; all who are free when the captain tells everyone."},
+                    "for_item": {"type": "string", "description": "What the captain wants to make, in plain words; empty when it's not for making something. Don't list its ingredients in things: they're known."},
+                    "amount": {"type": "integer", "description": "How many of for_item; 1 if the captain doesn't say."},
+                    "make_it": {"type": "boolean", "description": "True when the captain wants it made as well, not only the materials."},
+                    "for_self": {"type": "boolean", "description": "With make_it: the sailor keeps it. Otherwise false."},
+                    "things": {"type": "array", "description": "Other things to get, in plain words; empty when there's only for_item.", "items": {"type": "object", "properties": {"item": {"type": "string", "description": "wood, metal, fiber, hide..."}, "amount": {"type": "integer", "description": "How many more; 0 if the captain doesn't say."}}, "required": ["item", "amount"], "additionalProperties": false}}
+                },
+                "required": ["sailors", "for_item", "amount", "make_it", "for_self", "things"],
                 "additionalProperties": false
             }
         })");
@@ -212,6 +230,7 @@ const Json& Tools() {
         all.push_back(std::move(crew));
         all.push_back(std::move(sails));
         all.push_back(std::move(gather));
+        all.push_back(std::move(supplies));
         all.push_back(std::move(fetch));
         all.push_back(std::move(box));
         all.push_back(std::move(station));
@@ -230,7 +249,9 @@ constexpr size_t kMaxMessages = 60;  // then the conversation starts over, with 
 constexpr size_t kRecapLines = 16;
 constexpr size_t kShownLines = 6;
 constexpr size_t kMaxSpoken = 700;            // characters of one line that are read aloud
-constexpr size_t kMinSamples = kMicRate / 4;  // shorter is a slip of the finger
+constexpr int kTailMs = 300;  // recorded after the key is let go, mostly a little early
+constexpr size_t kMinSamples = kMicRate / 4 + kMicRate * kTailMs / 1000;  // shorter is a slip of the finger
+constexpr int kSilence = 100;  // of 32767: a microphone that's muted or isn't the one spoken into
 
 struct Job {
     std::vector<int16_t> samples;  // or
@@ -262,6 +283,7 @@ bool g_started = false;
 
 Recorder g_recorder;  // started and stopped only with g_recorderMutex held
 std::mutex g_recorderMutex;
+std::atomic<int> g_presses{0};  // of the talk key
 std::atomic<int> g_hush{0};  // counts up when whoever speaks has to stop: the player has the word
 
 // Only for the talk thread.
@@ -414,6 +436,21 @@ Outcome Run(const Json& call, const Scene& scene) {
         moves("take", order.take);
         order.fire = input.value("fire", "leave");
         if (order.fire == "leave") order.fire.clear();
+    } else if (name == "get_supplies") {
+        order.what = name;
+        if (input.contains("sailors") && input["sailors"].is_array())
+            for (const Json& id : input["sailors"])
+                if (id.is_number_integer() && Find(scene, id.get<int>())) order.who.push_back(id.get<int>());
+        if (order.who.empty()) return {false, "None of those sailors is within earshot."};
+        order.gather = input.value("for_item", "");
+        order.amount = std::clamp(input.value("amount", 1), 1, 50);
+        order.thenMake = input.value("make_it", false);
+        order.forSelf = input.value("for_self", false);
+        if (input.contains("things") && input["things"].is_array())
+            for (const Json& m : input["things"])
+                if (m.is_object() && !m.value("item", "").empty() && order.put.size() < 12)
+                    order.put.push_back({m.value("item", ""), std::clamp(m.value("amount", 0), 0, 2000)});
+        if (order.gather.empty() && order.put.empty()) return {false, "Get what?"};
     } else if (name == "fetch_ship") {
         order.what = name;
         if (const int id = input.value("sailor", 0); Find(scene, id)) order.who.push_back(id);
@@ -608,6 +645,26 @@ void Speak(const std::vector<Spoken>& lines, const Scene& scene, int hush) {
     }
 }
 
+// Names of the crew first, then of what's around and in the bag.
+std::vector<std::string> LikelyWords(const Scene& scene) {
+    std::vector<std::string> out;
+    for (const Sailor& s : scene.crew) out.push_back(s.name);
+    // "4: Campfire, 3 m away, ..." and "40 Wood, 12 Raw Meat": the words after the number.
+    auto names = [&](const std::string& text, char end) {
+        for (size_t at = 0; at < text.size();) {
+            const size_t stop = std::min(text.find(end, at), text.size());
+            std::string part = text.substr(at, std::min(stop, text.find(',', at)) - at);
+            part.erase(0, std::min(part.find_first_not_of("0123456789:. "), part.size()));
+            if (!part.empty()) out.push_back(std::move(part));
+            at = stop + 1;
+        }
+    };
+    names(scene.stations, '\n');
+    names(scene.containers, '\n');
+    names(scene.bag, ',');
+    return out;
+}
+
 void Handle(Job job) {
     const int hush = g_hush;
     const double begun = Now();
@@ -617,7 +674,8 @@ void Handle(Job job) {
         Usage usage;
         usage.listened = double(job.samples.size()) / kMicRate;
         AddUsage(usage);
-        if (!SpeechToText(g_at, job.samples, job.text, error)) return Problem(error);
+        if (Louder(job.samples) < kSilence) return Problem("The microphone is silent. Is it muted, or not Windows' default one?");
+        if (!SpeechToText(g_at, job.samples, LikelyWords(CurrentScene()), job.text, error)) return Problem(error);
     }
     const double understood = Now();
     const std::string said = Plain(Trim(std::move(job.text)));
@@ -735,13 +793,16 @@ std::string Missing() {
 
 void StartListening() {
     ++g_hush;  // whoever is speaking lets the captain speak
+    ++g_presses;
     std::lock_guard lock(g_recorderMutex);
     if (!g_recorder.Running()) g_recorder.Start();
 }
 
 void StopListening(bool send) {
     // Closing the microphone takes a moment, which the window's thread doesn't have.
-    std::thread([send] {
+    std::thread([send, press = g_presses.load()] {
+        if (send) Sleep(kTailMs);
+        if (send && press != g_presses) return;  // pressed again already: it's one recording
         std::vector<int16_t> samples;
         bool failed = false;
         {

@@ -48,7 +48,10 @@ inline constexpr Language kLanguages[] = {
 };
 const Language& SpokenLanguage();
 
-bool SpeechToText(const Endpoints& at, const std::vector<int16_t>& samples, std::string& text, std::string& error);
+// `names`: words it's likely to hear (who's around, what they carry), so it doesn't write something
+// that only sounds like them. Those first in the list matter most: at most 100 are sent.
+bool SpeechToText(const Endpoints& at, const std::vector<int16_t>& samples, const std::vector<std::string>& names, std::string& text,
+                  std::string& error);
 bool ListVoices(const Endpoints& at, std::vector<Voice>& voices, std::string& error);
 // `onAudio` gets 16 bit mono samples at kVoiceRate as they arrive.
 bool TextToSpeech(const Endpoints& at, const std::string& voice, const std::string& text,

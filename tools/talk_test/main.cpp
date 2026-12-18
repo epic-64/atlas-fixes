@@ -3,6 +3,7 @@
 //
 //   talk_test.exe "Mary, follow me" ["..." more lines]   typed
 //   talk_test.exe mic <seconds>                          records, then sends what was said
+//   talk_test.exe hear "Mary, fetch fiber" ["..."]       a voice says it; what's understood, without and with word hints
 //   talk_test.exe quiet <seconds>                        says nothing: the crew may speak up (with AF_TALK_SOON=1, soon)
 //   talk_test.exe --at http://127.0.0.1:8123 ...         against a stand-in (mock_services.py) instead
 //   talk_test.exe --voices-at http://127.0.0.1:8123 ...  real answers, only the voices from the stand-in
@@ -16,7 +17,10 @@
 #include <string>
 #include <vector>
 
+#include "core/config.h"
 #include "core/secrets.h"
+#include "talk/audio.h"
+#include "talk/services.h"
 #include "talk/talk.h"
 
 using namespace af;
@@ -38,6 +42,33 @@ talk::Scene MakeScene() {
     return s;
 }
 
+int Hear(const std::vector<std::string>& lines) {
+    const talk::Endpoints at;
+    std::vector<talk::Voice> voices;
+    std::string error;
+    if (!talk::ListVoices(at, voices, error) || voices.empty()) return printf("PROBLEM %s\n", error.c_str()), 1;
+    std::vector<std::string> names;
+    for (const talk::Sailor& s : MakeScene().crew) names.push_back(s.name);
+    for (size_t i = 0; i < lines.size(); ++i) {
+        std::string pcm;
+        if (!talk::TextToSpeech(at, voices[i % voices.size()].id, lines[i], [&](std::string_view p) { pcm += p; }, error, [] { return false; }))
+            return printf("PROBLEM %s\n", error.c_str()), 1;
+        const auto* in = reinterpret_cast<const int16_t*>(pcm.data());
+        std::vector<int16_t> mic;  // 24 to 16 kHz, quiet, with some hiss: a poor microphone
+        for (size_t k = 0; k + 2 < pcm.size() / 2; k += 3)
+            for (const int v : {in[k] + 0, (in[k + 1] + in[k + 2]) / 2}) mic.push_back(int16_t(v / 20 + std::rand() % 41 - 20));
+        talk::Louder(mic);
+        printf("said:    %s\n", lines[i].c_str());
+        for (const bool hints : {false, true}) {
+            config::SetBool("talk:hints", hints);
+            std::string text;
+            if (!talk::SpeechToText(at, mic, names, text, error)) return printf("PROBLEM %s\n", error.c_str()), 1;
+            printf("%s %s\n", hints ? "hints:  " : "without:", text.c_str());
+        }
+    }
+    return 0;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -50,6 +81,8 @@ int main(int argc, char** argv) {
     if (const std::string missing = talk::Missing(); !missing.empty())
         return printf("%s Put it into %s\n", missing.c_str(), secrets::FileName().c_str()), 2;
 
+    if (args[0] == "hear") return Hear({args.begin() + 1, args.end()});
+
     talk::SetScene(MakeScene());
     talk::SetPlaces({{1, {-0.8f, 0.6f, 3}}, {2, {0.9f, 0.4f, 8}}});
     talk::Start(
@@ -58,7 +91,7 @@ int main(int argc, char** argv) {
             for (int id : order.who) who += " " + std::to_string(id);
             printf("  ORDER %s%s\n", order.what.c_str(), who.c_str());
             for (const auto& m : order.put) printf("    put %d %s\n", m.amount, m.item.c_str());
-            if (!order.gather.empty()) printf("    gather %s\n", order.gather.c_str());
+            if (!order.gather.empty()) printf("    gather %s, %d, make %d, for self %d\n", order.gather.c_str(), order.amount, order.thenMake, order.forSelf);
             if (order.container) printf("    at %d, fire '%s'\n", order.container, order.fire.c_str());
             if (order.what == "attack_target") return talk::Outcome{false, "There's nothing to attack in the captain's sight."};
             return talk::Outcome{true, "Done."};

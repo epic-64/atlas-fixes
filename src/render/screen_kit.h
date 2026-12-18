@@ -22,4 +22,10 @@ std::string Shorten(ImFont* font, std::string text, float maxW);
 std::vector<std::string> Wrap(ImFont* font, const std::string& text, float maxW);
 std::string Lower(std::string s);
 
+// An X at the right end of a search box, while there's something in it, that empties it. Two calls:
+// the first right before the box's InputText, the second once everything beside it is laid out,
+// with the box's rectangle. True when it was emptied; the cursor stays where it was.
+void BeforeClear(const char* text);
+bool ClearButton(const char* id, char* text, ImVec2 a, ImVec2 b, float S, float alpha = 1);
+
 }  // namespace af::screen_kit

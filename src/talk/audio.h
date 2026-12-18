@@ -35,6 +35,9 @@ private:
     std::vector<int16_t> samples_;
 };
 
+// Turns a quiet recording up. Returns how loud it was at its loudest (of 32767).
+int Louder(std::vector<int16_t>& samples);
+
 // Plays a voice while it's still arriving, from wherever its speaker is at that moment.
 class Playback {
 public:

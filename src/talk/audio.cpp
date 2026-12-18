@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 
 #include "core/log.h"
@@ -67,6 +68,11 @@ void Recorder::Run() {
         waveInAddBuffer(device, &headers[i], sizeof(WAVEHDR));
     }
     waveInStart(device);
+    const ULONGLONG started = GetTickCount64();
+    ULONGLONG first = 0;
+    UINT id = 0;
+    WAVEINCAPSW caps{};
+    if (waveInGetID(device, &id) != MMSYSERR_NOERROR || waveInGetDevCapsW(id, &caps, sizeof(caps)) != MMSYSERR_NOERROR) caps.szPname[0] = 0;
 
     size_t next = 0;  // the blocks come back in the order they went in
     auto take = [&](bool again) {
@@ -78,6 +84,7 @@ void Recorder::Run() {
             for (size_t i = 0; i < count; ++i) sum += double(s[i]) * s[i];
             if (count) level_ = std::min(1.0f, float(std::sqrt(sum / double(count)) / 6000));
             samples_.insert(samples_.end(), s, s + count);
+            if (count && !first) first = GetTickCount64();
             h.dwFlags &= ~DWORD(WHDR_DONE);
             h.dwBytesRecorded = 0;
             if (again) waveInAddBuffer(device, &h, sizeof(WAVEHDR));
@@ -94,6 +101,23 @@ void Recorder::Run() {
     for (WAVEHDR& h : headers) waveInUnprepareHeader(device, &h, sizeof(WAVEHDR));
     waveInClose(device);
     CloseHandle(ready);
+    // Bad hearing is mostly a bad recording: too quiet, the wrong microphone, or late to open.
+    int peak = 0;
+    for (const int16_t s : samples_) peak = std::max(peak, std::abs(int(s)));
+    char name[128]{};
+    WideCharToMultiByte(CP_UTF8, 0, caps.szPname, -1, name, sizeof(name) - 1, nullptr, nullptr);
+    log::Info("talk: {:.1f} s recorded from \"{}\", first sound after {} ms, loudest {:.0f}% of full", double(samples_.size()) / kMicRate, name,
+              first ? first - started : 0, peak / 327.68);
+}
+
+int Louder(std::vector<int16_t>& samples) {
+    int peak = 0;
+    for (const int16_t s : samples) peak = std::max(peak, std::abs(int(s)));
+    if (peak > 0 && peak < 16000) {
+        const float gain = std::min(12.0f, 23000.0f / float(peak));
+        for (int16_t& s : samples) s = int16_t(float(s) * gain);
+    }
+    return peak;
 }
 
 Playback::Playback(std::function<Place()> place) : place_(std::move(place)) {

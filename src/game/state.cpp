@@ -34,6 +34,7 @@ struct {
     int32_t inventory = -1, itemSlots = -1, currentWeapon = -1, weaponItem = -1;
     int32_t itemIcon = -1, itemQuantity = -1, itemMaxQuantity = -1, itemName = -1, itemCustomName = -1;
     // Buffs
+    int32_t singleton = -1, gameData = -1, gameDataOverride = -1, stateDefs = -1;
     int32_t buffs = -1, buffDesc = -1, buffDeactivateAfter = -1, buffStart = -1;
     int32_t descIcon = -1, descName = -1, descColor = -1;
     // Item log (AShooterHUD::ItemHUDNotifications, TArray<FHUDNotification>)
@@ -196,6 +197,37 @@ void ReadBuffs(void* pawn, Player& p) {
     }
 }
 
+// Ate or drank too much: the game says so once in passing, and then only the torpor (or the health)
+// shows it. A tile on the HUD with the game's icon, and a line on the character screen.
+void ReadTooFull(Player& p) {
+    const struct {
+        StatusState state;
+        int kind;  // survival::Effect::Kind, for its picture
+        const char *name, *what;
+    } kinds[] = {{StatusState::Overeat, 0, "Overeaten", "Eat more and you'll pass out"},
+                 {StatusState::Overdrink, 4, "Drank too much", "Drink more and it hurts you"}};
+    static bool was[2] = {};
+    for (int i = 0; i < 2; ++i) {
+        const auto& k = kinds[i];
+        const bool in = p.In(k.state);
+        if (in != was[i]) log::Info("state: {} {} (food {:.0f}/{:.0f}, water {:.0f}/{:.0f}, torpor {:.0f})", k.name, in ? "begins" : "ends", p.current[4], p.max[4], p.current[5], p.max[5], p.current[2]);
+        was[i] = in;
+        if (!in) continue;
+        p.effects.insert(p.effects.begin(), {k.kind, k.name, k.what});
+        Buff b;
+        void *singleton = nullptr, *data = nullptr, *icon = nullptr;
+        if (off.stateDefs >= 0 && SafeRead(ue::Engine(), off.singleton, singleton)) {
+            if (!SafeRead(singleton, off.gameDataOverride, data) || !data) SafeRead(singleton, off.gameData, data);
+            if (data) SafeRead(data, off.stateDefs + int32_t(k.state) * 0x58 + 8, icon);  // FPrimalCharacterStatusStateDefinition::StatusStateIcon
+        }
+        b.icon = icon;
+        b.name = k.name;
+        b.color = 0xFFF2A33Au;  // amber
+        b.condition = true;
+        p.buffs.insert(p.buffs.begin(), std::move(b));
+    }
+}
+
 void ReadItemLog(Player& p) {
     void* hud = nullptr;
     ue::TArray<uint8_t> notices{};
@@ -273,6 +305,7 @@ void ReadPlayer(Player& p) {
     ReadLevel(pawn, status, p);
     ReadHotbar(pawn, p);
     ReadBuffs(pawn, p);
+    ReadTooFull(p);
     ReadItemLog(p);
     ReadNotices(p);
     if (ue::IsA(pawn, "ShooterCharacter")) {
@@ -322,6 +355,10 @@ bool Init() {
     if (off.inventory < 0 || off.itemSlots < 0) log::Error("state: inventory offsets unresolved; no hotbar");
 
     off.buffs = pdb::Offset("APrimalCharacter", "Buffs");
+    off.singleton = pdb::Offset("UEngine", "GameSingleton");
+    off.gameData = pdb::Offset("UPrimalGlobals", "PrimalGameData");
+    off.gameDataOverride = pdb::Offset("UPrimalGlobals", "PrimalGameDataOverride");
+    off.stateDefs = pdb::Offset("UPrimalGameData", "StatusStateDefinitions");
     off.buffDesc = pdb::Offset("APrimalBuff", "BuffDescription");
     off.buffDeactivateAfter = pdb::Offset("APrimalBuff", "DeactivateAfterTime");
     off.buffStart = pdb::Offset("APrimalBuff", "BuffStartTime");

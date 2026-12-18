@@ -1,7 +1,9 @@
 #include "talk/services.h"
 
 #include <cctype>
+#include <cstring>
 #include <format>
+#include <set>
 
 #include "core/config.h"
 #include "core/http.h"
@@ -74,7 +76,40 @@ const Language& SpokenLanguage() {
     return kLanguages[i >= 0 && i < int(std::size(kLanguages)) ? i : 0];
 }
 
-bool SpeechToText(const Endpoints& at, const std::vector<int16_t>& samples, std::string& text, std::string& error) {
+namespace {
+
+// What captains say that everyday speech doesn't have.
+constexpr const char* kSeaWords[] = {
+    "Captain", "crew", "ashore", "aboard", "anchor", "furl the sails", "open the sails", "Handling Sail", "Speed Sail", "Weight Sail",
+    "schooner", "brigantine", "galleon", "sloop", "ramshackle sloop", "shipyard", "cannon", "ballista", "grappling hook", "campfire",
+    "forge", "smithy", "loom", "tannery", "thatch", "fiber", "flint", "hide", "keratin", "metal ingot", "stone pick", "hatchet",
+    "bandage", "treasure map", "spyglass", "follow me", "stay here", "everyone to me", "come to me", "man the sails", "attack that",
+};
+
+// 100 at most: with more, every request is billed as 20 seconds.
+std::vector<std::string> KeyTerms(const std::vector<std::string>& names) {
+    std::vector<std::string> out;
+    std::set<std::string> had;
+    auto add = [&](const std::string& raw) {
+        std::string t;
+        for (const char c : raw) t += std::strchr("<>{}[]\\\r\n\t", c) && c ? ' ' : c;
+        int words = 0;
+        for (size_t i = 0; i < t.size(); ++i) words += t[i] != ' ' && (i == 0 || t[i - 1] == ' ');
+        std::string key = t;
+        for (char& c : key) c = char(std::tolower(static_cast<unsigned char>(c)));
+        if (words < 1 || words > 5 || t.size() >= 50 || out.size() >= 100 || !had.insert(key).second) return;
+        out.push_back(std::move(t));
+    };
+    const size_t own = 100 - std::size(kSeaWords);
+    for (size_t i = 0; i < names.size() && out.size() < own; ++i) add(names[i]);
+    for (const char* w : kSeaWords) add(w);
+    return out;
+}
+
+}  // namespace
+
+bool SpeechToText(const Endpoints& at, const std::vector<int16_t>& samples, const std::vector<std::string>& names, std::string& text,
+                  std::string& error) {
     const std::string mark = "----atlas-fixes-7c1f2a90b3";
     http::Request q;
     q.url = at.voices + "/v1/speech-to-text";
@@ -87,6 +122,8 @@ bool SpeechToText(const Endpoints& at, const std::vector<int16_t>& samples, std:
     field("tag_audio_events", "false");
     field("no_verbatim", "true");
     if (const Language& spoken = SpokenLanguage(); *spoken.code) field("language_code", spoken.code);
+    if (config::GetBool("talk:hints", true))
+        for (const std::string& term : KeyTerms(names)) field("keyterms", term.c_str());
     q.body += std::format("--{}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"speech.pcm\"\r\n"
                           "Content-Type: application/octet-stream\r\n\r\n",
                           mark);
