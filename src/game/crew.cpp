@@ -85,7 +85,7 @@ struct {
     int32_t root = -1, componentToWorld = -1, controlRotation = -1, role = -1, team = -1;
     int32_t name = -1, tamedName = -1, following = -1, aggression = -1, seat = -1, seatName = -1;
     int32_t controller = -1, forcedTarget = -1, forcedTeam = -1, forcedTeamTime = -1, throttle = -1, index = -1;
-    int32_t worldTime = -1, playerState = -1, skillPoints = -1, status = -1, current = -1, max = -1;
+    int32_t worldTime = -1, playerState = -1, skillPoints = -1, learned = -1, madeAt = -1, itemType = -1, status = -1, current = -1, max = -1;
     int32_t inventory = -1, ownerId = -1, ownerName = -1, linkedId = -1, requirements = -1;
     int32_t equippedItems = -1, weaponTemplate = -1, currentWeapon = -1, weaponItem = -1;
     int32_t boxInventory = -1, fuelTypes = -1, items = -1, quantity = -1, maxQuantity = -1, itemName = -1, itemId = -1, boxName = -1;
@@ -1809,15 +1809,56 @@ struct Learned {
     void* engram;
     std::string name;
 };
+
+// The item classes the captain has learned to make: AShooterPlayerState's TSet of them, a sparse
+// array of 16-byte elements (the class first) with a bit for each that's in use.
+std::vector<void*> LearnedClasses() {
+    std::vector<void*> out;
+    void* state = Value<void*>(ue::LocalPlayerController(), off.playerState);
+    if (!state || off.learned < 0) return out;
+    ue::TArray<uint8_t> elements{};
+    uint32_t inlineBits[4]{};
+    const uint32_t* bits = nullptr;
+    int32_t count = 0;
+    if (!SafeRead(state, off.learned, elements) || !elements.data || !SafeRead(state, off.learned + 0x10, inlineBits) ||
+        !SafeRead(state, off.learned + 0x20, bits) || !SafeRead(state, off.learned + 0x28, count))
+        return out;
+    for (int i = 0; i < std::clamp(std::min(elements.num, count), 0, 4000); ++i) {
+        uint32_t word = 0;
+        if (bits) SafeRead(bits, i / 32 * 4, word);
+        else if (i < 128) word = inlineBits[i / 32];
+        void* cls = nullptr;
+        if ((word >> (i % 32) & 1) && SafeRead(elements.data, i * 16, cls) && cls) out.push_back(cls);
+    }
+    return out;
+}
+
+// The bag only holds the recipes made by hand; those made at a station are in the station. All
+// that's learned is with the player; `engram` is the class's default item then.
 std::vector<Learned> LearnedRecipes(void* bag) {
     std::vector<Learned> out;
+    std::set<void*> seen;
     ue::TArray<void*> items{};
-    if (!bag || !SafeRead(bag, off.items, items) || !items.data) return out;
-    for (int i = 0; i < std::clamp(items.num, 0, 4000); ++i) {
-        void* item = nullptr;
-        if (!SafeRead(items.data, i * int32_t(sizeof(void*)), item) || !item || !Flag(item, "bIsEngram")) continue;
-        std::string name = ue::ReadFString(item, off.itemName, 64);
+    if (bag && SafeRead(bag, off.items, items) && items.data)
+        for (int i = 0; i < std::clamp(items.num, 0, 4000); ++i) {
+            void* item = nullptr;
+            if (!SafeRead(items.data, i * int32_t(sizeof(void*)), item) || !item || !Flag(item, "bIsEngram")) continue;
+            std::string name = ue::ReadFString(item, off.itemName, 64);
+            if (!name.empty() && seen.insert(ue::ClassOf(item)).second) out.push_back({item, std::move(name)});
+        }
+    const size_t inBag = out.size();
+    for (void* cls : LearnedClasses()) {
+        if (!seen.insert(cls).second) continue;
+        void* item = ue::DefaultObject(cls);
+        std::string name = item ? ue::ReadFString(item, off.itemName, 64) : std::string();
         if (!name.empty()) out.push_back({item, std::move(name)});
+    }
+    static size_t told = 0;
+    if (out.size() != told) {
+        told = out.size();
+        std::string others;
+        for (size_t i = inBag; i < out.size() && others.size() < 1500; ++i) others += (others.empty() ? "" : ", ") + out[i].name;
+        log::Info("crew: {} recipes learned, {} of them in the bag; the others: {}", out.size(), inBag, others);
     }
     return out;
 }
@@ -1858,28 +1899,77 @@ float CraftSeconds(void* engram) {
     }
 }
 
-bool ByHand(void* engram, void* bag) {
+// "hide armour": no recipe, but a set of them. What's worn and has the other words in its name.
+std::vector<const Learned*> MeantRecipes(const std::vector<Learned>& known, const std::string& wanted) {
+    if (const Learned* one = MeantRecipe(known, wanted)) return {one};
+    static const std::set<std::string> kSet = {"armor", "armour", "set", "outfit", "clothes", "clothe", "clothing", "gear", "suit", "full", "complete", "whole", "a", "of", "the"};
+    std::vector<std::string> want = RecipeWords(wanted);
+    std::vector<const Learned*> out;
+    if (!std::erase_if(want, [](const std::string& w) { return kSet.contains(w); }) || want.empty()) return out;
+    for (const Learned& l : known) {
+        const std::vector<std::string> has = RecipeWords(l.name);
+        const bool all = std::all_of(want.begin(), want.end(), [&](const std::string& w) {
+            return std::any_of(has.begin(), has.end(), [&](const std::string& h) { return h.starts_with(w); });
+        });
+        if (all && out.size() < 6 && Value<uint8_t>(l.engram, off.itemType) == 1) out.push_back(&l);  // EPrimalItemType::Equipment
+    }
+    return out;
+}
+
+// Learned recipes that sound like it, for when none is meant.
+std::string AlikeRecipes(const std::vector<Learned>& known, const std::string& wanted) {
+    std::string close;
+    for (const std::string& w : RecipeWords(wanted))
+        for (const Learned& k : known)
+            if (Lower(k.name).find(w.substr(0, 5)) != std::string::npos && close.size() < 300 && close.find(k.name) == std::string::npos)
+                close += (close.empty() ? "" : ", ") + k.name;
+    log::Info("crew: no learned recipe of {} is meant by \"{}\"; alike: {}", known.size(), wanted, close);
+    return close.empty() ? "" : " Learned, and alike: " + close + ".";
+}
+
+bool MadeIn(void* engram, void* inventory) {
     __try {
-        return !fnCraftInInventory || fnCraftInInventory(engram, bag);
+        return !fnCraftInInventory || fnCraftInInventory(engram, inventory);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return true;
+        return false;
     }
 }
 
-talk::Outcome Craft(void* pawn, void* sailor, const talk::Order& order) {
+// By hand, or at a station of the captain's near them.
+bool CanMake(void* pawn, void* sailor, void* engram) {
+    if (MadeIn(engram, Value<void*>(pawn, off.inventory))) return true;
+    Vec3 me, them, at;
+    if (!Where(pawn, me) || !Where(sailor, them)) return false;
+    const int32_t team = Value<int32_t>(pawn, off.team);
+    for (const Box& b : g_boxes) {
+        if (!ue::IsLive(b.actor) || Value<int32_t>(b.actor, off.team) != team || !Where(b.actor, at)) continue;
+        if (std::min(Flat(at, me), Flat(at, them)) > 3000) continue;
+        if (void* inside = Value<void*>(b.actor, off.boxInventory); inside && MadeIn(engram, inside)) return true;
+    }
+    return false;
+}
+
+// What it's made at: the kinds of inventory its recipe asks for ("PrimalInventoryBP_Loom_C").
+std::string Workshop(void* engram) {
+    ue::TArray<void*> kinds{};
+    std::string out;
+    if (off.madeAt < 0 || !SafeRead(engram, off.madeAt, kinds) || !kinds.data) return "a workshop";
+    for (int i = 0; i < std::clamp(kinds.num, 0, 4); ++i) {
+        void* cls = nullptr;
+        if (!SafeRead(kinds.data, i * int32_t(sizeof(void*)), cls) || !cls) continue;
+        std::string name = ue::ObjectName(cls);
+        if (name.ends_with("_C")) name.resize(name.size() - 2);
+        if (const size_t p = name.find("BP_"); p != std::string::npos) name.erase(0, p + 3);
+        std::replace(name.begin(), name.end(), '_', ' ');
+        out += (out.empty() ? "" : " or ") + name;
+    }
+    return out.empty() ? "a workshop" : "a workshop (" + out + ")";
+}
+
+talk::Outcome CraftOne(void* pawn, void* sailor, const Learned* l, const talk::Order& order) {
     void* bag = Value<void*>(pawn, off.inventory);
     if (!bag || !Value<void*>(sailor, off.inventory)) return {false, "They have nowhere to put what they'd make."};
-    const std::vector<Learned> known = LearnedRecipes(bag);
-    const Learned* l = MeantRecipe(known, order.gather);
-    if (!l) {
-        std::string close;
-        for (const std::string& w : RecipeWords(order.gather))
-            for (const Learned& k : known)
-                if (Lower(k.name).find(w) != std::string::npos && close.size() < 160 && close.find(k.name) == std::string::npos)
-                    close += (close.empty() ? "" : ", ") + k.name;
-        return {false, "The captain hasn't learned to make " + order.gather + "." + (close.empty() ? "" : " Learned, and alike: " + close + ".")};
-    }
-    if (!ByHand(l->engram, bag)) return {false, l->name + " can't be made by hand; it takes a workshop (smithy, loom, forge...), and sailors don't work at those yet."};
+    if (!CanMake(pawn, sailor, l->engram)) return {false, l->name + " can't be made by hand; it takes " + Workshop(l->engram) + " of the captain's, and there's none nearby."};
     void* cls = ue::ClassOf(l->engram);
     void* recipe = cls ? ue::DefaultObject(cls) : nullptr;
     const std::vector<Need> needs = recipe ? NeedsOf(recipe) : std::vector<Need>{};
@@ -1895,6 +1985,19 @@ talk::Outcome Craft(void* pawn, void* sailor, const talk::Order& order) {
                                    order.forSelf ? ", to keep" : ", for the captain's bag");
     if (n < order.amount) text += std::format(" There's only enough for {}, not {}; it takes {} each.", n, order.amount, Needs(recipe));
     return {true, text};
+}
+
+talk::Outcome Craft(void* pawn, void* sailor, const talk::Order& order) {
+    const std::vector<Learned> known = LearnedRecipes(Value<void*>(pawn, off.inventory));
+    const std::vector<const Learned*> meant = MeantRecipes(known, order.gather);
+    if (meant.empty()) return {false, "None of the captain's recipes is called " + order.gather + "." + AlikeRecipes(known, order.gather)};
+    talk::Outcome all{false, ""};
+    for (const Learned* l : meant) {
+        const talk::Outcome one = CraftOne(pawn, sailor, l, order);
+        all.ok |= one.ok;
+        all.text += (all.text.empty() ? "" : " ") + one.text;
+    }
+    return all;
 }
 
 void Works() {
@@ -2223,6 +2326,7 @@ struct Goal {
 struct Step {
     std::string item;
     int amount;
+    bool forSelf = false;
 };
 struct Plan {
     int id = 0;
@@ -2231,8 +2335,6 @@ struct Plan {
     std::vector<Step> steps;           // to make, in order, once the goals are met
     size_t step = 0;
     std::string forWhat, note;         // "a Grappling Hook"; what's left for the captain to do
-    bool makes = false;                // the last step is the thing itself
-    bool forSelf = false;
     int trips = 0;
     double next = 0, waitingSince = 0;
 };
@@ -2389,11 +2491,10 @@ void Want(void* pawn, Plan& p, const std::vector<Learned>& known, std::map<void*
     Goal g;
     g.name = NeedName(n.type), g.type = n.type, g.exact = n.exact, g.want = missing, g.base = HaveOf(pawn, p, n.type, n.exact);
     Vec3 at;
-    void* bag = Value<void*>(pawn, off.inventory);
     if (depth < 3 && Where(p.who.front(), at) && !Grows(at, g))
         for (const Learned& l : known) {
             void* cls = ue::ClassOf(l.engram);
-            if (!cls || !IsFor(cls, g) || !ByHand(l.engram, bag)) continue;
+            if (!cls || !IsFor(cls, g) || !CanMake(pawn, p.who.front(), l.engram)) continue;
             const std::vector<Need> needs = NeedsOf(ue::DefaultObject(cls));
             if (needs.empty()) continue;
             for (const Need& part : needs) Want(pawn, p, known, used, part, part.amount * missing, depth + 1);
@@ -2437,20 +2538,22 @@ talk::Outcome GetSupplies(void* pawn, const talk::Order& order) {
     std::map<void*, int> used;
 
     if (!order.gather.empty()) {
-        const Learned* l = MeantRecipe(known, order.gather);
-        if (!l) return {false, "The captain hasn't learned to make " + order.gather + ", so nobody knows what it takes."};
-        void* cls = ue::ClassOf(l->engram);
-        const std::vector<Need> needs = cls ? NeedsOf(ue::DefaultObject(cls)) : std::vector<Need>{};
-        if (needs.empty()) return {false, l->name + ": its recipe can't be read."};
+        const std::vector<const Learned*> meant = MeantRecipes(known, order.gather);
+        if (meant.empty())
+            return {false, "None of the captain's recipes is called " + order.gather + ", so nobody knows what it takes." + AlikeRecipes(known, order.gather)};
         const int n = std::max(1, order.amount);
-        p.forWhat = std::format("{} {}", n, Plural(l->name, n));
-        for (const Need& need : needs) Want(pawn, p, known, used, need, need.amount * n, 0);
-        if (order.thenMake && !ByHand(l->engram, bag)) {
-            p.note += std::string(p.note.empty() ? "" : ", and ") + "the " + l->name + " itself is made in a workshop, by the captain";
-        } else if (order.thenMake && p.note.empty()) {
-            p.steps.push_back({l->name, n});
-            p.makes = true, p.forSelf = order.forSelf;
+        std::vector<Step> last;
+        for (const Learned* l : meant) {
+            void* cls = ue::ClassOf(l->engram);
+            const std::vector<Need> needs = cls ? NeedsOf(ue::DefaultObject(cls)) : std::vector<Need>{};
+            if (needs.empty()) return {false, l->name + ": its recipe can't be read."};
+            p.forWhat += std::format("{}{} {}", p.forWhat.empty() ? "" : ", ", n, Plural(l->name, n));
+            for (const Need& need : needs) Want(pawn, p, known, used, need, need.amount * n, 0);
+            if (!order.thenMake) continue;
+            if (CanMake(pawn, p.who.front(), l->engram)) last.push_back({l->name, n, order.forSelf});
+            else p.note += std::format("{}the {} itself is made at {}, and there's none nearby", p.note.empty() ? "" : ", and ", l->name, Workshop(l->engram));
         }
+        if (p.note.empty()) p.steps.insert(p.steps.end(), last.begin(), last.end());
     }
     Vec3 at;
     Where(p.who.front(), at);
@@ -2459,7 +2562,7 @@ talk::Outcome GetSupplies(void* pawn, const talk::Order& order) {
         g.name = m.item, g.words = Words(m.item), g.want = m.amount > 0 ? m.amount : kAFullHaul;
         if (g.words.empty()) continue;
         if (!Grows(at, g) && !BodyFor(pawn, g))  // something that's made?
-            if (const Learned* l = MeantRecipe(known, m.item); l && ByHand(l->engram, bag)) {
+            if (const Learned* l = MeantRecipe(known, m.item); l && CanMake(pawn, p.who.front(), l->engram)) {
                 const int n = std::max(1, m.amount);
                 for (const Need& need : NeedsOf(ue::DefaultObject(ue::ClassOf(l->engram)))) Want(pawn, p, known, used, need, need.amount * n, 1);
                 p.steps.push_back({l->name, n});
@@ -2545,7 +2648,7 @@ void Plans() {
             const Step s = p.steps[p.step++];
             const bool last = p.step == p.steps.size();
             talk::Order make;
-            make.gather = s.item, make.amount = s.amount, make.forSelf = last && p.makes && p.forSelf;
+            make.gather = s.item, make.amount = s.amount, make.forSelf = s.forSelf;
             const talk::Outcome outcome = Craft(pawn, maker, make);
             if (!outcome.ok) end = std::format("but {} can't be made: {}", s.item, outcome.text);
             else g_works.back().quiet = !last;
@@ -3315,6 +3418,9 @@ bool Init() {
         {"UWorld", "TimeSeconds", &off.worldTime},
         {"AController", "PlayerState", &off.playerState},
         {"AShooterPlayerState", "FreeEngramPoints", &off.skillPoints},
+        {"AShooterPlayerState", "ServerEngramItemBlueprintsSet", &off.learned},
+        {"UPrimalItem", "CraftingRequiresInventoryComponent", &off.madeAt},
+        {"UPrimalItem", "MyItemType", &off.itemType},
         {"APrimalCharacter", "MyCharacterStatusComponent", &off.status},
         {"UPrimalCharacterStatusComponent", "CurrentStatusValues", &off.current},
         {"UPrimalCharacterStatusComponent", "MaxStatusValues", &off.max},

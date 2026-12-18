@@ -167,7 +167,7 @@ const Json& Tools() {
         })");
         Json craft = Json::parse(R"({
             "name": "craft",
-            "description": "One sailor makes something by hand, as the captain could from the inventory (a spear, a pick, bandages...), only what the captain has learned. They take what it needs from their own bag, then the captain's, then the captain's containers nearby, and work on it while doing whatever else they do; each piece takes its usual crafting time. What they make goes into the captain's bag, unless it's for themselves: then they put it on or take it in hand as soon as it's done, with no equip order needed. Several craft orders for one sailor are made one after the other, in order. Until done they're busy with it. The result says when it can't be made, and why.",
+            "description": "One sailor makes something the captain has learned: by hand (a spear, a pick, bandages...), or what takes a workshop (a smithy, a loom...) when one of the captain's is nearby. Only trying it tells whether it's learned; a whole set works too (hide armour). They take what it needs from their own bag, then the captain's, then the captain's containers nearby, and work on it while doing whatever else they do; each piece takes its usual crafting time. What they make goes into the captain's bag, unless it's for themselves: then they put it on or take it in hand as soon as it's done, with no equip order needed. Several craft orders for one sailor are made one after the other, in order. Until done they're busy with it. The result says when it can't be made, and why.",
             "strict": true,
             "input_schema": {
                 "type": "object",
