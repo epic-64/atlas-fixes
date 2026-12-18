@@ -339,6 +339,10 @@ void Draw(const state::Snapshot& s) {
             }
             ImGui::TextDisabled("Sloop, schooner, brigantine and galleon for a fraction of the usual materials\n(not the ramshackle sloop).");
             ImGui::Spacing();
+            bool repairAnywhere = config::GetBool("gameplay:repairAnywhere", true);
+            if (ImGui::Checkbox("Repair anywhere", &repairAnywhere)) config::SetBool("gameplay:repairAnywhere", repairAnywhere);
+            ImGui::TextDisabled("Tools, weapons and armour you carry, without a crafting station.");
+            ImGui::Spacing();
             bool gentle = config::GetBool("gameplay:gentleSurvival", true);
             if (ImGui::Checkbox("Hunger, thirst, vitamins, heat and cold don't hurt", &gentle)) config::SetBool("gameplay:gentleSurvival", gentle);
             ImGui::TextDisabled("Hunger lowers your stamina's top, vitamins out of balance your health's top.\n"

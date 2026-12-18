@@ -111,6 +111,7 @@ add_library(atlas_fixes SHARED
     src/game/save_guard.cpp
     src/core/crash_log.cpp
     src/game/weapon_harvest.cpp
+    src/game/field_repair.cpp
     src/render/fonts.cpp
     src/render/game_textures.cpp
     src/render/hud.cpp

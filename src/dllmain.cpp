@@ -35,6 +35,7 @@
 #include "game/helm.h"
 #include "game/preload.h"
 #include "game/skills.h"
+#include "game/field_repair.h"
 #include "game/weapon_harvest.h"
 #include "game/wild_levels.h"
 #include "game/ue.h"
@@ -137,6 +138,7 @@ DWORD WINAPI InitThread(LPVOID) {
     if (!creature_tag::Init()) log::Error("the tag over crew and tames unavailable");
     if (!wild_levels::Init()) log::Error("fixed wild levels unavailable");
     if (!weapon_harvest::Init()) log::Error("harvesting with a weapon unavailable");
+    if (!field_repair::Init()) log::Error("repairing anywhere unavailable");
     if (!free_camera::Init()) log::Error("free camera unavailable");
     if (!rigging::Init()) log::Error("climbing the rigging unavailable");
     if (!ladders::Init()) log::Error("the ladder fix unavailable");
