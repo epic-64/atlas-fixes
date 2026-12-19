@@ -67,4 +67,8 @@ void Request(const Action& action);
 // Game thread, every tick: runs the queued actions.
 void Update();
 
+// Game thread. A bonus of one of the game's stat groups (an FName) in words: "Fortitude +30",
+// "Speed +10%". Empty for a group the game has no name for, and for no bonus.
+std::string GroupBonus(uint64_t group, float value);
+
 }  // namespace af::inventory

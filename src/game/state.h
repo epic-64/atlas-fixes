@@ -59,6 +59,8 @@ struct Buff {
     float duration = 0;          // total seconds, if known (for the sweep)
     int stacks = 1;
     bool condition = false;      // not one of the game's buffs but a state it's in, also in Player::effects
+    std::string about;           // the game's description, or empty
+    std::string numbers;         // what it changes: "Speed +10%  \xC2\xB7  ..."; or empty
 };
 
 // An entry of the game's item log ("ADDED: 1x Stone"), newest last.

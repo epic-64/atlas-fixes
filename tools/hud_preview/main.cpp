@@ -102,6 +102,11 @@ af::state::Snapshot MakeScenario(const std::string& name) {
         buff.remaining = b.rem;
         buff.duration = b.dur;
         buff.stacks = b.stacks;
+        if (buff.name == "Well fed")
+            buff.name = "Vitamin Equilibrium Boost", buff.remaining = -1,
+            buff.about = "Your vitamins are balanced! You feel great, with gains in movement speed, damage, fortitude, HP regen, and XP.",
+            buff.numbers = "Melee +10%  \xC2\xB7  Fortitude +30  \xC2\xB7  Speed +10%  \xC2\xB7  Stamina recovery +20%  \xC2\xB7  Damage taken -20%  \xC2\xB7  XP +20%";
+        if (buff.name == "Bleeding") buff.about = "You're losing blood";
         p.buffs.push_back(buff);
     }
     if (name.ends_with("-effects")) {  // conditions locking part of health and stamina (survival)
@@ -273,6 +278,7 @@ af::state::Snapshot MakeScenario(const std::string& name) {
         for (auto [n, slot, q] : {std::tuple{"Cloth Shirt", E::Shirt, 0u}, std::tuple{"Hide Pants", E::Pants, 0xFFB57CF0u},
                                   std::tuple{"Wooden Shield", E::Shield, 0u}}) {
             af::state::InventoryItem it;
+            it.worn = {{"Armour", "+14", "", 1}, {"Cold protection", "+7.5", "", 1}, {"Heat protection", "-6", "", -1}, {"Fortitude", "+8", "", 0}};
             it.id = {id++, 7};
             it.name = n;
             it.category = "Equipment";

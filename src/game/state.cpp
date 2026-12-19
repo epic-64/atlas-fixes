@@ -4,6 +4,8 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <cmath>
+#include <format>
 #include <mutex>
 #include <unordered_set>
 
@@ -37,7 +39,7 @@ struct {
     // Buffs
     int32_t singleton = -1, gameData = -1, gameDataOverride = -1, stateDefs = -1;
     int32_t buffs = -1, buffDesc = -1, buffDeactivateAfter = -1, buffStart = -1;
-    int32_t descIcon = -1, descName = -1, descColor = -1;
+    int32_t descIcon = -1, descAbout = -1, buffGroups = -1, buffFortitude = -1, descName = -1, descColor = -1;
     // Item log (AShooterHUD::ItemHUDNotifications, TArray<FHUDNotification>)
     int32_t itemNotices = -1, noticeSize = 0, noticeString = -1, noticeTexture = -1, noticeRemaining = -1,
             noticeColor = -1, noticeStarted = -1, noticeItemName = -1, noticeQuantity = -1, noticeType = -1;
@@ -178,6 +180,48 @@ void ReadHotbar(void* pawn, Player& p) {
     }
 }
 
+// What a buff changes, off its own fields. The description often leaves it vague.
+std::string BuffNumbers(void* buff) {
+    std::string out;
+    auto add = [&](const std::string& s) {
+        if (!s.empty()) out += (out.empty() ? "" : "  \xC2\xB7  ") + s;
+    };
+    struct Entry {  // FBuffStatEntry
+        uint64_t group;
+        float value;
+        uint8_t flags[4];
+    };
+    static_assert(sizeof(Entry) == 0x10);
+    ue::TArray<Entry> entries{};
+    if (SafeRead(buff, off.buffGroups, entries) && entries.data)
+        for (int i = 0; i < std::clamp(entries.num, 0, 16); ++i) {
+            Entry e{};
+            if (!SafeRead(entries.data, i * int32_t(sizeof(Entry)), e)) break;
+            add(inventory::GroupBonus(e.group, e.value));
+        }
+    static const struct {
+        int32_t at;
+        const char* what;
+    } multipliers[] = {{pdb::Offset("APrimalBuff", "MeleeDamageMultiplier"), "Melee damage"},
+                       {pdb::Offset("APrimalBuff", "FireArmsDamageMultiplier"), "Firearm damage"},
+                       {pdb::Offset("APrimalBuff", "FireArmsReloadSpeedMultiplier"), "Reload speed"},
+                       {pdb::Offset("APrimalBuff", "ReceiveDamageMultiplier"), "Damage taken"},
+                       {pdb::Offset("APrimalBuff", "MeleeDamageRecievedMultiplier"), "Melee damage taken"},
+                       {pdb::Offset("APrimalBuff", "UnsubmergedMaxSpeedModifier"), "Speed"},
+                       {pdb::Offset("APrimalBuff", "SubmergedMaxSpeedModifier"), "Swimming speed"},
+                       {pdb::Offset("APrimalBuff", "XPEarningMultiplier"), "XP"}};
+    for (const auto& m : multipliers) {
+        float v = 1;
+        if (SafeRead(buff, m.at, v) && std::isfinite(v) && v > 0 && std::fabs(v - 1) > 0.004f) add(std::format("{} {:+.0f}%", m.what, (v - 1) * 100));
+    }
+    float recovery = 1;  // of the balanced vitamins' Blueprint
+    if (const int32_t at = ue::PropertyOffset(buff, "HealthRecoveryRateBoost"); at >= 0 && SafeRead(buff, at, recovery) && std::isfinite(recovery) && recovery > 1.004f)
+        add(std::format("Health recovery {:+.0f}%", (recovery - 1) * 100));
+    float fortitude = 0;
+    if (SafeRead(buff, off.buffFortitude, fortitude) && std::isfinite(fortitude) && std::fabs(fortitude) > 0.05f) add(std::format("Fortitude {:+.0f}", fortitude));
+    return out;
+}
+
 void ReadBuffs(void* pawn, Player& p) {
     ue::TArray<void*> buffs{};
     if (!SafeRead(pawn, off.buffs, buffs)) return;
@@ -196,6 +240,11 @@ void ReadBuffs(void* pawn, Player& p) {
         Buff b;
         b.icon = icon;
         b.name = ue::ReadFString(desc, off.descName, 64);
+        b.about = ue::ReadFString(desc, off.descAbout, 300);
+        while (!b.about.empty() && (b.about.back() == ' ' || b.about.back() == '\n')) b.about.pop_back();
+        b.numbers = BuffNumbers(buff);
+        static std::unordered_set<const void*> told;
+        if (const void* cls = ue::ClassOf(buff); told.insert(cls).second) log::Info("buff {} \"{}\": {} [{}]", ue::ObjectName(cls), b.name, b.about, b.numbers);
         uint8_t bgra[4] = {};  // FColor is stored B, G, R, A
         if (SafeRead(desc, off.descColor, bgra))
             b.color = (uint32_t(bgra[3]) << 24) | (uint32_t(bgra[2]) << 16) | (uint32_t(bgra[1]) << 8) | bgra[0];
@@ -392,6 +441,9 @@ bool Init() {
     off.buffStart = pdb::Offset("APrimalBuff", "BuffStartTime");
     off.descIcon = pdb::Offset("FStatusValueModifierDescription", "ModifierIcon");
     off.descName = pdb::Offset("FStatusValueModifierDescription", "ModifierName");
+    off.descAbout = pdb::Offset("FStatusValueModifierDescription", "ModifierDescription");
+    off.buffGroups = pdb::Offset("APrimalBuff", "BuffStatGroupEntries");
+    off.buffFortitude = pdb::Offset("APrimalBuff", "AdditionalFortitude");
     off.descColor = pdb::Offset("FStatusValueModifierDescription", "ModifierColor");
     if (off.buffs < 0 || off.buffDesc < 0 || off.descIcon < 0) log::Error("state: buff offsets unresolved; no buffs");
 

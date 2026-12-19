@@ -6,6 +6,7 @@
 #include <cctype>
 #include <cfloat>
 #include <cmath>
+#include <format>
 #include <cstdio>
 #include <string>
 #include <vector>
@@ -642,33 +643,39 @@ void DrawCharacter(const state::Snapshot& s, ImVec2 a, ImVec2 b, float A, float 
             y += f.label->FontSize + 26 * S;
         }
 
-        // Condition: vitamins and temperature, which the HUD only shows when they matter.
-        SectionLabel(dl, ImVec2(x, y), "Condition", A);
-        y += f.label->FontSize + 10 * S;
+        // Condition: the meters that say how you're doing. The HUD shows most only when they matter.
         constexpr const char* glyphs[4] = {icons::kCarrot, icons::kBeef, icons::kCherry, icons::kFish};
         const float iconW = f.label->FontSize * 1.4f;
         float nameW = 0;
         for (const char* n : kVitaminFood) nameW = std::max(nameW, f.label->CalcTextSizeA(f.label->FontSize, FLT_MAX, 0, n).x);
-        for (int v = 0; v < 4; ++v) {
-            int idx = 12 + v;
-            float max = p.max[idx], vfrac = max > 0 ? std::clamp(p.current[idx] / max, 0.0f, 1.0f) : 0.0f;
-            bool low = p.In(state::VitaminState(v, 0)) || p.In(state::VitaminState(v, 1));
-            bool high = p.In(state::VitaminState(v, 2)) || p.In(state::VitaminState(v, 3));
-            Rgb color = kVitamin[v];  // its own colour; "low" / "high" beside it says the rest
-            Icon(dl, glyphs[v], ImVec2(x + f.label->FontSize * 0.55f, y + f.label->FontSize / 2), f.label->FontSize * 0.95f,
-                 Col(kVitamin[v], A));
-            dl->AddText(f.label, f.label->FontSize, ImVec2(x + iconW, y), Col(kWhite, 0.75f * A), kVitaminFood[v]);
+        auto meter = [&](int stat, const char* glyph, const char* name, Rgb color, const char* note) {
+            const float frac = p.max[stat] > 0 ? std::clamp(p.current[stat] / p.max[stat], 0.0f, 1.0f) : 0.0f;
+            Icon(dl, glyph, ImVec2(x + f.label->FontSize * 0.55f, y + f.label->FontSize / 2), f.label->FontSize * 0.95f, Col(color, A));
+            dl->AddText(f.label, f.label->FontSize, ImVec2(x + iconW, y), Col(kWhite, 0.75f * A), name);
             const float labelW = iconW + nameW + 14 * S;
             float bx = x + labelW, bw = leftW - labelW - 70 * S, bh = 6 * S, by = y + f.label->FontSize / 2 - bh / 2;
             dl->AddRectFilled(ImVec2(bx, by), ImVec2(bx + bw, by + bh), Col({0, 0, 0}, 0.5f * A), bh / 2);
-            if (vfrac > 0.003f)
-                dl->AddRectFilled(ImVec2(bx, by), ImVec2(bx + std::max(bh, bw * vfrac), by + bh), Col(color, A), bh / 2);
-            const char* note = low ? "low" : high ? "high" : nullptr;
+            if (frac > 0.003f)
+                dl->AddRectFilled(ImVec2(bx, by), ImVec2(bx + std::max(bh, bw * frac), by + bh), Col(color, A), bh / 2);
             char pct[16];
-            snprintf(pct, sizeof(pct), "%.0f%%", vfrac * 100);
+            snprintf(pct, sizeof(pct), "%.0f%%", frac * 100);
             dl->AddText(f.label, f.label->FontSize, ImVec2(bx + bw + 10 * S, y), Col(note ? kWarn : kWhite, (note ? 1.0f : 0.6f) * A),
                         note ? note : pct);
             y += f.label->FontSize + 10 * S;
+        };
+        SectionLabel(dl, ImVec2(x, y), "Condition", A);
+        y += f.label->FontSize + 10 * S;
+        meter(4, icons::kDrumstick, "Food", kFood, p.In(state::StatusState::Starvation) ? "starving" : p.In(state::StatusState::Overeat) ? "too full" : nullptr);
+        meter(5, icons::kDroplet, "Water", kWater, p.In(state::StatusState::Dehydration) ? "parched" : p.In(state::StatusState::Overdrink) ? "too full" : nullptr);
+        meter(2, icons::kMoon, "Torpor", kTorpor, nullptr);  // passing out when full
+        if (!inv.stats[3].shown || !inv.stats[3].levelable) meter(3, icons::kWind, "Oxygen", kOxygen, nullptr);  // else it's among the stats
+        y += 12 * S;
+        SectionLabel(dl, ImVec2(x, y), "Vitamins", A);
+        y += f.label->FontSize + 10 * S;
+        for (int v = 0; v < 4; ++v) {  // in their own colours; "low" / "high" beside them says the rest
+            const bool low = p.In(state::VitaminState(v, 0)) || p.In(state::VitaminState(v, 1));
+            const bool high = p.In(state::VitaminState(v, 2)) || p.In(state::VitaminState(v, 3));
+            meter(12 + v, glyphs[v], kVitaminFood[v], kVitamin[v], low ? "low" : high ? "high" : nullptr);
         }
         y += 6 * S;
         char temp[32];
@@ -680,7 +687,35 @@ void DrawCharacter(const state::Snapshot& s, ImVec2 a, ImVec2 b, float A, float 
              ImVec2(x + 8 * S, y + f.label->FontSize / 2), 16 * S, Col(tc, 0.9f * A));
         dl->AddText(f.label, f.label->FontSize, ImVec2(x + 24 * S, y), Col(kWhite, 0.75f * A), "Temperature");
         float lw = f.label->CalcTextSizeA(f.label->FontSize, FLT_MAX, 0, "Temperature").x;
-        dl->AddText(f.label, f.label->FontSize, ImVec2(x + 24 * S + lw + 12 * S, y), Col(tc, A), temp);
+        std::string around = temp;
+        if (p.wetness > 0.01f) around += std::format(" \xC2\xB7 {:.0f}% wet", p.wetness * 100);
+        if (p.indoors) around += " \xC2\xB7 sheltered";
+        dl->AddText(f.label, f.label->FontSize, ImVec2(x + 24 * S + lw + 12 * S, y), Col(tc, A), around.c_str());
+        y += f.label->FontSize + 22 * S;
+
+        // What everything worn adds up to: armour, protection from cold and heat, bonuses.
+        std::vector<std::pair<state::ItemEffect, float>> sums;
+        for (const InventoryItem& it : inv.equipped)
+            for (const state::ItemEffect& e : it.worn) {
+                auto at = std::find_if(sums.begin(), sums.end(), [&](const auto& q) { return q.first.what == e.what; });
+                if (at == sums.end()) at = sums.insert(sums.end(), {e, 0.0f});
+                at->second += float(std::atof(e.amount.c_str()));
+            }
+        const float rowW = f.text->FontSize + 6 * S;
+        std::vector<state::ItemEffect> rows;
+        for (auto& [e, sum] : sums) {
+            if (std::fabs(sum) < 0.05f) continue;
+            const bool percent = e.amount.ends_with('%'), whole = std::fabs(sum - std::round(sum)) < 0.05f;
+            e.amount = std::format("{}{:.{}f}{}", sum < 0 ? "" : "+", sum, whole ? 0 : 1, percent ? "%" : "");
+            if (e.good) e.good = sum > 0 ? 1 : -1;
+            rows.push_back(e);
+        }
+        const int room = int((b.y - y - f.label->FontSize - 10 * S) / rowW);
+        if (!rows.empty() && room > 0) {
+            if (int(rows.size()) > room) rows.resize(size_t(room));
+            SectionLabel(dl, ImVec2(x, y), "From what you wear", A);
+            EffectRows(dl, rows, x, y + f.label->FontSize + 10 * S, leftW - 20 * S, A, S);
+        }
     }
 
     // --- Right: the stats, one row each, with what the next point adds -----------------------
@@ -749,54 +784,56 @@ void DrawCharacter(const state::Snapshot& s, ImVec2 a, ImVec2 b, float A, float 
             ImGui::PopID();
         }
         // Effects: what conditions do to you (in amber), then every buff and debuff the game has
-        // on you, in two columns under the stats.
+        // on you with what it does, in two columns under the stats.
         float ey = ry + row * rowH + 18 * S;
         SectionLabel(dl, ImVec2(sx, ey), "Effects", A);
         ey += f.label->FontSize + 10 * S;
-        const float colGapE = 30 * S, colW = std::floor((sw - colGapE) / 2);
-        const float iconSz = f.text->FontSize * 1.3f, textW = colW - iconSz - 12 * S;
-        const float rowE = f.text->FontSize + f.label->FontSize + 14 * S;
-        const int perCol = std::max(1, int((b.y - ey) / rowE));
-        const size_t total = p.effects.size() + size_t(std::count_if(p.buffs.begin(), p.buffs.end(), [](const state::Buff& q) { return !q.condition; }));
-        size_t shown = 0;
-        auto place = [&](ImVec2& at) {
-            if (int(shown) >= 2 * perCol || (shown + 1 < total && int(shown) == 2 * perCol - 1)) return false;
-            at = ImVec2(sx + (int(shown) / perCol) * (colW + colGapE), ey + (int(shown) % perCol) * rowE);
-            return true;
+        struct Entry {
+            const char* glyph = nullptr;        // ours, or
+            const state::Buff* buff = nullptr;  // the game's icon
+            std::string name, left, about, numbers;
         };
+        std::vector<Entry> entries;
         constexpr const char* kEffectGlyphs[] = {icons::kDrumstick, icons::kCarrot, icons::kThermoHot, icons::kThermoCold, icons::kDroplet};
-        for (const state::Player::Effect& e : p.effects) {
-            ImVec2 at;
-            if (!place(at)) break;
-            const float cy = at.y + rowE / 2, tx = at.x + iconSz + 12 * S;
-            Icon(dl, kEffectGlyphs[std::clamp(e.kind, 0, 4)], ImVec2(at.x + iconSz / 2, cy), iconSz * 0.85f, Col(kWarn, A));
-            TextAt(dl, f.text, tx, at.y + 2 * S, Col(kWarn, A), Fit(f.text, e.name, textW));
-            TextAt(dl, f.label, tx, at.y + 4 * S + f.text->FontSize, Col(kWhite, 0.62f * A), Fit(f.label, e.what, textW));
-            ++shown;
-        }
+        for (const state::Player::Effect& e : p.effects) entries.push_back({kEffectGlyphs[std::clamp(e.kind, 0, 4)], nullptr, e.name, "", e.what, ""});
         for (const state::Buff& buff : p.buffs) {
             if (buff.condition) continue;  // among the effects
-            ImVec2 at;
-            if (!place(at)) break;
-            const float cy = at.y + rowE / 2, tx = at.x + iconSz + 12 * S;
-            GameIcon(dl, buff.icon, buff.name, ImVec2(at.x, cy - iconSz / 2), ImVec2(at.x + iconSz, cy + iconSz / 2), Col(kWhite, A), A);
-            std::string name = buff.stacks > 1 ? buff.name + " \xC3\x97" + std::to_string(buff.stacks) : buff.name;
-            TextAt(dl, f.text, tx, at.y + 2 * S, Col(kWhite, 0.92f * A), Fit(f.text, name, textW));
             char left[48] = "";
             if (buff.remaining >= 0) {
                 const int secs = int(buff.remaining + 0.5f);
-                if (secs >= 3600) snprintf(left, sizeof left, "%d h %d min left", secs / 3600, secs / 60 % 60);
-                else if (secs >= 60) snprintf(left, sizeof left, "%d min %d s left", secs / 60, secs % 60);
-                else snprintf(left, sizeof left, "%d s left", secs);
+                if (secs >= 3600) snprintf(left, sizeof left, "%d h %d min", secs / 3600, secs / 60 % 60);
+                else if (secs >= 60) snprintf(left, sizeof left, "%d min %d s", secs / 60, secs % 60);
+                else snprintf(left, sizeof left, "%d s", secs);
             }
-            TextAt(dl, f.label, tx, at.y + 4 * S + f.text->FontSize, Col(kWhite, 0.5f * A), *left ? left : "While it lasts");
+            entries.push_back({nullptr, &buff, buff.stacks > 1 ? buff.name + " \xC3\x97" + std::to_string(buff.stacks) : buff.name, left, buff.about, buff.numbers});
+        }
+        const float colGapE = 30 * S, colW = std::floor((sw - colGapE) / 2);
+        const float iconSz = f.text->FontSize * 1.3f, textW = colW - iconSz - 12 * S;
+        auto height = [&](const std::string& s) { return s.empty() ? 0.0f : f.label->CalcTextSizeA(f.label->FontSize, FLT_MAX, textW, s.c_str()).y + 3 * S; };
+        float cx = sx, cyE = ey;
+        bool second = false;
+        size_t shown = 0;
+        for (const Entry& e : entries) {
+            const float h = f.text->FontSize + 4 * S + height(e.about) + height(e.numbers) + 10 * S;
+            // Room for this one, and in the last column for "and 3 more" if it isn't the last.
+            auto fits = [&] { return cyE + h <= b.y + 10 * S - (second && shown + 1 < entries.size() ? f.label->FontSize + 10 * S : 0); };
+            if (!fits() && !second) second = true, cx = sx + colW + colGapE, cyE = ey;
+            if (!fits()) break;
+            const float tx = cx + iconSz + 12 * S, mid = cyE + f.text->FontSize / 2 + 2 * S;
+            if (e.glyph) Icon(dl, e.glyph, ImVec2(cx + iconSz / 2, mid), iconSz * 0.85f, Col(kWarn, A));
+            else GameIcon(dl, e.buff->icon, e.buff->name, ImVec2(cx, mid - iconSz / 2), ImVec2(cx + iconSz, mid + iconSz / 2), Col(kWhite, A), A);
+            const float leftTextW = e.left.empty() ? 0 : TextWidth(f.label, e.left.c_str());
+            TextAt(dl, f.text, tx, cyE, e.glyph ? Col(kWarn, A) : Col(kWhite, 0.92f * A), Fit(f.text, e.name, textW - leftTextW - (leftTextW > 0 ? 12 * S : 0)));
+            if (leftTextW > 0) TextAt(dl, f.label, tx + textW - leftTextW, mid - f.label->FontSize / 2, Col(kWhite, 0.5f * A), e.left);
+            float ty = cyE + f.text->FontSize + 4 * S;
+            if (!e.about.empty()) dl->AddText(f.label, f.label->FontSize, ImVec2(tx, ty), Col(kWhite, 0.62f * A), e.about.c_str(), nullptr, textW);
+            ty += height(e.about);
+            if (!e.numbers.empty()) dl->AddText(f.label, f.label->FontSize, ImVec2(tx, ty), Col(kXp, 0.9f * A), e.numbers.c_str(), nullptr, textW);
+            cyE += h;
             ++shown;
         }
-        if (total == 0) TextAt(dl, f.label, sx, ey, Col(kWhite, 0.5f * A), "None");
-        else if (shown < total) {
-            ImVec2 at(sx + colW + colGapE, ey + (perCol - 1) * rowE);
-            TextAt(dl, f.label, at.x, at.y + rowE / 2 - f.label->FontSize / 2, Col(kWhite, 0.5f * A), "and " + std::to_string(total - shown) + " more");
-        }
+        if (entries.empty()) TextAt(dl, f.label, sx, ey, Col(kWhite, 0.5f * A), "None");
+        else if (shown < entries.size()) TextAt(dl, f.label, cx, cyE, Col(kWhite, 0.5f * A), "and " + std::to_string(entries.size() - shown) + " more");
     }
 }
 

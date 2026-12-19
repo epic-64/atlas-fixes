@@ -92,6 +92,7 @@ struct {
     int32_t seats = -1, perSeat = -1, followDistance = -1, pathStatus = -1, bounds = -1, attached = -1, instances = -1, harvest = -1, baseHarvest = -1;
     int32_t foliageType = -1, typeAttached = -1, staticMesh = -1, outer = -1, overrides = -1;
     int32_t dinoTarget = -1, aiTarget = -1;
+    int32_t movement = -1, mode = -1, velocity = -1;
     int32_t deathHarvest = -1, deathHarvestClass = -1, harvestHealth = -1, giveInterval = -1;
 } off;
 
@@ -1446,6 +1447,76 @@ void Unstick(void* pawn, const Vec3& me) {
         if (config::GetBool("crew:stayTogether", true)) party::Call(actor);
     }
     still = std::move(seen);
+}
+
+// Onto a jetty from the water. A swimmer at its edge leaps out of the water, but the game's leap
+// (UShooterCharacterMovement::DoWaterJump) sets the speed sideways to zero: straight up, back into
+// the water, and again, for ever. They're carried on towards where they're going while they're in the
+// air. If that doesn't get them out in three leaps, they're put beside the captain, if that's near.
+void Ashore(void* pawn, const Vec3& me) {
+    constexpr uint8_t kWalking = 1, kFalling = 2, kSwimming = 3;  // EMovementMode
+    constexpr float kSpeed = 350;                                 // cm/s; a leap is in the air for about a second
+    struct Swimmer {
+        uint8_t mode = 0;
+        bool leaping = false;
+        int leaps = 0;
+        double last = 0;  // when the last leap began
+    };
+    static std::map<void*, Swimmer> swimmers;
+    if (off.movement < 0 || off.mode < 0 || off.velocity < 0) return;
+    const double now = ue::WorldTime();
+    std::erase_if(swimmers, [&](const auto& e) { return now - e.second.last > 20 || now < e.second.last; });
+    for (const Known& k : g_crew) {
+        void* actor = k.actor;
+        if (!ue::IsLive(actor)) continue;
+        void* movement = Value<void*>(actor, off.movement);
+        const uint8_t mode = movement ? Value<uint8_t>(movement, off.mode) : 0;
+        if (mode != kSwimming && !swimmers.contains(actor)) continue;
+        Swimmer& s = swimmers[actor];
+        const uint8_t before = s.mode;
+        s.mode = mode;
+        if (mode == kWalking || !Alive(actor)) {
+            if (s.leaps) log::Info("crew: {} is out of the water after {} leap(s)", ue::ObjectName(actor), s.leaps);
+            swimmers.erase(actor);
+            continue;
+        }
+        if (!s.leaping && mode == kSwimming) s.last = now;  // still about
+        // Where to: the next leg of their way, or the captain they follow.
+        const auto route = g_routes.find(actor);
+        const bool following = ue::ReadWeakObject(actor, off.following) == pawn;
+        Vec3 at;
+        if ((route == g_routes.end() && !following) || !Where(actor, at)) continue;
+        const Vec3 to = route != g_routes.end() ? V(route->second.legs[route->second.next]) : me;
+        const float d = Flat(at, to);
+        if (mode == kFalling) {
+            if (before == kSwimming) s.leaping = true, ++s.leaps, s.last = now;
+            if (!s.leaping || d < 60) continue;
+            Vec3 speed;
+            uint8_t* v = static_cast<uint8_t*>(movement) + off.velocity;
+            if (!SafeCopy(&speed, v, sizeof(speed))) continue;
+            speed.x = (to.x - at.x) / d * kSpeed, speed.y = (to.y - at.y) / d * kSpeed;
+            SafeCopy(v, &speed, sizeof(speed));
+            continue;
+        }
+        if (mode != kSwimming || !s.leaping) continue;
+        s.leaping = false;  // back in the water
+        void* mine = Value<void*>(pawn, off.movement);
+        if (s.leaps < 3 || !following || route != g_routes.end() || Flat(at, me) > 2000 || RaftOf(pawn) || !fnTeleportTo || !mine ||
+            Value<uint8_t>(mine, off.mode) != kWalking)
+            continue;
+        const float back = std::atan2(at.y - me.y, at.x - me.x);
+        const Vec3 turn{0, (back + 3.14159f) * 57.29578f, 0};
+        bool put = false;
+        for (const float r : {150.0f, 220.0f})
+            for (int i = 0; i < 8 && !put; ++i) {  // on their side of the captain first
+                const float angle = back + (i + 1) / 2 * (i % 2 ? 0.785f : -0.785f);
+                footpath::Point g;
+                put = footpath::Stand(ue::World(), P(me), me.x + std::cos(angle) * r, me.y + std::sin(angle) * r, actor, g) &&
+                      PutAt(actor, {g.x, g.y, g.z + 92}, turn);
+            }
+        log::Info("crew: {} can't get out of the water by leaping; {}", ue::ObjectName(actor), put ? "put beside the captain" : "no room beside the captain");
+        s.leaps = 0;
+    }
 }
 
 void GoBack(void* pawn, Trip& t) {
@@ -3405,6 +3476,9 @@ bool Init() {
         {"AController", "ControlRotation", &off.controlRotation},
         {"APrimalCharacter", "DescriptiveName", &off.name},
         {"APrimalCharacter", "SeatingStructure", &off.seat},
+        {"ACharacter", "CharacterMovement", &off.movement},
+        {"UCharacterMovementComponent", "MovementMode", &off.mode},
+        {"UCharacterMovementComponent", "Velocity", &off.velocity},
         {"APrimalDinoCharacter", "TamedName", &off.tamedName},
         {"APrimalDinoCharacter", "TamedFollowTarget", &off.following},
         {"APrimalDinoCharacter", "TamedAggressionLevel", &off.aggression},
@@ -3555,7 +3629,7 @@ void Update() {
     if (void* pawn = ue::LocalPawn(); pawn && Value<uint8_t>(pawn, off.role) == kAuthority && Alive(pawn)) {
         Steer(pawn);
         Vec3 me;
-        if (Where(pawn, me)) LookForLost(pawn, me), Unstick(pawn, me);
+        if (Where(pawn, me)) LookForLost(pawn, me), Unstick(pawn, me), Ashore(pawn, me);
     }
     const double now = talk::Now();
     if (now < g_next) return;

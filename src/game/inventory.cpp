@@ -789,6 +789,15 @@ void ReadLevelling(void* pawn, void* inventoryUi, state::Inventory& out) {
 
 }  // namespace
 
+std::string GroupBonus(uint64_t id, float v) {
+    const Group* group = GroupOf(id);
+    if (!group || group->name.empty() || !std::isfinite(v)) return {};
+    if (group->multiplies) v -= 1;
+    if (group->percent) v *= 100;
+    if (std::fabs(v) < 0.05f) return {};
+    return group->name + (v < 0 ? " " : " +") + Number(v) + (group->percent ? "%" : "");
+}
+
 bool StationsResolved() {
     return off.remotePanel >= 0 && off.panelInventory >= 0 && off.fuelTypes >= 0 && off.craftRequirements >= 0 && fnGetOwner &&
            fnHasEngram && fnMultiUse && fnTransferTo && fnTransferFrom && fnCraftItem;
