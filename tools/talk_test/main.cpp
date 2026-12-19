@@ -5,6 +5,7 @@
 //   talk_test.exe mic <seconds>                          records, then sends what was said
 //   talk_test.exe hear "Mary, fetch fiber" ["..."]       a voice says it; what's understood, without and with word hints
 //   talk_test.exe quiet <seconds>                        says nothing: the crew may speak up (with AF_TALK_SOON=1, soon)
+//   talk_test.exe --model 1 ...                         another Claude: the index in talk::kModels
 //   talk_test.exe --at http://127.0.0.1:8123 ...         against a stand-in (mock_services.py) instead
 //   talk_test.exe --voices-at http://127.0.0.1:8123 ...  real answers, only the voices from the stand-in
 //
@@ -74,6 +75,7 @@ int Hear(const std::vector<std::string>& lines) {
 int main(int argc, char** argv) {
     SetConsoleOutputCP(CP_UTF8);
     std::vector<std::string> args(argv + 1, argv + argc);
+    if (args.size() >= 2 && args[0] == "--model") config::SetFloat("talk:model", float(std::atof(args[1].c_str()))), args.erase(args.begin(), args.begin() + 2);
     std::string at, voicesAt;
     if (args.size() >= 2 && (args[0] == "--at" || args[0] == "--voices-at"))
         (args[0] == "--at" ? at : voicesAt) = args[1], args.erase(args.begin(), args.begin() + 2);

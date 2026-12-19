@@ -316,8 +316,7 @@ void Show(const std::string& speaker, const std::string& text) {
 
 void AddUsage(const Usage& u) {
     std::lock_guard lock(g_mutex);
-    g_usage.input += u.input, g_usage.cacheWrite += u.cacheWrite, g_usage.cacheWriteHour += u.cacheWriteHour, g_usage.cacheRead += u.cacheRead, g_usage.output += u.output;
-    g_usage.spoken += u.spoken, g_usage.listened += u.listened;
+    g_usage.dollars += u.dollars, g_usage.spoken += u.spoken, g_usage.listened += u.listened;
 }
 
 std::string Trim(std::string s) {
@@ -837,7 +836,7 @@ View Look() {
     {
         std::lock_guard lock(g_mutex);
         view = g_view;
-        view.dollars = g_usage.ClaudeDollars();
+        view.dollars = g_usage.dollars;
         view.spoken = g_usage.spoken;
         view.listened = g_usage.listened;
     }

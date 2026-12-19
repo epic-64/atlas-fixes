@@ -167,6 +167,8 @@ const std::vector<Option>& All() {
         {Category::Mod, Kind::Slider, Store::Setting, "Save backups to keep", "Made when the game starts. 0 turns that off.", "saves:keepBackups", 0, 50, 10, Unit::Count, "Playing", nullptr},
         {Category::Mod, Kind::Switch, Store::Setting, "Talk to the crew", "Hold B and speak, or press Enter and write. What you say goes to ElevenLabs and Claude (Anthropic), charged to your accounts. Off, nothing is sent anywhere and B and Enter are the game's.", "talk:enabled", 0, 1, 1, Unit::X, "Crew (AI)", nullptr},
         {Category::Mod, Kind::Switch, Store::Setting, "They speak up by themselves", "About pay, hunger, wounds or cold, once neglected for 10 minutes; at most every 20 minutes.", "talk:unasked", 0, 1, 1, Unit::X, "Crew (AI)", nullptr},
+        // In the order of talk::kModels
+        {Category::Mod, Kind::Choice, Store::Setting, "Claude model", "Who answers for the crew. Opus is the most capable. Sonnet costs half as much, Haiku a fortieth.", "talk:model", 0, 2, 0, Unit::Count, "Crew (AI)", "Opus 5.5|Sonnet 5.5|Haiku 5.5"},
         // In the order of talk::kLanguages
         {Category::Mod, Kind::Choice, Store::Setting, "The language you speak", "Set it, and an accent isn't taken for another language. They answer in it too.", "talk:language", 0, 14, 0, Unit::Count, "Crew (AI)", "Recognise it|English|German|French|Spanish|Italian|Portuguese|Dutch|Polish|Russian|Turkish|Swedish|Japanese|Korean|Chinese"},
         {Category::Mod, Kind::Switch, Store::Setting, "Inventory", "", "inventory:enabled", 0, 1, 1, Unit::X, "Our screens instead of the game's", nullptr},

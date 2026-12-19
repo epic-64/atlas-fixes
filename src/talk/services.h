@@ -21,10 +21,9 @@ struct Endpoints {  // other addresses only for tests
 
 // What has been used since the game started.
 struct Usage {
-    int64_t input = 0, cacheWrite = 0, cacheWriteHour = 0, cacheRead = 0, output = 0;  // Claude, in tokens; cacheWrite is for 5 minutes
     int64_t spoken = 0;    // characters turned into speech
     double listened = 0;   // seconds turned into text
-    double ClaudeDollars() const;
+    double dollars = 0;    // what Claude charged
 };
 
 struct Voice {
@@ -47,6 +46,20 @@ inline constexpr Language kLanguages[] = {
     {"Turkish", "tr"},    {"Swedish", "sv"},  {"Japanese", "ja"},  {"Korean", "ko"},   {"Chinese", "zh"},
 };
 const Language& SpokenLanguage();
+
+// Which Claude answers ("talk:model", an index into kModels). Dollars per million tokens; the
+// cache is written for 5 minutes or an hour.
+struct Model {
+    const char* id;
+    double input, cacheWrite, cacheWriteHour, cacheRead, output;
+    bool fallback;  // an answer declined by mistake can go to another model
+};
+inline constexpr Model kModels[] = {
+    {"claude-opus-5-5", 4, 5, 8, 0.2, 20, true},
+    {"claude-sonnet-5-5", 2, 2.5, 4, 0.1, 10, true},
+    {"claude-haiku-5-5", 0.1, 0.125, 0.2, 0.01, 0.5, false},
+};
+const Model& ChosenModel();
 
 // `names`: words it's likely to hear (who's around, what they carry), so it doesn't write something
 // that only sounds like them. Those first in the list matter most: at most 100 are sent.

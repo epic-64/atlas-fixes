@@ -14,7 +14,6 @@
 namespace af::talk {
 namespace {
 
-constexpr char kClaudeModel[] = "claude-opus-5-5";
 constexpr char kListenModel[] = "scribe_v3";
 constexpr char kVoiceModel[] = "eleven_v4_turbo";  // made for live conversation, takes cues such as [laughs]
 
@@ -67,13 +66,14 @@ std::string Dump(const Json& json) { return json.dump(-1, ' ', false, Json::erro
 
 }  // namespace
 
-double Usage::ClaudeDollars() const {  // Claude Opus 5.5, per million tokens
-    return (double(input) * 4 + double(cacheWrite) * 5 + double(cacheWriteHour) * 8 + double(cacheRead) * 0.2 + double(output) * 20) / 1e6;
-}
-
 const Language& SpokenLanguage() {
     const int i = int(config::GetFloat("talk:language", 0) + 0.5f);
     return kLanguages[i >= 0 && i < int(std::size(kLanguages)) ? i : 0];
+}
+
+const Model& ChosenModel() {
+    const int i = int(config::GetFloat("talk:model", 0) + 0.5f);
+    return kModels[i >= 0 && i < int(std::size(kModels)) ? i : 0];
 }
 
 namespace {
@@ -183,23 +183,25 @@ bool TextToSpeech(const Endpoints& at, const std::string& voice, const std::stri
 
 bool AskClaude(const Endpoints& at, const std::string& system, const Json& tools, const Json& messages, Json& answer,
                std::string& error, Usage& usage) {
+    const Model& model = ChosenModel();
     http::Request q;
     q.url = at.claude + "/v1/messages";
     q.headers = {{"x-api-key", secrets::Get("ANTHROPIC_API_KEY")},
                  {"anthropic-version", "2026-10-21"},
                  {"anthropic-beta", "server-side-fallback-2026-07-01"},
                  {"Content-Type", "application/json"}};
-    q.body = Dump(Json{
-        {"model", kClaudeModel},
+    Json body{
+        {"model", model.id},
         {"max_tokens", 4000},                    // room for thinking; the lines themselves are short
         {"output_config", {{"effort", "low"}}},  // somebody is waiting for an answer
         {"cache_control", {{"type", "ephemeral"}}},  // the conversation so far, for 5 minutes
-        {"fallbacks", "default"},  // pirate talk that's declined by mistake goes to another model
         // The tools and this are the same for every conversation: kept for an hour, on their own.
         {"system", Json::array({Json{{"type", "text"}, {"text", system}, {"cache_control", {{"type", "ephemeral"}, {"ttl", "1h"}}}}})},
         {"tools", tools},
         {"messages", messages},
-    });
+    };
+    if (model.fallback) body["fallbacks"] = "default";  // pirate talk that's declined by mistake goes to another model
+    q.body = Dump(body);
 
     http::Response r = http::Send(q);
     if (r.status == 429 || r.status >= 500) {  // once more, when it may just have been a bad moment
@@ -215,19 +217,15 @@ bool AskClaude(const Endpoints& at, const std::string& system, const Json& tools
             const auto it = in.find(key);
             return it != in.end() && it->is_number_integer() ? it->get<int64_t>() : 0;
         };
-        Usage now;
-        now.input = count(*u, "input_tokens");
-        now.cacheRead = count(*u, "cache_read_input_tokens");
-        now.output = count(*u, "output_tokens");
-        if (const auto c = u->find("cache_creation"); c != u->end() && c->is_object()) now.cacheWriteHour = count(*c, "ephemeral_1h_input_tokens");
-        now.cacheWrite = count(*u, "cache_creation_input_tokens") - now.cacheWriteHour;
-        log::Info("talk: tokens: {} from the cache, {} stored for 5 minutes, {} for an hour, {} neither, {} answered (${:.4f})", now.cacheRead,
-                  now.cacheWrite, now.cacheWriteHour, now.input, now.output, now.ClaudeDollars());
-        usage.input += now.input;
-        usage.cacheWrite += now.cacheWrite;
-        usage.cacheWriteHour += now.cacheWriteHour;
-        usage.cacheRead += now.cacheRead;
-        usage.output += now.output;
+        const int64_t input = count(*u, "input_tokens"), read = count(*u, "cache_read_input_tokens"), output = count(*u, "output_tokens");
+        const auto c = u->find("cache_creation");
+        const int64_t hour = c != u->end() && c->is_object() ? count(*c, "ephemeral_1h_input_tokens") : 0;
+        const int64_t written = count(*u, "cache_creation_input_tokens") - hour;
+        const double dollars = (double(input) * model.input + double(written) * model.cacheWrite + double(hour) * model.cacheWriteHour +
+                                double(read) * model.cacheRead + double(output) * model.output) / 1e6;
+        log::Info("talk: {}: {} tokens from the cache, {} stored for 5 minutes, {} for an hour, {} neither, {} answered (${:.4f})", model.id,
+                  read, written, hour, input, output, dollars);
+        usage.dollars += dollars;
     }
     return true;
 }

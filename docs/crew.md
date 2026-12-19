@@ -13,7 +13,7 @@ ELEVENLABS_API_KEY=your key
 
 What you say is recorded while B is held and sent to ElevenLabs. The text, the names of your crew and what they're doing go to Anthropic, and the answers to ElevenLabs for the voices.
 
-Under Insert > **Crew** you can turn talking off, stop them from speaking up by themselves, and set the language you speak.
+Under Insert > **Crew** you can turn talking off, stop them from speaking up by themselves, and set the language you speak. The Claude model is chosen in the options screen, under atlas-fixes.
 
 ## What they do
 
