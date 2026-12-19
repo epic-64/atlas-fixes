@@ -6,6 +6,8 @@
 // And something just put on the hotbar can't be used for a few seconds; the game drops a press in
 // that time. A weapon or tool is taken in hand when the time is up instead.
 // Config: "gameplay:hotkeys" (default on).
+// In a world your own game runs there's no such wait at all.
+// Config: "gameplay:noSlotWait" (default on).
 namespace af::hotkeys {
 
 // Installs the hooks. Call after hooks::Init(), with the PDB loaded.

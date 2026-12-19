@@ -77,6 +77,23 @@ void Wishing(int slot) {  // pressing any key replaces the wish
     if (item && SafeRead(item, offTemplate, weapon) && weapon && SlotWait(item) > 0) g_wish = {slot, item, pawn};
 }
 
+// UPrimalItem::GetNewSlotRequiresTime(): the seconds an item has to wait after it was put on the
+// hotbar. Only UPrimalItem::AddToSlot asks, and 0 is what it uses itself for a character just loaded.
+using SlotTimeFn = float(__fastcall*)(void* item);
+SlotTimeFn origSlotTime = nullptr;
+int32_t offOwner = -1, offRole = -1;  // UPrimalItem::OwnerInventory (weak), AActor::Role
+constexpr uint8_t kAuthority = 3;
+
+float __fastcall SlotTimeDetour(void* item) {
+    const float time = origSlotTime(item);
+    if (time <= 0 || !config::GetBool("gameplay:noSlotWait", true)) return time;
+    void *pawn = ue::LocalPawn(), *inventory = nullptr;
+    uint8_t role = 0;
+    const bool ours = pawn && SafeRead(pawn, offRole, role) && role == kAuthority && SafeRead(pawn, offInventory, inventory) &&
+                      inventory && ue::ReadWeakObject(item, offOwner) == inventory;
+    return ours ? 0 : time;
+}
+
 bool Ours(void* controller, int32_t slot) {
     return slot >= 0 && slot < kSlots && controller == ue::LocalPlayerController() && config::GetBool("gameplay:hotkeys", true);
 }
@@ -131,6 +148,12 @@ bool Init() {
     offRequires = pdb::Offset("UPrimalItem", "UseRequiresItemSlotTime");
     offRemaining = pdb::Offset("UPrimalItem", "UseItemSlotTimeRemaining");
     offTemplate = pdb::Offset("UPrimalItem", "WeaponTemplate");
+    offOwner = pdb::Offset("UPrimalItem", "OwnerInventory");
+    offRole = pdb::Offset("AActor", "Role");
+    const uintptr_t slotTime = pdb::Address("UPrimalItem::GetNewSlotRequiresTime", 0);
+    if (offInventory < 0 || offOwner < 0 || offRole < 0 || !slotTime ||
+        !hooks::Install("UPrimalItem::GetNewSlotRequiresTime", slotTime, &SlotTimeDetour, &origSlotTime))
+        log::Error("hotkeys: the wait after putting something on the hotbar stays");
     offHeld = pdb::Offset("AShooterPlayerController", "HeldItemSlot");
     offUsed = pdb::Offset("AShooterPlayerController", "UsedItemSlot");
     offTime = pdb::Offset("AShooterPlayerController", "HeldItemSlotTime");
