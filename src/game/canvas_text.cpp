@@ -254,13 +254,16 @@ const Caller* FindCaller(void* const* frames, USHORT count, uintptr_t& site) {
             // An actor drawing its own overlay: APrimalCharacter::DrawHUD and friends.
             // (AShooterHUD::DrawHUD is the HUD itself, not an actor.)
             // (APrimalDinoCharacter::DrawDinoFloatingHUD for creatures.)
-            c.actorDrawHud = (n.ends_with("::DrawHUD") || n.find("FloatingHUD") != std::string_view::npos) &&
+            // Build mode's own text ("Types [T]: 1 / 8", "Snaps [Q]: 1 / 4", the piece's name) isn't
+            // an overlay on an actor or info about a structure, though it's named like one.
+            const bool placer = n.starts_with("APrimalStructurePlacer::");
+            c.actorDrawHud = !placer && (n.ends_with("::DrawHUD") || n.find("FloatingHUD") != std::string_view::npos) &&
                              !n.starts_with("AShooterHUD") && !n.starts_with("AHUD");
             c.mainHud = n == "AShooterHUD::DrawUIHUD";
             c.infoHint = n == "AShooterHUD::ShowInfoItems";
             c.itemLog = n == "AShooterHUD::DrawItemHUDNOtifications";
             c.notices = n == "AShooterHUD::DrawHUDNotifications";
-            c.structure = n.starts_with("APrimalStructure") && n.ends_with("::DrawHUD");
+            c.structure = !placer && n.starts_with("APrimalStructure") && n.ends_with("::DrawHUD");
             it = g_callers.emplace(ret, std::move(c)).first;
         }
         if (it->second.fn) {
