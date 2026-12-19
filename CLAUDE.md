@@ -1,5 +1,9 @@
 # atlas-fixes
 
+## Principle
+
+Perfection is achieved when nothing else can be removed.
+
 ## Font sizes
 
 - ImGui's font size is the line height (ascender to descender), not the font size as Windows, CSS or a person means it. For Segoe UI the line height is 1.33 em, so an ImGui "17 px" font is a 12.8 px font with 9 px capitals.
