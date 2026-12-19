@@ -123,6 +123,7 @@ class Handler(BaseHTTPRequestHandler):
                     assert tool["strict"]
                     strict(tool["input_schema"])
                 assert body["output_config"] == {"effort": "low"} and body["cache_control"] == {"type": "ephemeral"}
+                assert body["system"][0]["cache_control"] == {"type": "ephemeral", "ttl": "1h"}
                 out = answer(body)
                 print(f"claude: {len(body['messages'])} messages ok, stop {out['stop_reason']}", flush=True)
                 return self.reply(200, out)

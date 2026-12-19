@@ -316,7 +316,7 @@ void Show(const std::string& speaker, const std::string& text) {
 
 void AddUsage(const Usage& u) {
     std::lock_guard lock(g_mutex);
-    g_usage.input += u.input, g_usage.cacheWrite += u.cacheWrite, g_usage.cacheRead += u.cacheRead, g_usage.output += u.output;
+    g_usage.input += u.input, g_usage.cacheWrite += u.cacheWrite, g_usage.cacheWriteHour += u.cacheWriteHour, g_usage.cacheRead += u.cacheRead, g_usage.output += u.output;
     g_usage.spoken += u.spoken, g_usage.listened += u.listened;
 }
 

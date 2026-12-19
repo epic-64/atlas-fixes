@@ -21,7 +21,7 @@ struct Endpoints {  // other addresses only for tests
 
 // What has been used since the game started.
 struct Usage {
-    int64_t input = 0, cacheWrite = 0, cacheRead = 0, output = 0;  // Claude, in tokens
+    int64_t input = 0, cacheWrite = 0, cacheWriteHour = 0, cacheRead = 0, output = 0;  // Claude, in tokens; cacheWrite is for 5 minutes
     int64_t spoken = 0;    // characters turned into speech
     double listened = 0;   // seconds turned into text
     double ClaudeDollars() const;

@@ -68,7 +68,7 @@ std::string Dump(const Json& json) { return json.dump(-1, ' ', false, Json::erro
 }  // namespace
 
 double Usage::ClaudeDollars() const {  // Claude Opus 5.5, per million tokens
-    return (double(input) * 4 + double(cacheWrite) * 5 + double(cacheRead) * 0.2 + double(output) * 20) / 1e6;
+    return (double(input) * 4 + double(cacheWrite) * 5 + double(cacheWriteHour) * 8 + double(cacheRead) * 0.2 + double(output) * 20) / 1e6;
 }
 
 const Language& SpokenLanguage() {
@@ -193,9 +193,10 @@ bool AskClaude(const Endpoints& at, const std::string& system, const Json& tools
         {"model", kClaudeModel},
         {"max_tokens", 4000},                    // room for thinking; the lines themselves are short
         {"output_config", {{"effort", "low"}}},  // somebody is waiting for an answer
-        {"cache_control", {{"type", "ephemeral"}}},
+        {"cache_control", {{"type", "ephemeral"}}},  // the conversation so far, for 5 minutes
         {"fallbacks", "default"},  // pirate talk that's declined by mistake goes to another model
-        {"system", system},
+        // The tools and this are the same for every conversation: kept for an hour, on their own.
+        {"system", Json::array({Json{{"type", "text"}, {"text", system}, {"cache_control", {{"type", "ephemeral"}, {"ttl", "1h"}}}}})},
         {"tools", tools},
         {"messages", messages},
     });
@@ -210,14 +211,23 @@ bool AskClaude(const Endpoints& at, const std::string& system, const Json& tools
     if (!answer.is_object() || !answer.contains("content") || !answer["content"].is_array())
         return error = "Claude: an answer that can't be read", false;
     if (const auto u = answer.find("usage"); u != answer.end() && u->is_object()) {
-        auto count = [&](const char* key) -> int64_t {
-            const auto it = u->find(key);
-            return it != u->end() && it->is_number_integer() ? it->get<int64_t>() : 0;
+        auto count = [](const Json& in, const char* key) -> int64_t {
+            const auto it = in.find(key);
+            return it != in.end() && it->is_number_integer() ? it->get<int64_t>() : 0;
         };
-        usage.input += count("input_tokens");
-        usage.cacheWrite += count("cache_creation_input_tokens");
-        usage.cacheRead += count("cache_read_input_tokens");
-        usage.output += count("output_tokens");
+        Usage now;
+        now.input = count(*u, "input_tokens");
+        now.cacheRead = count(*u, "cache_read_input_tokens");
+        now.output = count(*u, "output_tokens");
+        if (const auto c = u->find("cache_creation"); c != u->end() && c->is_object()) now.cacheWriteHour = count(*c, "ephemeral_1h_input_tokens");
+        now.cacheWrite = count(*u, "cache_creation_input_tokens") - now.cacheWriteHour;
+        log::Info("talk: tokens: {} from the cache, {} stored for 5 minutes, {} for an hour, {} neither, {} answered (${:.4f})", now.cacheRead,
+                  now.cacheWrite, now.cacheWriteHour, now.input, now.output, now.ClaudeDollars());
+        usage.input += now.input;
+        usage.cacheWrite += now.cacheWrite;
+        usage.cacheWriteHour += now.cacheWriteHour;
+        usage.cacheRead += now.cacheRead;
+        usage.output += now.output;
     }
     return true;
 }
