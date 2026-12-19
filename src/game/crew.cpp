@@ -3195,16 +3195,24 @@ std::string Stations(void* world, void* pawn, const Vec3& me) {
     return out;
 }
 
+// Off the sail, gun or helm they're at. False if it won't let go of them; true too if they're at none.
+bool LeaveSeat(void* sailor) {
+    void* seat = ue::ReadWeakObject(sailor, off.seat);
+    if (!seat || !ue::IsA(seat, "PrimalStructureSeating")) return true;
+    static int slot = -3;
+    if (slot == -3) slot = ue::FindVirtualSlot(seat, "PrimalStructureSeating", addrRelease);
+    CallWith(seat, slot, addrRelease, sailor);
+    const bool left = ue::ReadWeakObject(sailor, off.seat) != seat;
+    log::Info("crew: {} {} {}", ue::ObjectName(sailor), left ? "leaves" : "can't get loose from", ue::ObjectName(seat));
+    return left;
+}
+
 talk::Outcome ManStation(void* sailor, int stationId) {
     const auto it = std::find_if(g_stations.begin(), g_stations.end(), [&](const Box& b) { return b.id == stationId; });
     if (it == g_stations.end() || !ue::IsLive(it->actor)) return {false, "That station isn't near the captain."};
     void* seat = ue::ReadWeakObject(sailor, off.seat);
     if (seat == it->actor) return {true, "They're at that station already."};
-    if (seat && ue::IsA(seat, "PrimalStructureSeating")) {
-        static int slot = -3;
-        if (slot == -3) slot = ue::FindVirtualSlot(seat, "PrimalStructureSeating", addrRelease);
-        CallWith(seat, slot, addrRelease, sailor);
-    }
+    LeaveSeat(sailor);
     if (!Arrive(it->actor, sailor)) return {false, "They can't get to it."};
     if (ue::ReadWeakObject(sailor, off.seat) != it->actor) return {false, "The station won't take them: it's manned already, or not one a sailor can work."};
     log::Info("crew: {} mans {}", ue::ObjectName(sailor), ue::ObjectName(it->actor));
@@ -3222,10 +3230,7 @@ talk::Outcome LeaveStation(const talk::Order& order) {
             idle += (idle.empty() ? "" : ", ") + name;
             continue;
         }
-        static int slot = -3;
-        if (slot == -3) slot = ue::FindVirtualSlot(seat, "PrimalStructureSeating", addrRelease);
-        CallWith(seat, slot, addrRelease, known->actor);
-        if (ue::ReadWeakObject(known->actor, off.seat) == seat) idle += (idle.empty() ? "" : ", ") + name + " (couldn't get loose)";
+        if (!LeaveSeat(known->actor)) idle += (idle.empty() ? "" : ", ") + name + " (couldn't get loose)";
         else left += (left.empty() ? "" : ", ") + name;
     }
     if (left.empty()) return {false, idle.empty() ? "Those sailors aren't here." : idle + ": not at a station."};
@@ -3390,9 +3395,9 @@ talk::Outcome CarryOut(const talk::Order& order) {
         if (order.who.empty()) coming = party::CallEveryone();
         for (int id : order.who) {
             const auto known = std::find_if(g_crew.begin(), g_crew.end(), [id](const Known& k) { return k.id == id; });
-            if (known != g_crew.end() && ue::IsLive(known->actor) && Alive(known->actor) && !Posted(known->actor)) coming += party::Call(known->actor);
+            if (known != g_crew.end() && ue::IsLive(known->actor) && Alive(known->actor) && !party::OutCold(known->actor) && LeaveSeat(known->actor)) coming += party::Call(known->actor);
         }
-        if (!coming) return {false, order.who.empty() ? "There's nobody with the captain to call." : "They're at a station and would have to leave it first, or they're hurt and still resting."};
+        if (!coming) return {false, order.who.empty() ? "There's nobody with the captain to call." : "They're hurt and still resting, or can't get loose from their station."};
         return {true, std::format("{} on their way; they're with the captain in a moment.", coming)};
     }
 
@@ -3423,7 +3428,9 @@ talk::Outcome CarryOut(const talk::Order& order) {
         }
         // Following, staying or attacking ends a gathering trip; a change of stance doesn't.
         if (known != g_crew.end() && (code == kFollowMe || code == kStopFollowing || code == kAttackTarget)) CallOff(known->actor);
-        if (known == g_crew.end() || !ue::IsLive(known->actor) || !Alive(known->actor) || !Tell(pawn, known->actor, code, target)) {
+        // Following means leaving the sail they're at: at a station the order is taken, but they stay put.
+        const bool here = known != g_crew.end() && ue::IsLive(known->actor) && Alive(known->actor);
+        if (!here || (code == kFollowMe && !LeaveSeat(known->actor)) || !Tell(pawn, known->actor, code, target)) {
             ++didnt;
             continue;
         }
