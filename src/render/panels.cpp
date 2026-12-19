@@ -374,6 +374,8 @@ void Draw(const state::Snapshot& s) {
             ImGui::Spacing();
             bool repairAnywhere = config::GetBool("gameplay:repairAnywhere", true);
             if (ImGui::Checkbox("Repair anywhere", &repairAnywhere)) config::SetBool("gameplay:repairAnywhere", repairAnywhere);
+            bool hotkeys = config::GetBool("gameplay:hotkeys", true);
+            if (ImGui::Checkbox("Hotbar keys work at once", &hotkeys)) config::SetBool("gameplay:hotkeys", hotkeys);
             ImGui::TextDisabled("Tools, weapons and armour you carry, without a crafting station.");
             ImGui::Spacing();
             bool gentle = config::GetBool("gameplay:gentleSurvival", true);

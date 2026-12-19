@@ -23,6 +23,7 @@
 #include "game/free_camera.h"
 #include "game/host.h"
 #include "game/hub.h"
+#include "game/hotkeys.h"
 #include "game/inventory.h"
 #include "game/options.h"
 #include "game/pirates.h"
@@ -146,6 +147,7 @@ DWORD WINAPI InitThread(LPVOID) {
     if (!weapon_harvest::Init()) log::Error("harvesting with a weapon unavailable");
     if (!meals::Init()) log::Error("filling meals unavailable");
     if (!field_repair::Init()) log::Error("repairing anywhere unavailable");
+    if (!hotkeys::Init()) log::Error("hotbar keys for unhurried presses unavailable");
     if (!knockback::Init()) log::Error("gentler knockback unavailable");
     if (!free_camera::Init()) log::Error("free camera unavailable");
     if (!rigging::Init()) log::Error("climbing the rigging unavailable");
