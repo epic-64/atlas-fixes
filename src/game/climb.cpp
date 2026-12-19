@@ -501,7 +501,32 @@ void Update() {
     std::erase_if(g_climbers, [](const Climber& c) { return c.done; });
 }
 
+// A world saved with climbing picks in hand crashed the game while it loaded: the character takes
+// them in hand before its inventory is there, and the picks' own colouring reads their item without
+// looking whether there is one. The one all weapons share looks, so without an item it's that one.
+using ApplySettingsFn = void(__fastcall*)(void* weapon, bool, bool, bool);
+ApplySettingsFn origPickSettings = nullptr, fnWeaponSettings = nullptr;
+int32_t g_weaponItem = -1;
+
+void __fastcall PickSettingsDetour(void* weapon, bool a, bool b, bool c) {
+    if (Read<void*>(weapon, g_weaponItem)) return origPickSettings(weapon, a, b, c);
+    static bool told = false;
+    if (!told) log::Info("climb: picks in hand without their item yet (a world is loading); the game's crash there avoided");
+    told = true;
+    fnWeaponSettings(weapon, a, b, false);
+}
+
+void GuardPicks() {
+    g_weaponItem = pdb::Offset("AShooterWeapon", "AssociatedPrimalItem");
+    fnWeaponSettings = reinterpret_cast<ApplySettingsFn>(pdb::Address("AShooterWeapon::ApplyPrimalItemSettingsToWeapon", 3));
+    const uintptr_t picks = pdb::Address("AShooterWeapon_Climb::ApplyPrimalItemSettingsToWeapon", 3);
+    if (g_weaponItem < 0 || !fnWeaponSettings || !picks ||
+        !hooks::Install("AShooterWeapon_Climb::ApplyPrimalItemSettingsToWeapon", picks, &PickSettingsDetour, &origPickSettings))
+        log::Error("climb: a world saved with climbing picks in hand may crash the game as it loads");
+}
+
 bool Init() {
+    GuardPicks();
     const struct {
         const char *type, *field;
         int32_t* out;
