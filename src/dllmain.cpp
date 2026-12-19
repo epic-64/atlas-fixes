@@ -111,7 +111,7 @@ DWORD WINAPI InitThread(LPVOID) {
     log::Init(g_module);
     config::Init(g_module);
     proxy::Init();
-    log::Info("atlas-fixes starting");
+    log::Info("atlas-fixes {} starting", ATLAS_FIXES_VERSION);
     save_backup::AtStartup();  // before the game opens them, and whatever fails below
 
     auto t0 = Clock::now();

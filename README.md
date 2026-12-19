@@ -2,6 +2,10 @@
 
 A native UI overhaul for ATLAS, single-player only. It's built as a `version.dll` proxy that the game loads from its own folder.
 
+## Install
+
+Download the zip from [Releases](https://github.com/epic-64/atlas-fixes/releases) once there is one, and copy its `version.dll` into the game's `ShooterGame/Binaries/Win64` folder, next to `AtlasGame.exe`. Start the game without BattlEye, which may block the mod, and don't use it on online servers. The rest is in [the zip's INSTALL.txt](tools/release/INSTALL.txt.in).
+
 ## How it works
 
 - **Loading.** `AtlasGame.exe` imports `VERSION.dll`. Our DLL is named `version.dll` and sits next to the exe, so it loads first, then forwards every real call to `System32\version.dll`. It only activates inside `AtlasGame.exe`.
@@ -20,6 +24,8 @@ cmake --build build --config Release --target deploy   # copies version.dll into
 ```
 
 Override the game folder with `-DATLAS_GAME_BIN=...` if it isn't `E:/SteamBlitz/steamapps/common/ATLAS/ShooterGame/Binaries/Win64`.
+
+**Release zip:** set the version in `project(... VERSION ...)` in `CMakeLists.txt`, then build the `release_zip` target. It puts `atlas-fixes-<version>.zip` and its SHA-256 into `build/release`. The version is also in the DLL's properties and the first line of the log.
 
 **Uninstall:** delete `version.dll` from the game folder.
 

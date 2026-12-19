@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(atlas_fixes LANGUAGES C CXX)
+project(atlas_fixes VERSION 0.1.0 LANGUAGES C CXX)
 
 if(NOT MSVC OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
     message(FATAL_ERROR "atlas-fixes must be built with MSVC for x64 (the game is a 64-bit MSVC binary).")
@@ -42,6 +42,7 @@ FetchContent_MakeAvailable(minhook imgui lucide json)
 
 set(LUCIDE_TTF "${lucide_SOURCE_DIR}/font/lucide.ttf")
 configure_file(src/resources.rc.in "${CMAKE_CURRENT_BINARY_DIR}/resources.rc" @ONLY)
+configure_file(src/version.rc.in "${CMAKE_CURRENT_BINARY_DIR}/version.rc" @ONLY)
 
 add_library(minhook STATIC
     ${minhook_SOURCE_DIR}/src/buffer.c
@@ -138,9 +139,11 @@ add_library(atlas_fixes SHARED
     src/render/world_text.cpp
     src/render/creature_tag_view.cpp
     src/render/ui_kit.cpp
-    "${CMAKE_CURRENT_BINARY_DIR}/resources.rc")
+    "${CMAKE_CURRENT_BINARY_DIR}/resources.rc"
+    "${CMAKE_CURRENT_BINARY_DIR}/version.rc")
 target_include_directories(atlas_fixes PRIVATE src ${json_SOURCE_DIR}/include)
 target_compile_definitions(atlas_fixes PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)
+set_source_files_properties(src/dllmain.cpp PROPERTIES COMPILE_DEFINITIONS "ATLAS_FIXES_VERSION=\"${PROJECT_VERSION}\"")
 target_compile_options(atlas_fixes PRIVATE /W4 /permissive- /utf-8)
 target_link_libraries(atlas_fixes PRIVATE minhook imgui d3d11 dxgi dbghelp windowscodecs ole32 winhttp winmm)
 set_target_properties(atlas_fixes PROPERTIES OUTPUT_NAME version)
@@ -207,3 +210,21 @@ add_custom_target(deploy
     COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:atlas_fixes> "${ATLAS_GAME_BIN}/version.dll"
     DEPENDS atlas_fixes
     COMMENT "Copying version.dll into ${ATLAS_GAME_BIN}")
+
+# The zip for a GitHub release, in build/release: the DLL, how to install it, and the licences.
+set(RELEASE_NAME "atlas-fixes-${PROJECT_VERSION}")
+add_custom_target(release_zip
+    COMMAND ${CMAKE_COMMAND}
+        "-DDLL=$<TARGET_FILE:atlas_fixes>"
+        "-DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}"
+        "-DOUT=${CMAKE_CURRENT_BINARY_DIR}/release"
+        "-DNAME=${RELEASE_NAME}"
+        "-DVERSION=${PROJECT_VERSION}"
+        "-DMINHOOK=${minhook_SOURCE_DIR}/LICENSE.txt"
+        "-DIMGUI=${imgui_SOURCE_DIR}/LICENSE.txt"
+        "-DLUCIDE=${lucide_SOURCE_DIR}/LICENSE"
+        "-DJSON=${json_SOURCE_DIR}/LICENSE.MIT"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tools/release/make_zip.cmake"
+    DEPENDS atlas_fixes
+    COMMENT "Building ${RELEASE_NAME}.zip"
+    VERBATIM)

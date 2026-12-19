@@ -1,0 +1,64 @@
+atlas-fixes @VERSION@
+A UI and gameplay mod for ATLAS, for single player only.
+https://github.com/epic-64/atlas-fixes
+
+
+INSTALL
+
+1. Quit the game.
+2. In Steam, right-click ATLAS, then Manage, Browse local files.
+   Open ShooterGame\Binaries\Win64, the folder with AtlasGame.exe.
+3. Copy version.dll from this zip into that folder. Keep AtlasGame.pdb,
+   which comes with the game: the mod needs it.
+4. Start the game without BattlEye. BattlEye may block the mod.
+
+Don't use it on online servers.
+
+To check that it works: the single player menu looks different, and there is
+a file atlas-fixes.log next to version.dll.
+
+
+KEYS
+
+Insert   settings of the mod: the HUD, text, gameplay changes and more
+F8       all UI changes off and on
+
+The gameplay changes are on from the start. Choose them under Insert, Gameplay.
+
+
+TALKING TO THE CREW (OPTIONAL)
+
+This needs your own API keys for Anthropic and ElevenLabs, and both services
+charge you for use. Without keys, the rest of the mod works as usual.
+
+Put the keys into %LOCALAPPDATA%\atlas-fixes\keys.txt:
+
+ANTHROPIC_API_KEY=your key
+ELEVENLABS_API_KEY=your key
+
+Hold B to speak, or press Enter to write. What you say is recorded while B is
+held and sent to ElevenLabs. The text, your crew's names and what they're
+doing go to Anthropic, and the answers to ElevenLabs for the voices. To turn
+it off: Insert, Crew, "Talk to the crew".
+
+
+SAVES
+
+Each time the game starts, the mod copies your single player saves to
+ShooterGame\Saved\atlas-fixes-backups and keeps the 10 newest copies.
+
+
+UNINSTALL
+
+Delete version.dll from the Win64 folder. atlas-fixes.ini (settings) and
+atlas-fixes.log can go too. Don't touch the version.dll in Windows\System32.
+
+
+PROBLEMS
+
+Some antivirus programs may warn about the file, because it isn't signed and
+it changes a running game. The source code is at the address above.
+
+If something goes wrong, copy atlas-fixes.log before you start the game again
+(each start overwrites it), and attach it to an issue at
+https://github.com/epic-64/atlas-fixes/issues
