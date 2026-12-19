@@ -79,11 +79,11 @@ const Json& Tools() {
         crew["input_schema"]["properties"]["order"]["enum"] = kCrewOrders;
         Json sails = Json::parse(R"({
             "name": "set_sails",
-            "description": "Opens or closes all sails of the ship the captain stands on that have a sailor stationed at them. Opening them gets the ship under way, closing them brings it to a halt.",
+            "description": "All sails of the ship the captain stands on that have a sailor stationed at them; they move together. open: gets the ship under way. close: brings it to a halt. into_wind: turns them to the angle that catches the most wind and keeps them trimmed (\"put the sail into the wind\", \"trim the sails\", \"catch the wind\"); the result says the angle, how much of the wind they catch and what more the ship could do. straight: turns them straight ahead and leaves them so. Turning doesn't open closed sails. If nobody is at a sail, have the sailor man it first.",
             "strict": true,
             "input_schema": {
                 "type": "object",
-                "properties": {"sails": {"type": "string", "enum": ["open", "close"]}},
+                "properties": {"sails": {"type": "string", "enum": ["open", "close", "into_wind", "straight"]}},
                 "required": ["sails"],
                 "additionalProperties": false
             }
@@ -484,7 +484,7 @@ Outcome Run(const Json& call, const Scene& scene) {
         if (order.items.empty() && !order.everything) return {false, "Hand over what?"};
     } else if (name == "set_sails") {
         const std::string sails = input.value("sails", "");
-        if (sails != "open" && sails != "close") return {false, "Sails can only be opened or closed."};
+        if (sails != "open" && sails != "close" && sails != "into_wind" && sails != "straight") return {false, "Sails can only be opened, closed, or turned into the wind or straight."};
         order.what = sails + "_sails";
     } else {
         return {false, "There's no such tool."};

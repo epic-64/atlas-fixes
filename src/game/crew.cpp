@@ -72,6 +72,10 @@ SerialFn fnSerial = nullptr;
 void* g_objects = nullptr;  // GUObjectArray
 RaftFn fnRaft = nullptr;
 CountFn fnMannedSails = nullptr;
+int __fastcall SailManned(void* sail);
+CountFn fnSailManned = &SailManned;
+bool(__fastcall* fnIsManned)(void* sail) = nullptr;  // APrimalStructureSail::IsManned
+int __fastcall SailManned(void* sail) { return fnIsManned(sail) ? 1 : 0; }
 LevelFn fnLevel = nullptr;
 // bool AActor::Destroy(bool bNetForce, bool bShouldModifyLevel)
 using DestroyFn = bool(__fastcall*)(void* actor, bool netForce, bool modifyLevel);
@@ -92,6 +96,7 @@ struct {
     int32_t seats = -1, perSeat = -1, followDistance = -1, pathStatus = -1, bounds = -1, attached = -1, instances = -1, harvest = -1, baseHarvest = -1;
     int32_t foliageType = -1, typeAttached = -1, staticMesh = -1, outer = -1, overrides = -1;
     int32_t dinoTarget = -1, aiTarget = -1;
+    int32_t sails = -1, sailAngle = -1, sailsMost = -1, sailMost = -1, sailWidth = -1, sailPower = -1, sailWind = -1;
     int32_t movement = -1, mode = -1, velocity = -1, acceleration = -1, requested = -1, hasRequested = -1;
     int32_t deathHarvest = -1, deathHarvestClass = -1, harvestHealth = -1, giveInterval = -1;
 } off;
@@ -3238,6 +3243,94 @@ talk::Outcome LeaveStation(const talk::Order& order) {
     return {true, left + " left their station and stand by" + (idle.empty() ? "." : "; " + idle + " weren't at one.")};
 }
 
+// --- Trimming the sails ------------------------------------------------------------------------
+
+// All sails with a sailor at them turn to one angle of the ship's, CurrentSailRotation; each as far as
+// it goes (TickCriticalShipStructure). A sail catches all the wind when it points where the wind blows
+// to, and less for every degree off that, down to nothing at MaxAcceptableAngleDiffToGatherWind
+// (UpdateCapturedWindPercent). It's the same for all of them, so the best angle is the wind's
+// direction less the ship's, or as near to it as they turn.
+struct Trim {
+    void* ship = nullptr;
+    float set = 0;  // what they were last set to: anything else, and the captain has turned them
+    double next = 0;
+};
+Trim g_trim;
+
+struct Wind {
+    float angle = 0;   // the best the sails can do
+    float caught = 0;  // of the wind then, 0..1
+    float beyond = 0;  // degrees the ship would have to turn for all of it: + to starboard
+    bool open = false;
+};
+
+float Turned(float degrees) {  // -180..180
+    return std::remainder(degrees, 360.0f);
+}
+
+bool BestAngle(void* ship, Wind& out) {
+    ue::TArray<void*> sails{};
+    void* root = Value<void*>(ship, off.root);
+    struct Quat {
+        float x, y, z, w;
+    } q{};
+    if (!root || !SafeRead(root, off.componentToWorld, q) || !SafeRead(ship, off.sails, sails) || !sails.data) return false;
+    for (int i = 0; i < std::clamp(sails.num, 0, 64); ++i) {
+        void* sail = nullptr;
+        if (!SafeRead(sails.data, i * int32_t(sizeof(void*)), sail) || !ue::IsLive(sail) || !ue::IsA(sail, "PrimalStructureSail") || Count(fnSailManned, sail) < 1)
+            continue;
+        const float most = std::min(Value<float>(sail, off.sailMost), Value<float>(ship, off.sailsMost));
+        const float width = Value<float>(sail, off.sailWidth), power = Value<float>(sail, off.sailPower);
+        const Vec3 wind = Value<Vec3>(sail, off.sailWind);  // a rotator: pitch, yaw, roll
+        if (!(most > 0) || !(width > 0) || !std::isfinite(wind.y)) continue;  // oars and the like
+        const float ahead = std::atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z)) * 57.29578f;
+        const float want = Turned(wind.y - ahead);
+        out.angle = std::clamp(want, -most, most);
+        // With the wind from ahead both ends are about as good: not from one to the other all the time.
+        const float now = Value<float>(ship, off.sailAngle);
+        if (std::fabs(want) > most && now * want < 0 && std::fabs(Turned(want + out.angle)) < std::fabs(Turned(want - out.angle)) + 15) out.angle = -out.angle;
+        const float left = std::fabs(Turned(want - out.angle));
+        out.caught = std::pow(1 - std::clamp(left / width, 0.0f, 1.0f), power > 0 ? power : 1.0f);
+        out.beyond = Turned(want - out.angle);
+        out.open = Value<float>(ship, off.throttle) > 0.01f;
+        return true;
+    }
+    return false;
+}
+
+talk::Outcome TrimSails(void* ship, bool straight) {
+    Wind wind;
+    if (!BestAngle(ship, wind)) return {false, "None of the manned sails can be turned."};
+    const float was = Value<float>(ship, off.sailAngle), angle = straight ? 0 : wind.angle;
+    Put(ship, off.sailAngle, angle);
+    if (Value<float>(ship, off.sailAngle, 999) != angle) return {false, "The sails don't turn."};
+    g_trim = straight ? Trim{} : Trim{ship, angle, ue::WorldTime() + 2};
+    log::Info("crew: sails turned from {:.0f} to {:.0f} degrees, catching {:.0f}% of the wind, {:.0f} left over", was, angle, wind.caught * 100, wind.beyond);
+    if (straight) return {true, "The sails are being turned straight ahead and stay like that."};
+    std::string say = std::format("The sails are being turned to the best angle, {:.0f} degrees {}, and catch {:.0f}% of the wind there. The crew keeps them trimmed as the ship turns or the wind shifts, until the captain turns them.",
+                                  std::fabs(angle), std::fabs(angle) < 1 ? "(straight)" : angle > 0 ? "to starboard" : "to port", wind.caught * 100);
+    if (wind.caught < 0.9f) say += std::format(" The sails don't turn further; for all of the wind the ship would have to turn {:.0f} degrees to {}.", std::fabs(wind.beyond), wind.beyond > 0 ? "starboard" : "port");
+    if (!wind.open) say += " The sails are still closed, so the ship doesn't move yet.";
+    return {true, say};
+}
+
+// Every tick: after the wind and the ship.
+void KeepTrim() {
+    if (!g_trim.ship) return;
+    const double now = ue::WorldTime();
+    if (now < g_trim.next && g_trim.next < now + 5) return;
+    g_trim.next = now + 2;
+    if (!ue::IsLive(g_trim.ship) || Count(fnMannedSails, g_trim.ship) < 1 || Value<float>(g_trim.ship, off.sailAngle, 999) != g_trim.set) {
+        log::Info("crew: no longer trimming the sails");
+        g_trim = {};
+        return;
+    }
+    Wind wind;
+    if (!BestAngle(g_trim.ship, wind) || std::fabs(wind.angle - g_trim.set) < 3) return;
+    Put(g_trim.ship, off.sailAngle, wind.angle);
+    g_trim.set = wind.angle;
+}
+
 void LookAround() {
     talk::Scene scene;
     g_crew.clear();
@@ -3359,6 +3452,13 @@ talk::Outcome CarryOut(const talk::Order& order) {
             return {false, "The sails don't move."};
         log::Info("crew: sails {}, {} manned", open ? "opened" : "closed", manned);
         return {true, std::format("{} manned sails are being {}.", manned, open ? "opened" : "closed")};
+    }
+
+    if (order.what == "into_wind_sails" || order.what == "straight_sails") {
+        void* raft = RaftOf(pawn);
+        if (!raft) return {false, "The captain isn't aboard a ship."};
+        if (Count(fnMannedSails, raft) < 1) return {false, "No sailor is stationed at a sail. One has to man it first."};
+        return TrimSails(raft, order.what == "straight_sails");
     }
 
     if (order.what == "leave_station") return LeaveStation(order);
@@ -3520,6 +3620,13 @@ bool Init() {
         {"APrimalDinoAIController", "ForcedAttackEnemyTeam", &off.forcedTeam},
         {"APrimalDinoAIController", "LastForcedAttackEnemyTeamTime", &off.forcedTeamTime},
         {"APrimalRaft", "ThrottleRatio_Target", &off.throttle},
+        {"APrimalRaft", "AttachedSails", &off.sails},
+        {"APrimalRaft", "CurrentSailRotation", &off.sailAngle},
+        {"APrimalRaft", "MaxSailRotation", &off.sailsMost},
+        {"APrimalStructureSail", "MaxPossibleRotationAngle", &off.sailMost},
+        {"APrimalStructureSail", "MaxAcceptableAngleDiffToGatherWind", &off.sailWidth},
+        {"APrimalStructureSail", "PowMultipleForWindFalloff", &off.sailPower},
+        {"APrimalStructureSail", "WindDirection", &off.sailWind},
         {"UObjectBase", "InternalIndex", &off.index},
         {"UWorld", "TimeSeconds", &off.worldTime},
         {"AController", "PlayerState", &off.playerState},
@@ -3589,6 +3696,7 @@ bool Init() {
     if (!g_objects) log::Error("crew: GUObjectArray not found"), ok = false;
     find(fnRaft, "APrimalCharacter::GetBasedOnRaft", 2);
     find(fnMannedSails, "APrimalRaft::GetMannedSailsCount", 0);
+    find(fnIsManned, "APrimalStructureSail::IsManned", 0);
     find(fnLevel, "APrimalCharacter::GetCharacterLevel", 0);
     find(fnOverlap, "UVictoryCore::ServerOctreeOverlapActors", 5);
     find(fnTransferTo, "AShooterPlayerController::ServerTransferToRemoteInventory", 5);
@@ -3658,6 +3766,7 @@ void Update() {
     ShipRuns();
     Works();
     Returns();
+    KeepTrim();
     if (void* pawn = ue::LocalPawn(); pawn && Value<uint8_t>(pawn, off.role) == kAuthority && Alive(pawn)) {
         Steer(pawn);
         Vec3 me;
