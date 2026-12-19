@@ -8,7 +8,7 @@ A single-player overhaul for ATLAS with a modern UI, balancing and gameplay fixe
 2. Copy `version.dll` into the game's `ShooterGame/Binaries/Win64` folder, next to `AtlasGame.exe`.
 3. Start the game without BattlEye, which may block the mod. Don't use it on online servers.
 
-In the game, **Insert** opens the mod's settings and **F8** switches all UI changes off and on. To talk to your crew, [add your API keys](docs/crew.md#talking-to-them). The new inventory screen is off at first: turn it on under Insert > Inventory.
+In the game, **Insert** opens the mod's settings and **F8** switches all UI changes off and on. To talk to your crew, [add your API keys](docs/crew.md#talking-to-them).
 
 To uninstall, delete `version.dll` from that folder.
 

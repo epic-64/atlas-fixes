@@ -169,7 +169,7 @@ const std::vector<Option>& All() {
         {Category::Mod, Kind::Switch, Store::Setting, "They speak up by themselves", "About pay, hunger, wounds or cold, once neglected for 10 minutes; at most every 20 minutes.", "talk:unasked", 0, 1, 1, Unit::X, "Crew (AI)", nullptr},
         // In the order of talk::kLanguages
         {Category::Mod, Kind::Choice, Store::Setting, "The language you speak", "Set it, and an accent isn't taken for another language. They answer in it too.", "talk:language", 0, 14, 0, Unit::Count, "Crew (AI)", "Recognise it|English|German|French|Spanish|Italian|Portuguese|Dutch|Polish|Russian|Turkish|Swedish|Japanese|Korean|Chinese"},
-        {Category::Mod, Kind::Switch, Store::Setting, "Inventory", "", "inventory:enabled", 0, 1, kNone, Unit::X, "Our screens instead of the game's", nullptr},
+        {Category::Mod, Kind::Switch, Store::Setting, "Inventory", "", "inventory:enabled", 0, 1, 1, Unit::X, "Our screens instead of the game's", nullptr},
         {Category::Mod, Kind::Switch, Store::Setting, "Tabs at the top", "", "hub:enabled", 0, 1, 1, Unit::X, "Our screens instead of the game's", nullptr},
         {Category::Mod, Kind::Switch, Store::Setting, "Skills", "", "skills:enabled", 0, 1, 1, Unit::X, "Our screens instead of the game's", nullptr},
         {Category::Mod, Kind::Switch, Store::Setting, "Atlas", "", "atlas:enabled", 0, 1, 1, Unit::X, "Our screens instead of the game's", nullptr},

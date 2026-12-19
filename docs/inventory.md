@@ -1,6 +1,6 @@
 # Inventory, crafting, storage and ship screens
 
-`src/render/inventory_screen.cpp` is our own inventory screen; it doesn't follow the game's layout. It's off by default: switch it on in the overlay's **Inventory** tab. It shows while the game's inventory (a page of the hub) is open on your own items, and the whole game page is hidden meanwhile (the hub's tabs stay). At a crafting station it becomes the station screen, at a storage box the storage screen, and on one of your ships the ship's page (all below); with a creature open, the game's screen shows as usual. F8 brings back the game's screen, as it does for the HUD.
+`src/render/inventory_screen.cpp` is our own inventory screen; it doesn't follow the game's layout. Switch it off in the overlay's **Inventory** tab. It shows while the game's inventory (a page of the hub) is open on your own items, and the whole game page is hidden meanwhile (the hub's tabs stay). At a crafting station it becomes the station screen, at a storage box the storage screen, and on one of your ships the ship's page (all below); with a creature open, the game's screen shows as usual. F8 brings back the game's screen, as it does for the HUD.
 
 ## Items
 

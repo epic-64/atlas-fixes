@@ -1718,7 +1718,7 @@ void ReadQueue(std::vector<state::CraftJob>& queue) {
 void Read(state::Inventory& out) {
     g_replacing = false;
     if (!fnIsViewingInventoryUI || off.inventoryItems < 0) return;
-    if (!config::UiEnabled() || !config::GetBool("inventory:enabled", false)) return;  // switched off
+    if (!config::UiEnabled() || !config::GetBool("inventory:enabled", true)) return;  // switched off
     void* controller = ue::LocalPlayerController();
     void* widget = OpenedInventoryWidget(controller);
     if (!widget) return;

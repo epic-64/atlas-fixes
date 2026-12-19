@@ -248,11 +248,11 @@ void Draw(const state::Snapshot& s) {
             ImGui::EndTabItem();
         }
         if (ImGui::BeginTabItem("Inventory")) {
-            bool on = config::GetBool("inventory:enabled", false);
+            bool on = config::GetBool("inventory:enabled", true);
             if (ImGui::Checkbox("Our inventory screen", &on)) config::SetBool("inventory:enabled", on);
             ImGui::TextDisabled("Replaces the game's inventory page with ours: Items (worn gear, grid,\n"
                                 "hotbar), Character (stats and level-ups) and Crafting.\n"
-                                "Chests and creatures stay the game's.");
+                                "Creatures keep the game's screen.");
             ImGui::Spacing();
             bool bar = config::GetBool("hub:enabled", true);
             if (ImGui::Checkbox("Our tab bar (Inventory, Skills, Company...)", &bar)) config::SetBool("hub:enabled", bar);
