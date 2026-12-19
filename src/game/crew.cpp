@@ -92,7 +92,7 @@ struct {
     int32_t seats = -1, perSeat = -1, followDistance = -1, pathStatus = -1, bounds = -1, attached = -1, instances = -1, harvest = -1, baseHarvest = -1;
     int32_t foliageType = -1, typeAttached = -1, staticMesh = -1, outer = -1, overrides = -1;
     int32_t dinoTarget = -1, aiTarget = -1;
-    int32_t movement = -1, mode = -1, velocity = -1;
+    int32_t movement = -1, mode = -1, velocity = -1, acceleration = -1, requested = -1, hasRequested = -1;
     int32_t deathHarvest = -1, deathHarvestClass = -1, harvestHealth = -1, giveInterval = -1;
 } off;
 
@@ -1451,8 +1451,9 @@ void Unstick(void* pawn, const Vec3& me) {
 
 // Onto a jetty from the water. A swimmer at its edge leaps out of the water, but the game's leap
 // (UShooterCharacterMovement::DoWaterJump) sets the speed sideways to zero: straight up, back into
-// the water, and again, for ever. They're carried on towards where they're going while they're in the
-// air. If that doesn't get them out in three leaps, they're put beside the captain, if that's near.
+// the water, and again, for ever. They're carried on in the direction they want to go, whatever for,
+// while they're in the air. If that doesn't get them out in three leaps, they're put on what's there
+// that way, or beside the captain if they follow and that's near.
 void Ashore(void* pawn, const Vec3& me) {
     constexpr uint8_t kWalking = 1, kFalling = 2, kSwimming = 3;  // EMovementMode
     constexpr float kSpeed = 350;                                 // cm/s; a leap is in the air for about a second
@@ -1461,6 +1462,7 @@ void Ashore(void* pawn, const Vec3& me) {
         bool leaping = false;
         int leaps = 0;
         double last = 0;  // when the last leap began
+        float x = 0, y = 0;  // the way they want to go, a unit vector; 0, 0 if not known
     };
     static std::map<void*, Swimmer> swimmers;
     if (off.movement < 0 || off.mode < 0 || off.velocity < 0) return;
@@ -1481,32 +1483,52 @@ void Ashore(void* pawn, const Vec3& me) {
             continue;
         }
         if (!s.leaping && mode == kSwimming) s.last = now;  // still about
-        // Where to: the next leg of their way, or the captain they follow.
-        const auto route = g_routes.find(actor);
-        const bool following = ue::ReadWeakObject(actor, off.following) == pawn;
-        Vec3 at;
-        if ((route == g_routes.end() && !following) || !Where(actor, at)) continue;
-        const Vec3 to = route != g_routes.end() ? V(route->second.legs[route->second.next]) : me;
-        const float d = Flat(at, to);
+        // Which way: what their AI steers for right now, else what it last did. Not their speed, as
+        // they may be up against the jetty.
+        // RequestedVelocity stays after it was carried out: only with bLast-/bHasRequestedVelocity (bits 0, 1).
+        for (const int32_t wish : {off.acceleration, off.requested}) {
+            if (wish == off.requested && !(Value<uint32_t>(movement, off.hasRequested) & 3)) continue;
+            const Vec3 w = Value<Vec3>(movement, wish);
+            const float length = std::hypot(w.x, w.y);
+            if (std::isfinite(length) && length > 10) {
+                s.x = w.x / length, s.y = w.y / length;
+                break;
+            }
+        }
         if (mode == kFalling) {
             if (before == kSwimming) s.leaping = true, ++s.leaps, s.last = now;
-            if (!s.leaping || d < 60) continue;
+            if (!s.leaping || (s.x == 0 && s.y == 0)) continue;
             Vec3 speed;
             uint8_t* v = static_cast<uint8_t*>(movement) + off.velocity;
             if (!SafeCopy(&speed, v, sizeof(speed))) continue;
-            speed.x = (to.x - at.x) / d * kSpeed, speed.y = (to.y - at.y) / d * kSpeed;
+            speed.x = s.x * kSpeed, speed.y = s.y * kSpeed;
             SafeCopy(v, &speed, sizeof(speed));
             continue;
         }
         if (mode != kSwimming || !s.leaping) continue;
         s.leaping = false;  // back in the water
+        Vec3 at;
+        if (s.leaps < 3 || !fnTeleportTo || !Where(actor, at)) continue;
+        bool put = false;
+        if (s.x != 0 || s.y != 0) {
+            const footpath::Point ahead{at.x + s.x * 900, at.y + s.y * 900, at.z};
+            for (const footpath::Point& g : footpath::Past(ue::World(), P(at), ahead, actor))
+                if (g.z > at.z - 30 && PutAt(actor, {g.x, g.y, g.z + 92}, {0, std::atan2(s.y, s.x) * 57.29578f, 0})) {  // above the water, not the sea bed
+                    put = true;
+                    break;
+                }
+        }
+        if (put) {
+            log::Info("crew: {} can't get out of the water by leaping; put on what's ahead", ue::ObjectName(actor));
+            s.leaps = 0;
+            continue;
+        }
         void* mine = Value<void*>(pawn, off.movement);
-        if (s.leaps < 3 || !following || route != g_routes.end() || Flat(at, me) > 2000 || RaftOf(pawn) || !fnTeleportTo || !mine ||
+        if (ue::ReadWeakObject(actor, off.following) != pawn || Walking(actor) || Flat(at, me) > 2000 || RaftOf(pawn) || !mine ||
             Value<uint8_t>(mine, off.mode) != kWalking)
             continue;
         const float back = std::atan2(at.y - me.y, at.x - me.x);
         const Vec3 turn{0, (back + 3.14159f) * 57.29578f, 0};
-        bool put = false;
         for (const float r : {150.0f, 220.0f})
             for (int i = 0; i < 8 && !put; ++i) {  // on their side of the captain first
                 const float angle = back + (i + 1) / 2 * (i % 2 ? 0.785f : -0.785f);
@@ -3479,6 +3501,9 @@ bool Init() {
         {"ACharacter", "CharacterMovement", &off.movement},
         {"UCharacterMovementComponent", "MovementMode", &off.mode},
         {"UCharacterMovementComponent", "Velocity", &off.velocity},
+        {"UCharacterMovementComponent", "Acceleration", &off.acceleration},
+        {"UCharacterMovementComponent", "RequestedVelocity", &off.requested},
+        {"UCharacterMovementComponent", "bHasRequestedVelocity", &off.hasRequested},
         {"APrimalDinoCharacter", "TamedName", &off.tamedName},
         {"APrimalDinoCharacter", "TamedFollowTarget", &off.following},
         {"APrimalDinoCharacter", "TamedAggressionLevel", &off.aggression},
