@@ -68,6 +68,8 @@ void HudTab() {
     ImGui::TextWrapped(
         "The game's own HUD widgets, live. Tick a box to hide that widget (and everything in it). "
         "Grey = not currently visible. Choices are saved.");
+    bool logTree = config::GetBool("log:widgetTree", false);
+    if (ImGui::Checkbox("Write them to atlas-fixes.log", &logTree)) config::SetBool("log:widgetTree", logTree);
     static char filter[128] = "";
     ImGui::SetNextItemWidth(-1);
     ImGui::InputTextWithHint("##filter", "filter by name or class...", filter, sizeof(filter));

@@ -25,7 +25,7 @@ constexpr int kMaxDepth = 32;
 constexpr size_t kMaxNodes = 4000;
 
 // Paths hidden unless the user says otherwise (the config stores explicit 0s too).
-// Found from the widget tree dump in atlas-fixes.log.
+// Found from the widget tree dump in atlas-fixes.log ("log:widgetTree").
 const char* const kDefaultHidden[] = {
     // The wall of control hints, top left.
     "TopOverlay/CanvasPanel_0/TutorialHintLabel",
@@ -325,11 +325,12 @@ void Update() {
     std::unordered_map<void*, uint8_t> seen;
     Walker w{hidden, config::UiEnabled(), inventory::Replacing(), g_inspecting, &nodes, &seen};
     UpdateTutorialHint(hud, config::UiEnabled() && hidden.contains(kTutorialLabel));  // before the label is collapsed below
+    const bool logTrees = config::GetBool("log:widgetTree", false);
     for (const Root& r : g_roots) {
         void* widget = nullptr;
         if (!SafeRead(hud, r.offset, widget)) continue;
-        // Each root's tree goes into the log once (new HUD, first time the inventory opens...).
-        bool logTree = !g_loggedRoots.contains(widget);
+        // If asked for, each root's tree goes into the log once (new HUD, first time the inventory opens...).
+        bool logTree = logTrees && !g_loggedRoots.contains(widget);
         size_t first = nodes.size();
         w.collect = g_inspecting || logTree;
         w.Visit(widget, r.label, 0);
