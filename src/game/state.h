@@ -43,6 +43,9 @@ struct HotbarSlot {
     int quantity = 0;
     int maxQuantity = 0;        // stack size; quantities show only when it's above 1
     float durability = -1;      // 0..1, or -1 if the item has none
+    float wait = 0;             // seconds until it can be used, 0 = ready
+    float waitTotal = 0;        // what that wait began with
+    bool wanted = false;        // its key was pressed meanwhile: taken in hand when ready
 };
 inline constexpr int kHotbarSlots = 10;
 

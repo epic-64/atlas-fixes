@@ -364,6 +364,18 @@ void DrawHotbar(ImDrawList* dl, const state::Player& p, float A, float S, float 
                     dl->AddRectFilled(ba, ImVec2(ba.x + std::max(bh, bw * slot.durability), ba.y + bh),
                                       Col(DurabilityColor(slot.durability), 0.95f * HA), bh / 2);
             }
+            // Can't be used yet: a veil that drains, and the seconds. Edged if it was asked for meanwhile.
+            if (slot.wait > 0) {
+                const float left = slot.waitTotal > 0 ? std::clamp(slot.wait / slot.waitTotal, 0.0f, 1.0f) : 1.0f;
+                dl->PushClipRect(ImVec2(a.x, b.y - size * left), b, true);
+                dl->AddRectFilled(a, b, Col({0, 0, 0}, 0.62f * HA), r);
+                dl->PopClipRect();
+                if (slot.wanted) dl->AddRect(a, b, Col(kXp, (0.5f + 0.4f * Pulse(4)) * HA), r, 0, 2.0f * S);
+                char t[16];
+                snprintf(t, sizeof(t), "%d", int(std::ceil(slot.wait)));
+                const ImVec2 ts = f.text->CalcTextSizeA(f.text->FontSize, FLT_MAX, 0, t);
+                ShadowText(dl, f.text, ImVec2((a.x + b.x - ts.x) / 2, (a.y + b.y - ts.y) / 2), Col(kWhite, HA), HA, t);
+            }
         }
 
         char key[4];

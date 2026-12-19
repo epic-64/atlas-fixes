@@ -90,6 +90,8 @@ af::state::Snapshot MakeScenario(const std::string& name) {
         slot.durability = it.dur;
     }
     p.hotbar[1].equipped = true;
+    p.hotbar[0].wait = 3.2f, p.hotbar[0].waitTotal = 5, p.hotbar[0].wanted = true;  // can't be used yet
+    p.hotbar[4].wait = 1.4f, p.hotbar[4].waitTotal = 5;
     // Buffs: {name, colour 0xAARRGGBB, remaining, duration, stacks}
     struct B { const char* name; uint32_t color; float rem, dur; int stacks; };
     for (B b : {B{"Well fed", 0xFF7EDB6Au, 1520, 1800, 1}, B{"Bleeding", 0xFFF04848u, 7, 30, 3},

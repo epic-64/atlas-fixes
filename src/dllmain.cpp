@@ -99,6 +99,7 @@ void OnGameTick(float delta) {
     Timed("af::survival::Update", [&] { af::survival::Update(); });
     Timed("af::crew::Update", [&] { af::crew::Update(); });
     Timed("af::climb::Update", [&] { af::climb::Update(); });
+    Timed("af::hotkeys::Update", [&] { af::hotkeys::Update(); });
     Timed("af::party::Update", [&] { af::party::Update(); });
     Timed("af::grass::Update", [&] { af::grass::Update(); });
     af::canvas_text::EndFrame();

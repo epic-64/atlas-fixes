@@ -11,6 +11,7 @@
 #include "core/pdb.h"
 #include "game/atlas.h"
 #include "game/host.h"
+#include "game/hotkeys.h"
 #include "game/options.h"
 #include "game/hub.h"
 #include "game/inventory.h"
@@ -105,6 +106,19 @@ float CallGetDurabilityPercentage(void* item) {
     }
 }
 
+// float UPrimalItem::GetRemainingCooldownTime() const: seconds until it can be used. Something just
+// put on the hotbar has to wait, and some food has a time between two uses. The game writes
+// the seconds on its own hotbar.
+float (__fastcall* fnGetRemainingCooldown)(void* item) = nullptr;
+
+float CallGetRemainingCooldown(void* item) {
+    __try {
+        return fnGetRemainingCooldown(item);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return 0;
+    }
+}
+
 constexpr const char* kHudHiddenFlags[] = {"bHudHidden", "bForceHUDHidden", "bExtraHideHUD",
                                            "bExtraConsoleHideHUD"};
 
@@ -149,6 +163,18 @@ void ReadHotbar(void* pawn, Player& p) {
             float d = CallGetDurabilityPercentage(item);
             if (d >= 0) s.durability = std::clamp(d, 0.0f, 1.0f);
         }
+        static struct { void* item; float last, total; } waits[kHotbarSlots]{};
+        auto& w = waits[i];
+        const float wait = fnGetRemainingCooldown ? CallGetRemainingCooldown(item) : 0;
+        s.wait = wait > 0 && wait < 3600 ? wait : 0;
+        if (w.item != item || s.wait > w.last + 0.05f) {
+            w.total = s.wait;
+            if (s.wait > 0) log::Info("hotbar: {} in slot {} can be used in {:.1f} s", s.name, (i + 1) % 10, s.wait);
+        }
+        w.item = item;
+        w.last = s.wait;
+        s.waitTotal = w.total;
+        s.wanted = s.wait > 0 && hotkeys::Wanted() == i;
     }
 }
 
@@ -352,6 +378,8 @@ bool Init() {
     fnGetItemIcon = reinterpret_cast<GetItemIconFn>(pdb::Address("UPrimalItem::GetItemIcon", 1));
     fnGetDurabilityPercentage =
         reinterpret_cast<GetDurabilityPercentageFn>(pdb::Address("UPrimalItem::GetDurabilityPercentage", 0));
+    fnGetRemainingCooldown =
+        reinterpret_cast<decltype(fnGetRemainingCooldown)>(pdb::Address("UPrimalItem::GetRemainingCooldownTime", 0));
     if (off.inventory < 0 || off.itemSlots < 0) log::Error("state: inventory offsets unresolved; no hotbar");
 
     off.buffs = pdb::Offset("APrimalCharacter", "Buffs");
